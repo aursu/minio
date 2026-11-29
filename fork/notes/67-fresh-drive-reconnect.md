@@ -1,7 +1,6 @@
 # 67 — A reconnect of a healthy fresh drive cuts peers' writes; acknowledged objects lose their redundancy
 
-Date: 2026-11-29. Status: **analysis and proposed design**; the fix and its
-test follow in the same pull request.
+Date: 2026-11-29. Fixed here (`cmd/erasure-sets.go`), with tests.
 
 ## The defect
 
@@ -74,15 +73,22 @@ heal, count the copies, GET the object.
   drives of the node that reconnected.
 - The test's heal ran 0.3 s after the upload; MRF had not started.
 
-## Where else it can happen (to be measured)
+## Where else it can happen
 
-Any local drive that starts without `format.json` takes the same path:
-besides a new cluster's first start, a node replaced by a new server with
-empty drives — all its drives in a set at once, as here. A single replaced
-drive loses one shard per in-flight PUT (15 of 16, healed by MRF). A
-transient error reading `format.json` on a running drive also triggers a
-reconnect and the `tmp` move, but then `checkDiskStale` fails the peers'
-calls too, so fewer writes are in flight.
+The path needs a local drive whose wrapper has the empty ID and sits in a
+set slot. Only `newErasureSets` puts the drive registered by
+`registerStorageRESTHandlers` into a slot, so it is a new cluster's first
+start. A drive formatted later — a replaced drive, or a new server with
+empty drives joining a running cluster — is formatted by `HealFormat`,
+which builds its own drive objects (without the `tmp` cleanup),
+`saveFormatErasure` gives them their ID, and they replace the registered
+ones in the slots and in `globalLocalSetDrives`. Read in the code, not
+measured.
+
+A transient error reading `format.json` on a running drive also makes it
+count as offline, and `connectDisks` then rebuilds it with the `tmp` move;
+but the same error fails the peers' calls in `checkDiskStale`, so few
+writes are in flight. Not changed here.
 
 ## The forks, as a checklist
 
@@ -91,30 +97,40 @@ pgsty/silo (to 2026-11-29) and relvo-labs/granary: `newErasureSets`,
 `newXLStorage`'s `tmp` cleanup are unchanged from ours; neither fixes this.
 Related pgsty commits read: `c8dd5678` (a dry-run heal purged dangling
 data — here a heal with `Remove: false`, `mc admin heal`'s default, purged
-too, see below), `3e954ad0` (a partial view of a set answering 404 for an
-existing object — a different cause), `ed05d982`/`479a49b2` (cleanup of a
-failed `RenameData`'s empty directories — unrelated).
+too, see below), `3e954ad0` (a node with a partial view of a set answers
+404 for an existing object — see "Remaining"), `ed05d982`/`479a49b2`
+(cleanup of a failed `RenameData`'s empty directories — unrelated).
 
-## Proposed fix (to be decided)
+## The fix
 
-- **A. Adopt the ID instead of reconnecting** (recommended). In
-  `connectDisks`, a local drive whose wrapper has the empty ID but whose
-  `GetDiskID()` returns a valid ID at its own position is given that ID with
-  `SetDiskID` — not closed, not rebuilt, `tmp` untouched. Also set the ID at
-  placement in `newErasureSets`, as `connectDisks` does for the drives it
-  connects. Small, local to the drive-ID handling, and it removes the
-  reconnect of a healthy drive in every case that starts from an empty ID
-  (first start, new server, new drive).
-- **B. No `tmp` cleanup on a run-time reconnect.** `connectEndpoint` would
-  build the drive with `cleanUp: false`; the start-up path keeps its
-  cleanup. Removes the whole class (a reconnect never destroys live
-  writes) but leaves a reconnected drive's stale `tmp` until the next
-  restart. Decide after measuring the replaced-server case with A in place.
-- **Rejected: raise parity or fail the PUT when `renameData` loses drives.**
-  Changes the write quorum semantics of every PUT for a fault that A
-  removes at its origin.
+- **`newErasureSets`**: a local drive placed in a slot gets the ID its
+  `format.json` holds when that ID is the one the reference format expects
+  for the slot — what `connectDisks` already does for the drives it
+  connects. The registered drive is then online from the start, and
+  `connectDisks` leaves it alone.
+- **`connectDisks`**: before rebuilding an endpoint's drive,
+  `adoptFormattedLocalDrive` looks at the drive in the endpoint's slot;
+  if it is a local drive with the empty ID whose `format.json` names that
+  very slot, it gets the ID and is kept — not closed, not rebuilt, `tmp`
+  untouched. The drive is read from the slot, not from `getDiskMap`:
+  that map leaves offline drives out, so a check on its entry never sees
+  the drive in question (the first version of this fix had that check;
+  the test below caught it).
 
-## Side findings
+### Alternatives rejected
+
+- **No `tmp` cleanup on a run-time reconnect** (`connectEndpoint` with
+  `cleanUp: false`). It would remove the class of fault, but a drive that
+  comes back after a real outage would keep stale temporary files until
+  the next restart, and with the fix no measured case needs it.
+- **Raise parity or fail the PUT when `renameData` loses drives.** Changes
+  the write quorum semantics of every PUT for a fault removed at its
+  origin.
+- **Give `IsOnline()` the same rule as `checkDiskStale()`** (empty ID =
+  online). It would make every drive with an unknown ID count as online,
+  including a replaced drive not yet validated against its slot.
+
+## Side findings (not changed here)
 
 - **`joinErrs`** (`cmd/erasure-object.go`) loops over an empty string, so
   it always returns "": the `merrs` tag of the dangling-delete audit is
@@ -128,9 +144,42 @@ failed `RenameData`'s empty directories — unrelated).
 - `mc stat myminio/test-bucket/initial-data/file1` succeeds when `file1`
   is gone, because it is a prefix of `file10`.
 
+## Remaining
+
+The other start-up mechanism of note 61 stays: a node that places its sets
+before a peer's drives are up keeps those slots empty for up to 15 s. With
+the fix, its effects are what the storage class promises — raised parity
+on upload, and **a read quorum error** where a heal or a read in that
+window cannot see enough copies. In one probe run a GET and `mc stat`
+through such a node did not find an existing object right after the
+upload; whether the server answered 404 there (pgsty `3e954ad0`'s case)
+is a separate question, to be checked.
+
 ## Tests
 
-To come with the fix: a deterministic test of the reconnect (a fresh local
-drive with an empty ID, a peer's write in flight, the drive's `tmp` must
-survive and the PUT must keep all copies), and the probe above on the fix
-(0 of N runs with copies lost).
+- `cmd/erasure-sets-fresh-drive_test.go`:
+  - `TestConnectDisksAdoptsFormattedLocalDrive`: a formatted local drive
+    with the empty ID in slot 0 and a file in its `.minio.sys/tmp`;
+    `connectDisks` must keep the same drive, online, and the file. On the
+    code before the fix it fails with "connectDisks rebuilt the drive",
+    "must be online" and "the drive's .minio.sys/tmp lost a write in
+    flight".
+  - `TestConnectDisksKeepsDriveOfAnotherPosition`: a drive whose
+    `format.json` names another slot is not adopted and keeps its empty ID.
+  - `TestNewErasureSetsGivesRegisteredLocalDrivesTheirID`: the distributed
+    set-up with 16 registered drives without ID; every slot must hold its
+    registered drive, online. On the code before the fix all 16 slots
+    count as offline.
+  - `TestNewErasureSets` still passes.
+- The probe on the build server, 60 runs each, the harness's original
+  upload (without note 61's check, which would mask the defect):
+
+  | | `fd93be7ee` | with the fix |
+  |---|---|---|
+  | writes cut by the `tmp` move (`renameData` "file not found") | 29 | **0** |
+  | objects acknowledged with 12 copies, no raised parity | 4 runs | **0** |
+  | form 3 (object removed by heal) | 2 (6 in a first series of 60) | **0** |
+  | uploads with raised parity from the node's own drives | ~9 runs | **0** |
+  | read-quorum answers from a partial view (see "Remaining") | 2 | 4 |
+
+- CI of the pull request.
