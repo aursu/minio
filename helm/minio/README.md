@@ -1,35 +1,32 @@
 # MinIO Community Helm Chart
 
-[![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io) [![license](https://img.shields.io/badge/license-AGPL%20V3-blue)](https://github.com/minio/minio/blob/master/LICENSE)
+[![license](https://img.shields.io/badge/license-AGPL%20V3-blue)](../../LICENSE)
 
 MinIO is a High Performance Object Storage released under GNU Affero General Public License v3.0. It is API compatible with Amazon S3 cloud storage service. Use MinIO to build high performance infrastructure for machine learning, analytics and application data workloads.
 
 | IMPORTANT |
 | -------------------------- |
-| This Helm chart is community built, maintained, and supported. MinIO does not guarantee support for any given bug, feature request, or update referencing this chart. <br/><br/> MinIO publishes a separate [MinIO Kubernetes Operator and Tenant Helm Chart](https://github.com/minio/operator/tree/master/helm) that is officially maintained and supported. MinIO strongly recommends using the MinIO Kubernetes Operator for production deployments. See [Deploy Operator With Helm](https://docs.min.io/community/minio-object-store/operations/deployments/k8s-deploy-operator-helm-on-kubernetes.html?ref=github) for additional documentation. |
+| This Helm chart is community built and maintained. In the [`aursu/minio`](https://github.com/aursu/minio) fork, [`values.yaml`](./values.yaml) still defaults to legacy `quay.io/minio/minio` and `quay.io/minio/mc` tags (`RELEASE.2024-*`). Override `image.repository` and `image.tag` to deploy `ghcr.io/aursu/minio` fork images. <br/><br/> Upstream MinIO also published a separate [MinIO Kubernetes Operator and Tenant Helm Chart](https://github.com/minio/operator/tree/master/helm); see [Deploy Operator With Helm](https://docs.min.io/community/minio-object-store/operations/deployments/k8s-deploy-operator-helm-on-kubernetes.html?ref=github) for historical Operator docs. |
 
 ## Introduction
 
-This chart bootstraps MinIO Cluster on [Kubernetes](http://kubernetes.io) using the [Helm](https://helm.sh) package manager.
+This chart bootstraps MinIO Cluster on [Kubernetes](https://kubernetes.io) using the [Helm](https://helm.sh) package manager.
 
 ## Prerequisites
 
-- Helm cli with Kubernetes cluster configured.
-- PV provisioner support in the underlying infrastructure. (We recommend using <https://github.com/minio/direct-csi>)
-- Use Kubernetes version v1.19 and later for best experience.
+- Helm 3 CLI with a configured Kubernetes cluster.
+- PV provisioner support in the underlying infrastructure (for example, [`direct-csi`](https://github.com/minio/direct-csi)).
+- Kubernetes v1.19 or later.
 
-## Configure MinIO Helm repo
+## Installing the Chart
 
-```bash
-helm repo add minio https://charts.min.io/
-```
-
-### Installing the Chart
-
-Install this chart using:
+Clone [`aursu/minio`](https://github.com/aursu/minio) and install the chart directly from `./helm/minio`, overriding the image to `ghcr.io/aursu/minio` (pin a specific `RELEASE.*.aursu.*` tag from [GitHub Releases](https://github.com/aursu/minio/releases) in production):
 
 ```bash
-helm install --namespace minio --set rootUser=rootuser,rootPassword=rootpass123 --generate-name minio/minio
+helm install --namespace minio --create-namespace \
+  --set image.repository=ghcr.io/aursu/minio,image.tag=latest \
+  --set rootUser=rootuser,rootPassword=rootpass123 \
+  --generate-name ./helm/minio
 ```
 
 The command deploys MinIO on the Kubernetes cluster in the default configuration. The [configuration](#configuration) section lists the parameters that can be configured during installation.
@@ -39,7 +36,10 @@ The command deploys MinIO on the Kubernetes cluster in the default configuration
 Minimal toy setup for testing purposes can be deployed using:
 
 ```bash
-helm install --set resources.requests.memory=512Mi --set replicas=1 --set persistence.enabled=false --set mode=standalone --set rootUser=rootuser,rootPassword=rootpass123 --generate-name minio/minio
+helm install --set image.repository=ghcr.io/aursu/minio,image.tag=latest \
+  --set resources.requests.memory=512Mi --set replicas=1 --set persistence.enabled=false \
+  --set mode=standalone --set rootUser=rootuser,rootPassword=rootpass123 \
+  --generate-name ./helm/minio
 ```
 
 ### Upgrading the Chart
@@ -50,22 +50,22 @@ You can use Helm to update MinIO version in a live release. Assuming your releas
 helm get values my-release > old_values.yaml
 ```
 
-Then change the field `image.tag` in `old_values.yaml` file with MinIO image tag you want to use. Now update the chart using
+Then change `image.repository` (for example `ghcr.io/aursu/minio`) and `image.tag` in `old_values.yaml` to the MinIO image tag you want to use. Now update the chart using:
 
 ```bash
-helm upgrade -f old_values.yaml my-release minio/minio
+helm upgrade -f old_values.yaml my-release ./helm/minio
 ```
 
 Default upgrade strategies are specified in the `values.yaml` file. Update these fields if you'd like to use a different strategy.
 
 ### Configuration
 
-Refer the [Values file](./values.yaml) for all the possible config fields.
+Refer to [values.yaml](./values.yaml) for all available configuration fields.
 
 You can specify each parameter using the `--set key=value[,key=value]` argument to `helm install`. For example,
 
 ```bash
-helm install --name my-release --set persistence.size=1Ti minio/minio
+helm install my-release --set persistence.size=1Ti ./helm/minio
 ```
 
 The above command deploys MinIO server with a 1Ti backing persistent volume.
@@ -73,7 +73,7 @@ The above command deploys MinIO server with a 1Ti backing persistent volume.
 Alternately, you can provide a YAML file that specifies parameter values while installing the chart. For example,
 
 ```bash
-helm install --name my-release -f values.yaml minio/minio
+helm install my-release -f values.yaml ./helm/minio
 ```
 
 ### Persistence
@@ -81,7 +81,7 @@ helm install --name my-release -f values.yaml minio/minio
 This chart provisions a PersistentVolumeClaim and mounts corresponding persistent volume to default location `/export`. You'll need physical storage available in the Kubernetes cluster for this to work. If you'd rather use `emptyDir`, disable PersistentVolumeClaim by:
 
 ```bash
-helm install --set persistence.enabled=false minio/minio
+helm install --set persistence.enabled=false ./helm/minio
 ```
 
 > *"An emptyDir volume is first created when a Pod is assigned to a Node, and exists as long as that Pod is running on that node. When a Pod is removed from a node for any reason, the data in the emptyDir is deleted forever."*
@@ -95,7 +95,7 @@ If a Persistent Volume Claim already exists, specify it during installation.
 3. Install the chart
 
 ```bash
-helm install --set persistence.existingClaim=PVC_NAME minio/minio
+helm install --set persistence.existingClaim=PVC_NAME ./helm/minio
 ```
 
 ### NetworkPolicy
@@ -104,13 +104,6 @@ To enable network policy for MinIO,
 install [a networking plugin that implements the Kubernetes
 NetworkPolicy spec](https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy#before-you-begin),
 and set `networkPolicy.enabled` to `true`.
-
-For Kubernetes v1.5 & v1.6, you must also turn on NetworkPolicy by setting
-the DefaultDeny namespace annotation. Note: this will enforce policy for *all* pods in the namespace:
-
-```
-kubectl annotate namespace default "net.beta.kubernetes.io/network-policy={\"ingress\":{\"isolation\":\"DefaultDeny\"}}"
-```
 
 When using `Cilium` as a CNI in your cluster, please edit the `flavor` field to `cilium`.
 
@@ -134,7 +127,7 @@ kubectl create secret generic my-minio-secret --from-literal=rootUser=foobarbaz 
 Then install the chart, specifying that you want to use an existing secret:
 
 ```bash
-helm install --set existingSecret=my-minio-secret minio/minio
+helm install --set existingSecret=my-minio-secret ./helm/minio
 ```
 
 The following fields are expected in the secret:
@@ -157,7 +150,7 @@ kubectl create secret generic tls-ssl-minio --from-file=path/to/private.key --fr
 Then install the chart, specifying that you want to use the TLS secret:
 
 ```bash
-helm install --set tls.enabled=true,tls.certSecret=tls-ssl-minio minio/minio
+helm install --set tls.enabled=true,tls.certSecret=tls-ssl-minio ./helm/minio
 ```
 
 ### Installing certificates from third party CAs
@@ -191,7 +184,7 @@ or
 Install the chart, specifying the buckets you want to create after install:
 
 ```bash
-helm install --set buckets[0].name=bucket1,buckets[0].policy=none,buckets[0].purge=false minio/minio
+helm install --set buckets[0].name=bucket1,buckets[0].policy=none,buckets[0].purge=false ./helm/minio
 ```
 
 Description of the configuration parameters used above -
@@ -205,7 +198,7 @@ Description of the configuration parameters used above -
 Install the chart, specifying the policies you want to create after install:
 
 ```bash
-helm install --set policies[0].name=mypolicy,policies[0].statements[0].resources[0]='arn:aws:s3:::bucket1',policies[0].statements[0].actions[0]='s3:ListBucket',policies[0].statements[0].actions[1]='s3:GetObject' minio/minio
+helm install --set policies[0].name=mypolicy,policies[0].statements[0].resources[0]='arn:aws:s3:::bucket1',policies[0].statements[0].actions[0]='s3:ListBucket',policies[0].statements[0].actions[1]='s3:GetObject' ./helm/minio
 ```
 
 Description of the configuration parameters used above -
@@ -220,13 +213,13 @@ Description of the configuration parameters used above -
 Install the chart, specifying the users you want to create after install:
 
 ```bash
-helm install --set users[0].accessKey=accessKey,users[0].secretKey=secretKey,users[0].policy=none,users[1].accessKey=accessKey2,users[1].secretRef=existingSecret,users[1].secretKey=password,users[1].policy=none minio/minio
+helm install --set users[0].accessKey=accessKey,users[0].secretKey=secretKey,users[0].policy=none,users[1].accessKey=accessKey2,users[1].existingSecret=existingSecret,users[1].existingSecretKey=password,users[1].policy=none ./helm/minio
 ```
 
 Description of the configuration parameters used above -
 
 - `users[].accessKey` - accessKey of user
-- `users[].secretKey` - secretKey of usersecretRef
+- `users[].secretKey` - secretKey of user
 - `users[].existingSecret` - secret name that contains the secretKey of user
 - `users[].existingSecretKey` - data key in existingSecret secret containing the secretKey
 - `users[].policy` - name of the policy to assign to user
@@ -236,13 +229,13 @@ Description of the configuration parameters used above -
 Install the chart, specifying the service accounts you want to create after install:
 
 ```bash
-helm install --set svcaccts[0].accessKey=accessKey,svcaccts[0].secretKey=secretKey,svcaccts[0].user=parentUser,svcaccts[1].accessKey=accessKey2,svcaccts[1].secretRef=existingSecret,svcaccts[1].secretKey=password,svcaccts[1].user=parentUser2 minio/minio
+helm install --set svcaccts[0].accessKey=accessKey,svcaccts[0].secretKey=secretKey,svcaccts[0].user=parentUser,svcaccts[1].accessKey=accessKey2,svcaccts[1].existingSecret=existingSecret,svcaccts[1].existingSecretKey=password,svcaccts[1].user=parentUser2 ./helm/minio
 ```
 
 Description of the configuration parameters used above -
 
 - `svcaccts[].accessKey` - accessKey of service account
-- `svcaccts[].secretKey` - secretKey of svcacctsecretRef
+- `svcaccts[].secretKey` - secretKey of service account
 - `svcaccts[].existingSecret` - secret name that contains the secretKey of service account
 - `svcaccts[].existingSecretKey` - data key in existingSecret secret containing the secretKey
 - `svcaccts[].user` - name of the parent user to assign to service account

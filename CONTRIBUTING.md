@@ -1,82 +1,70 @@
-# MinIO Contribution Guide [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io) [![Docker Pulls](https://img.shields.io/docker/pulls/minio/minio.svg?maxAge=604800)](https://hub.docker.com/r/minio/minio/)
+# MinIO Contribution Guide (`aursu/minio`)
 
-``MinIO`` community welcomes your contribution. To make the process as seamless as possible, we recommend you read this contribution guide.
+Contributions to the [`aursu/minio`](https://github.com/aursu/minio) fork are welcome. Please read this guide and [`CLAUDE.md`](CLAUDE.md) before opening a pull request.
 
 ## Development Workflow
 
-Start by forking the MinIO GitHub repository, make changes in a branch and then send a pull request. We encourage pull requests to discuss code changes. Here are the steps in details:
+All changes reach `aursu/minio:master` through pull requests from short-lived branches.
 
-### Setup your MinIO GitHub Repository
+### 1. Fork and Clone `aursu/minio`
 
-Fork [MinIO upstream](https://github.com/minio/minio/fork) source repository to your own personal repository. Copy the URL of your MinIO fork (you will need it for the `git clone` command below).
+Fork [`aursu/minio`](https://github.com/aursu/minio) to your GitHub account, then clone your fork and add `upstream` pointing to `aursu/minio`:
 
 ```sh
-git clone https://github.com/minio/minio
+git clone https://github.com/<your-username>/minio.git
 cd minio
-go install -v
-ls $(go env GOPATH)/bin/minio
+git remote add upstream https://github.com/aursu/minio.git
+git fetch upstream
 ```
 
-### Set up git remote as ``upstream``
+> [!IMPORTANT]
+> Make sure your PR base repository is `aursu/minio:master`, **not** `minio/minio`. Also do not run `go install github.com/minio/minio@latest`, as `go.mod` retains the upstream module path.
+
+### 2. Create a Short-Lived Feature Branch
+
+Branch from `master` before making changes:
 
 ```sh
-$ cd minio
-$ git remote add upstream https://github.com/minio/minio
-$ git fetch upstream
-$ git merge upstream/master
-...
+git checkout -b my-feature master
 ```
 
-### Create your feature branch
+### 3. Build and Test Changes
 
-Before making code changes, make sure you create a separate branch for these changes
+Check the Go toolchain requirement in [`go.mod`](go.mod) (`go 1.26.0`, toolchain `go1.27.4`), or build in Docker via [`Dockerfile.release`](Dockerfile.release).
 
-```
-git checkout -b my-new-feature
-```
+- Add unit/regression tests covering new behavior or bug fixes.
+- Run `make verifiers`, `make test`, and `make build` (or `CGO_ENABLED=0 go build -tags kqueue -trimpath -o minio .`).
+- Keep changes in one small, reviewable unit per PR.
+- Add a concise development note in [`fork/notes/`](fork/notes) for code changes (what, why, and why not the alternative).
+- Leave upstream `docs/` untouched unless explicitly intended, so diffs against upstream remain clean.
+- Write all repository docs, commit messages, notes, and code comments in English.
 
-### Test MinIO server changes
+If you have questions, open a discussion or issue at [GitHub Issues](https://github.com/aursu/minio/issues).
 
-After your code changes, make sure
+### 4. Commit and Push
 
-- To add test cases for the new code. If you have questions about how to do it, please ask on our [Slack](https://slack.min.io) channel.
-- To run `make verifiers`
-- To squash your commits into a single commit. `git rebase -i`. It's okay to force update your pull request.
-- To run `make test` and `make build` completes.
+When cherry-picking upstream commits, use `git cherry-pick -x`. Write clear commit messages explaining **what** changed and **why** (see [How to Write a Git Commit Message](https://chris.beams.io/posts/git-commit/)).
 
-### Commit changes
-
-After verification, commit your changes. This is a [great post](https://chris.beams.io/posts/git-commit/) on how to write useful commit messages
-
-```
-git commit -am 'Add some feature'
+```sh
+git commit -am 'subsystem: concise description'
+git push origin my-feature
 ```
 
-### Push to the branch
+### 5. Create a Pull Request
 
-Push your locally committed changes to the remote origin (your fork)
-
-```
-git push origin my-new-feature
-```
-
-### Create a Pull Request
-
-Pull requests can be created via GitHub. Refer to [this document](https://help.github.com/articles/creating-a-pull-request/) for detailed steps on how to create a pull request. After a Pull Request gets peer reviewed and approved, it will be merged.
+Open a pull request targeting `aursu/minio:master` using [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) (see [Creating a pull request](https://help.github.com/articles/creating-a-pull-request/)).
+PRs are merged via merge commit or rebase — **never squash**, so commit provenance and `-x` cherry-pick trailers are preserved.
 
 ## FAQs
 
-### How does ``MinIO`` manage dependencies?
+### How does MinIO manage dependencies?
 
-``MinIO`` uses `go mod` to manage its dependencies.
+MinIO uses `go mod` (`go.mod` / `go.sum`).
 
-- Run `go get foo/bar` in the source folder to add the dependency to `go.mod` file.
+- Add or upgrade a dependency: `go get foo/bar@version`
+- Remove unused dependencies: edit imports and run `go mod tidy`
+- Check known vulnerabilities: run `govulncheck ./...`
 
-To remove a dependency
+### What are the coding guidelines?
 
-- Edit your code and remove the import reference.
-- Run `go mod tidy` in the source folder to remove dependency from `go.mod` file.
-
-### What are the coding guidelines for MinIO?
-
-``MinIO`` is fully conformant with Golang style. Refer: [Effective Go](https://github.com/golang/go/wiki/CodeReviewComments) article from Golang project. If you observe offending code, please feel free to send a pull request or ping us on [Slack](https://slack.min.io).
+Follow standard Go style and [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments), plus MinIO's existing error-handling and style conventions enforced by `make verifiers` and `golangci-lint`.

@@ -1,9 +1,8 @@
 > [!NOTE]
-> **THIS REPOSITORY IS NO LONGER MAINTAINED.**
+> **`aursu/minio` is an actively maintained security and dependency fork of MinIO Community Edition.**
 >
-> **Alternatives:**
-> - **[AIStor Free](https://min.io/download)** — Full-featured, standalone edition for community use (free license)
-> - **[AIStor Enterprise](https://min.io/pricing)** — Distributed edition with commercial support
+> Upstream `minio/minio` ended Community Edition maintenance and withdrew public binary and Docker Hub (`minio/minio`) distributions.
+> This fork continues from upstream `RELEASE.2025-10-15T17-29-55Z` with Go toolchain updates, dependency and security patches, prebuilt container images (`ghcr.io/aursu/minio`), and the full embedded web Console restored via [`aursu/console`](https://github.com/aursu/console).
 
 ---
 
@@ -11,110 +10,127 @@
 
 [![license](https://img.shields.io/badge/license-AGPL%20V3-blue)](LICENSE)
 
-[![MinIO](.github/logo.svg)](https://min.io)
+[![MinIO](.github/logo.svg)](https://github.com/aursu/minio)
 
 MinIO is a high-performance, S3-compatible object storage solution released under the GNU AGPL v3.0 license.
 Designed for speed and scalability, it powers AI/ML, analytics, and data-intensive workloads with industry-leading performance.
 
 - S3 API Compatible – Seamless integration with existing S3 tools
 - Built for AI & Analytics – Optimized for large-scale data pipelines
-- High Performance – Ideal for demanding storage workloads.
+- High Performance – Ideal for demanding storage workloads
 
-This README provides instructions for building MinIO from source and deploying onto baremetal hardware.
-Use the [MinIO Documentation](https://github.com/minio/docs) project to build and host a local copy of the documentation.
+This README provides instructions for running prebuilt container images, building container images or binaries from source, and verifying your MinIO deployment.
+For detailed fork changes, verification results, and release notes, see [`fork/reports/`](fork/reports) and [`fork/notes/`](fork/notes).
 
 ## MinIO is Open Source Software
 
-We designed MinIO as Open Source software for the Open Source software community. We encourage the community to remix, redesign, and reshare MinIO under the terms of the AGPLv3 license.
+MinIO is Open Source software licensed under the GNU AGPLv3 license. You are encouraged to inspect, modify, build, and redistribute MinIO under the terms of AGPLv3.
 
 All usage of MinIO in your application stack requires validation against AGPLv3 obligations, which include but are not limited to the release of modified code to the community from which you have benefited. Any commercial/proprietary usage of the AGPLv3 software, including repackaging or reselling services/features, is done at your own risk.
 
 The AGPLv3 provides no obligation by any party to support, maintain, or warranty the original or any modified work.
-All support is provided on a best-effort basis through GitHub, and any member of the community is welcome to contribute and assist others in their usage of the software.
+Support for this fork is provided on a best-effort basis through [GitHub](https://github.com/aursu/minio).
 
-MinIO [AIStor](https://www.min.io/product/aistor) includes enterprise-grade support and licensing for workloads which require commercial or proprietary usage and production-level SLA/SLO-backed support. For more information, [reach out for a quote](https://min.io/pricing).
+## Distribution & Installation Options
 
-## Source-Only Distribution
+Because upstream withdrew `dl.min.io` downloads (HTTP 410) and `minio/minio` images on Docker Hub, this fork provides three supported ways to run MinIO:
 
-**Important:** The MinIO community edition is now distributed as source code only. We will no longer provide pre-compiled binary releases for the community version.
+1. **Pull prebuilt container images** from GitHub Container Registry (`ghcr.io/aursu/minio`) — includes `minio` and [`mc`](https://github.com/aursu/mc)
+2. **Build a Docker image from source** using `Dockerfile.release` (no local Go toolchain required) or `Dockerfile` (from a local binary)
+3. **Compile from source** by cloning `https://github.com/aursu/minio`
 
-### Installing Latest MinIO Community Edition
+See [GitHub Releases](https://github.com/aursu/minio/releases) for tagged fork releases (`RELEASE.*.aursu.*`). Upstream historical release notes remain archived at [upstream releases](https://github.com/minio/minio/releases).
 
-To use MinIO community edition, you have two options:
+## Run from Container Image
 
-1. **Install from source** using `go install github.com/minio/minio@latest` (recommended)
-2. **Build a Docker image** from the provided Dockerfile
-
-See the sections below for detailed instructions on each method.
-
-### Legacy Binary Releases
-
-Historical pre-compiled binary releases remain available for reference but are no longer maintained:
-
-- GitHub Releases (release notes): https://github.com/minio/minio/releases
-- Direct downloads from `dl.min.io` were withdrawn (HTTP 410), and the `minio/minio` images were removed from Docker Hub.
-
-**These legacy binaries will not receive updates.** We strongly recommend using source builds for access to the latest features, bug fixes, and security updates.
-
-## Install from Source
-
-Use the following commands to compile and run a standalone MinIO server from source.
-If you do not have a working Golang environment, please follow [How to install Golang](https://go.dev/doc/install). Minimum version required is [go1.24](https://go.dev/dl/#stable)
+Pull and run the latest `aursu/minio` container image (`linux/amd64`, built from `Dockerfile.release` with `minio` and `mc` bundled):
 
 ```sh
-go install github.com/minio/minio@latest
+docker run -p 9000:9000 -p 9001:9001 \
+  -v /mnt/data:/data \
+  ghcr.io/aursu/minio:latest server /data --console-address :9001
 ```
 
-You can alternatively run `go build` and use the `GOOS` and `GOARCH` environment variables to control the OS and architecture target.
-For example:
-
-```
-env GOOS=linux GOARCH=arm64 go build
-```
-
-Start MinIO by running `minio server PATH` where `PATH` is any empty folder on your local filesystem.
-
-The MinIO deployment starts using default root credentials `minioadmin:minioadmin`.
-You can test the deployment using the MinIO Console, an embedded web-based object browser built into MinIO Server.
-Point a web browser running on the host machine to <http://127.0.0.1:9000> and log in with the root credentials.
-You can use the Browser to create buckets, upload objects, and browse the contents of the MinIO server.
-
-You can also connect using any S3-compatible tool, such as the MinIO Client `mc` commandline tool:
-
-```sh
-mc alias set local http://localhost:9000 minioadmin minioadmin
-mc admin info local
-```
-
-See [Test using MinIO Client `mc`](#test-using-minio-client-mc) for more information on using the `mc` commandline tool.
-For application developers, see [MinIO SDKs](https://github.com/minio/docs/blob/main/source/developers/minio-drivers.rst) to view MinIO SDKs for supported languages.
-
-> [!NOTE]
-> Production environments using compiled-from-source MinIO binaries do so at their own risk.
-> The AGPLv3 license provides no warranties nor liabilities for any such usage.
+Pin a specific release tag (for example, `ghcr.io/aursu/minio:RELEASE.2026-11-26T13-57-40Z.aursu.4`) in production deployments instead of `:latest`. See [Releases](https://github.com/aursu/minio/releases) for available tags.
 
 ## Build Docker Image
 
-You can use the `docker build .` command to build a Docker image on your local host machine.
-You must first [build MinIO](#install-from-source) and ensure the `minio` binary exists in the project root.
+### Option A: Self-contained build (`Dockerfile.release`)
 
-The following command builds the Docker image using the default `Dockerfile` in the root project directory with the repository and image tag `myminio:minio`
+[`Dockerfile.release`](Dockerfile.release) compiles `minio` from source inside Docker (with Go 1.27.4) and bundles `mc` from `aursu/mc` onto Rocky Linux 9 UBI Micro:
+
+```sh
+docker build -f Dockerfile.release -t myminio:minio .
+```
+
+### Option B: Package a local binary (`Dockerfile`)
+
+[`Dockerfile`](Dockerfile) expects a locally compiled `minio` binary in the repository root. First [build MinIO from source](#install-from-source) so `./minio` exists, then run:
 
 ```sh
 docker build -t myminio:minio .
 ```
 
-Use `docker image ls` to confirm the image exists in your local repository.
-You can run the server using standard Docker invocation:
+### Run the built image
 
 ```sh
-docker run -p 9000:9000 -p 9001:9001 myminio:minio server /tmp/minio --console-address :9001
+docker run -p 9000:9000 -p 9001:9001 myminio:minio server /data --console-address :9001
 ```
 
-Complete documentation for building Docker containers, managing custom images, or loading images into orchestration platforms is out of scope for this documentation.
-You can modify the `Dockerfile` and `dockerscripts/docker-entrypoint.sh` as-needed to reflect your specific image requirements.
+Complete documentation for building Docker containers, managing custom images, or loading images into orchestration platforms is out of scope for this README.
+You can modify [`Dockerfile`](Dockerfile), [`Dockerfile.release`](Dockerfile.release), and [`dockerscripts/docker-entrypoint.sh`](dockerscripts/docker-entrypoint.sh) as needed for your environment.
 
-See the [MinIO Container](https://github.com/minio/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst) documentation for more guidance on running MinIO within a Container image.
+See the [MinIO Container](https://github.com/minio/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst) documentation for more guidance on running MinIO within a container image.
+
+## Install from Source
+
+Use the following commands to compile and run a MinIO server from source.
+If you do not have a working Go environment, follow [How to install Go](https://go.dev/doc/install). Minimum Go version in [`go.mod`](go.mod) is `go 1.26.0` (toolchain `go1.27.4` on [go.dev/dl](https://go.dev/dl/)).
+
+> [!IMPORTANT]
+> Do **not** use `go install github.com/minio/minio@latest`: `go.mod` retains the upstream module path, so `go install` fetches the archived upstream repository rather than `aursu/minio`. Clone this repository and build locally instead.
+
+```sh
+git clone https://github.com/aursu/minio.git
+cd minio
+CGO_ENABLED=0 go build -tags kqueue -trimpath -o minio .
+```
+
+Or use the [`Makefile`](Makefile):
+
+```sh
+make build
+```
+
+You can also cross-compile using `GOOS` and `GOARCH`. For example:
+
+```sh
+env CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags kqueue -trimpath -o minio .
+```
+
+Start MinIO by running `./minio server PATH` where `PATH` is an empty folder on your local filesystem:
+
+```sh
+./minio server /tmp/minio --console-address :9001
+```
+
+The MinIO deployment starts using default root credentials `minioadmin:minioadmin`.
+You can test the deployment using the MinIO Console, an embedded web-based object browser built into MinIO Server (`aursu/console`).
+Point a web browser running on the host machine to <http://127.0.0.1:9001> (or <http://127.0.0.1:9000> if `--console-address` is omitted) and log in with the root credentials.
+You can use the Console to create buckets, upload objects, and manage the MinIO server.
+
+You can also connect using any S3-compatible tool, such as the MinIO Client [`mc`](https://github.com/aursu/mc) command-line tool:
+
+```sh
+mc alias set local http://127.0.0.1:9000 minioadmin minioadmin
+mc admin info local
+```
+
+See [Test using MinIO Client `mc`](#test-using-minio-client-mc) for more information on using the `mc` command-line tool.
+For application developers, see [MinIO SDKs](https://github.com/minio/docs/blob/main/source/developers/minio-drivers.rst) to view MinIO SDKs for supported languages.
+
+> [!NOTE]
+> The AGPLv3 license provides no warranties or liabilities for production usage. Validate upgrades and backups against your workload before deploying.
 
 ## Install using Helm Charts
 
@@ -123,37 +139,39 @@ There are two paths for installing MinIO onto Kubernetes infrastructure:
 - Use the [MinIO Operator](https://github.com/minio/operator)
 - Use the community-maintained [Helm charts](helm/minio)
 
-See the [MinIO Documentation](https://github.com/minio/docs/blob/main/source/operations/deployments/kubernetes.rst) for guidance on deploying using the Operator.
-The Community Helm chart has instructions in the folder-level README.
+See the [MinIO Kubernetes Documentation](https://github.com/minio/docs/blob/main/source/operations/deployments/kubernetes.rst) for guidance on deploying using the Operator.
+The community Helm chart has instructions in its [chart README](helm/minio/README.md) (override the container image repository and tag to point at `ghcr.io/aursu/minio`).
 
 ## Test MinIO Connectivity
 
 ### Test using MinIO Console
 
-MinIO Server comes with an embedded web based object browser.
-Point your web browser to <http://127.0.0.1:9000> to ensure your server has started successfully.
+MinIO Server comes with an embedded web-based object browser.
+If you started MinIO with `--console-address :9001`, point your web browser to <http://127.0.0.1:9001>.
 
 > [!NOTE]
-> MinIO runs console on random port by default, if you wish to choose a specific port use `--console-address` to pick a specific interface and port.
+> When `--console-address` is omitted, MinIO binds the Console to a random port and browser requests to port `9000` redirect to it. Use `--console-address` to pin a specific interface and port.
 
 ### Test using MinIO Client `mc`
 
-`mc` provides a modern alternative to UNIX commands like ls, cat, cp, mirror, diff etc. It supports filesystems and Amazon S3 compatible cloud storage services.
+`mc` provides a modern alternative to UNIX commands like `ls`, `cat`, `cp`, `mirror`, and `diff`. It supports filesystems and Amazon S3-compatible object storage services.
 
-The following commands set a local alias, validate the server information, create a bucket, copy data to that bucket, and list the contents of the bucket.
+The following commands set a local alias, validate server info, create a bucket, copy data to that bucket, and list the contents of the bucket:
 
 ```sh
-mc alias set local http://localhost:9000 minioadmin minioadmin
-mc admin info
-mc mb data
-mc cp ~/Downloads/mydata data/
-mc ls data/
+mc alias set local http://127.0.0.1:9000 minioadmin minioadmin
+mc admin info local
+mc mb local/data
+mc cp ~/Downloads/mydata local/data/
+mc ls local/data/
 ```
 
-Follow the MinIO Client [Quickstart Guide](https://github.com/minio/docs/blob/main/source/reference/minio-mc.rst) for further instructions.
+Follow the MinIO Client [Quickstart Guide](https://github.com/minio/docs/blob/main/source/reference/minio-mc.rst) for further instructions, or see [`aursu/mc`](https://github.com/aursu/mc) for the fork's client builds.
 
 ## Explore Further
 
+- [Fork Release Reports](fork/reports) and [Engineering Notes](fork/notes)
+- [In-Repository Documentation](docs) (`config`, `distributed`, `erasure`, `resiliency`, `security`)
 - [The MinIO documentation sources](https://github.com/minio/docs/blob/main/source/index.rst)
 - [MinIO Erasure Code Overview](https://github.com/minio/docs/blob/main/source/operations/concepts/erasure-coding.rst)
 - [Use `mc` with MinIO Server](https://github.com/minio/docs/blob/main/source/reference/minio-mc.rst)
@@ -161,7 +179,7 @@ Follow the MinIO Client [Quickstart Guide](https://github.com/minio/docs/blob/ma
 
 ## Contribute to MinIO Project
 
-Please follow MinIO [Contributor's Guide](CONTRIBUTING.md) for guidance on making new contributions to the repository.
+Please follow the [Contributor's Guide](CONTRIBUTING.md) and review [`CLAUDE.md`](CLAUDE.md) for fork conventions before opening pull requests.
 
 ## License
 
