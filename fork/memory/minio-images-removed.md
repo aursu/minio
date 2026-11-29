@@ -1,6 +1,6 @@
 ---
 name: minio-images-removed
-description: MinIO's public server and mc images are gone from Docker Hub and Quay; use Alexander's copies in ghcr.io/aursu/minio/* (public) — last official server, mc, and the Dex/OpenLDAP test images.
+description: MinIO's public server and mc images are gone from Docker Hub and Quay; use Alexander's copies in ghcr.io/aursu/minio/* (public) — last official server, mc, Dex/OpenLDAP test images; the fork's own releases are ghcr.io/aursu/minio:RELEASE.*.aursu.*.
 metadata:
   type: reference
 ---
@@ -21,5 +21,14 @@ Copies in Alexander's registry, all public, amd64, verified 2026-11-19:
 
 Copied with `docker buildx imagetools create`, which wraps the original
 single manifest in a manifest list: compare the inner digest, not the top one.
+
+**The fork's own server releases** (since 2026-11-24) are a different
+repository path: `ghcr.io/aursu/minio:RELEASE.<time>.aursu.<N>` and
+`:latest`, public, amd64, built and pushed by
+`.github/workflows/release-image.yml` on a release tag (note 18), with the
+full console and `mc` inside. Releases and their digests are in the
+per-release reports (`fork/reports/06`–`09` for `aursu.1`–`aursu.4`). Use
+them, not the copy above, wherever the fork's server is meant; the copy
+above stays the reference for the last official upstream image.
 
 Related: [[aistor-not-usable]], [[console-source-go-proxy]].
