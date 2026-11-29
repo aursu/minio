@@ -117,11 +117,16 @@ precondition itself does not depend on any readiness signal.
 
 ## Open
 
-The second mechanism is a small server defect (local drives of a fresh
+~~The second mechanism is a small server defect (local drives of a fresh
 cluster count as offline for up to a second after placement; setting the
 ID in `newErasureSets`, as `connectDisks` does, would remove it). Its
 effect is limited to a new deployment's first second and is correct
-behaviour for the storage class, so it is recorded here, not changed.
+behaviour for the storage class, so it is recorded here, not changed.~~
+*Corrected 2026-11-29 (note 67): it is not harmless. The reconnect that
+ends that second rebuilds the drives and moves their `.minio.sys/tmp`
+away, cutting peers' uploads in flight; such a PUT is acknowledged at
+write quorum with zero redundancy, and the next lost copy loses the
+object — the third shape of this flake. Fixed by note 67.*
 
 In the deterministic test some objects written while `minio4` was down had
 12 copies and **no** raised-parity key, i.e. default parity with four
