@@ -52,11 +52,29 @@ offline; 5 runs of `aursu.4`, 5 of this branch's first version):
 - 2 of the 10 runs had empty slots at start; in one they were filled before
   the upload, in the other not.
 
+A second measurement (5 runs of `master` `fd93be7ee`, 5 of this change,
+same debug build) found a **second way** to the same state, in every failed
+`master` run: the node serving the upload counted its **own** drives
+offline. In `master` run 4, `minio3` placed its sets at 19:03:23.972,
+served requests from 19:03:24.036, took uploads at 19:03:24.453 with all
+eight local drives "offline" (parity raised by four), and reconnected them
+at 19:03:24.663. The cause: at start each local drive is registered with
+the disk ID read from its `format.json` (`storage-rest-server.go`); on a
+fresh drive there is none yet, so the ID is empty. `newErasureSets` puts
+that registered drive into the set without setting the ID the format now
+gives it, and `IsOnline()` compares the stored ID with the empty one —
+false — until the first reconnect, 0–1 s after placement, sets it. It
+happens only on a cluster's first start (drives not formatted yet), which
+is every run of this test; on a restart the ID is read from `format.json`
+and the drives are online at once.
+
 Raising parity for drives a node does not see is the storage class doing
-what it promises, not a defect: the object keeps its durability, and heal
-writes the missing copies later. Background heal can even restore all 16
-copies while the raised parity stays, which is why the check looks for the
-raised-parity key and not only for the copy count.
+what it promises: the object keeps its durability, and heal writes the
+missing copies later. Background heal can even restore all 16 copies while
+the raised parity stays, which is why the check looks for the raised-parity
+key and not only for the copy count. Whatever makes a drive look offline at
+upload — a peer late at start, local drives of a fresh cluster in their
+first second, or anything not found yet — the check catches the result.
 
 ### Correction (first version of this change)
 
@@ -90,10 +108,20 @@ precondition itself does not depend on any readiness signal.
   uploaded again, and passed with 16 copies each.
 - `shellcheck` 0.10.0 and `shfmt -s` 3.10.0 on the setup script: no
   findings.
-- The full suite on the build server, this branch against `master`: results
-  in the pull request.
+- The full suite on the build server, interleaved, 5 runs each: `master`
+  **2/5** clean (15, 4 and 9 tests failed; objects written with raised
+  parity in each failed run), this change **5/5** clean. In two of the five
+  the check found two objects at 12 copies with raised parity and uploaded
+  again (one round each, about 6 s).
+- CI of the pull request: the resiliency job 21/21.
 
 ## Open
+
+The second mechanism is a small server defect (local drives of a fresh
+cluster count as offline for up to a second after placement; setting the
+ID in `newErasureSets`, as `connectDisks` does, would remove it). Its
+effect is limited to a new deployment's first second and is correct
+behaviour for the storage class, so it is recorded here, not changed.
 
 In the deterministic test some objects written while `minio4` was down had
 12 copies and **no** raised-parity key, i.e. default parity with four
