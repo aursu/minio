@@ -283,7 +283,20 @@ CI jobs that embed it raise the line inside the job, which is why they pass.
     (note 49); F3 sio and kms-go (#81, note 50); G SFTP, FTP, LDAP, OIDC,
     mTLS (#85, note 53). Stacked PRs (#68, #69, #72; #75–#77) were merged
     through #66 and #74. Held back on purpose: jsonparser, minio/mux,
-    go-systemd (note 40). **Open: H**, the indirect modules left over.
+    go-systemd (note 40).
+    **Done 2026-11-29.** After G: apache/thrift (#88, note 55; in
+    `aursu.5`); H, the indirect modules left over, by family: JWT/JOSE
+    (#91, note 58), Google SDK and OpenTelemetry (#94, note 59), the rest
+    (#95, note 60), the console family with aursu/console #30 (#97,
+    note 62); then new releases of direct modules: mysql, msgp, dperf,
+    zipindex (#100, note 65). Held at the version that keeps the build
+    and the other pins, each with its reason in the note: grpc 1.84 with
+    google api 0.310 and GCS storage 1.70 (grpc 1.85 needs envoy at a
+    commit; notes 59, 65), go-systemd 22.6 with etcd 3.6 and
+    prometheus/prometheus 0.311 (22.7 does not build for netbsd; notes
+    45, 60), minio/pkg 3.1.3 (note 49), sio 0.4.3 and kms-go/kms 0.6.0
+    (note 50), aead.dev/mtls 0.3.0 (0.4.0 fails 32-bit targets; note 53),
+    azblob 1.8.0 (1.8.1+ pulls arrow-go; note 46).
 
 Gate for every PR: unit suite as in the baseline; integration suites for
 anything touching IAM, STS, OIDC, LDAP, console, HTTP or dependencies.
@@ -339,7 +352,7 @@ Item 1 goes before the first release (decided 2026-11-23); 2–6 after it.
 
 **Status 2026-11-29: items 1–7 done.** Releases: `aursu.1` (items 1–2,
 report 06), `aursu.2` (items 3–6, report 07), `aursu.3` (item 7 paths,
-report 08); #83 goes into `aursu.5`.
+report 08), `aursu.5` (#83, report 10).
 
 Fixed along the way, outside the table:
 
@@ -351,7 +364,9 @@ Fixed along the way, outside the table:
 - range reads of compressed SSE objects at 1 MiB boundaries: #71,
   note 37; `aursu.4` (report 09);
 - FTP resumed downloads truncated after minio-go 7.4.1 (#80; never in a
-  release): #84, note 54, open when this status was written.
+  release): #84, note 54; in `aursu.5`;
+- serial drive speedtest (`mc support perf drive --serial`) measured
+  nothing, zero throughput and no error: #101, note 66; not yet released.
 
 Before every release: re-query OSV for `github.com/minio/minio` — new
 AIStor-only advisories keep appearing.
