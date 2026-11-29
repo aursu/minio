@@ -273,6 +273,17 @@ CI jobs that embed it raise the line inside the job, which is why they pass.
     (3.5.33). They go into 2.4.
 2.4 Remaining modules within majors, in groups. First the four modules
     `govulncheck` still lists as not called (end of 2.3).
+    **Status 2026-11-29** (groups: note 40): group 1, the not-called
+    findings (#39, note 16); A leaf modules (#66, note 40); B compress and
+    highwayhash (#68, note 41), msgp and xxh3 (#77, note 47), reedsolomon
+    and pgzip (#82, note 51); C1 Kafka and NATS (#69, note 42), C2 AMQP,
+    MQTT, Redis, MySQL, PostgreSQL (#72, note 43); D prometheus (#74,
+    note 44); D2 etcd 3.6 (#75, note 45); E tiering SDKs (#76, note 46);
+    F1 minio-go and madmin-go (#80, note 48); F2 minio/pkg stays at 3.1.3
+    (note 49); F3 sio and kms-go (#81, note 50); G SFTP, FTP, LDAP, OIDC,
+    mTLS (#85, note 53). Stacked PRs (#68, #69, #72; #75–#77) were merged
+    through #66 and #74. Held back on purpose: jsonparser, minio/mux,
+    go-systemd (note 40). **Open: H**, the indirect modules left over.
 
 Gate for every PR: unit suite as in the baseline; integration suites for
 anything touching IAM, STS, OIDC, LDAP, console, HTTP or dependencies.
@@ -322,8 +333,25 @@ Item 1 goes before the first release (decided 2026-11-23); 2–6 after it.
 | 2 | CVE-2026-40344, CVE-2026-41145 | unsigned-trailer uploads written without signature — cherry-pick of relvo-labs/granary `ea5efbdf53b6`, `2bd3cbd9f88b`, `a02d3dd81517`, note 20 |
 | 3 | CVE-2026-34204 | SSE metadata injection via replication headers — cherry-pick of relvo-labs/granary `be6063e8819f`, note 23 |
 | 4 | CVE-2026-39414 | S3 Select CSV (and JSON Lines) unbounded line → OOM — cherry-pick of relvo-labs/granary `a6f9814e5625` + `4dd1885b754f` + `3196f58fb2c7`, note 24 |
-| 5 | CVE-2026-33419 | LDAP STS enumeration + rate limit |
-| 6 | CVE-2026-42600 | `ReadMultiple` path traversal (distributed only) |
+| 5 | CVE-2026-33419 | LDAP STS enumeration + rate limit — our own code, the forks as a checklist: #54 (uniform failure, note 29), #55 (limits per account and address, note 30), #56, #57 (notes 31, 32) |
+| 6 | CVE-2026-42600 | `ReadMultiple` path traversal (distributed only) — the call removed: #64, note 35 |
+| 7 | (none) | storage RPC volumes and paths confined to the drive: #67, note 36; erasure geometry from a peer (a crafted `xl.meta` crashed every node on GET): #83, note 52 |
+
+**Status 2026-11-29: items 1–7 done.** Releases: `aursu.1` (items 1–2,
+report 06), `aursu.2` (items 3–6, report 07), `aursu.3` (item 7 paths,
+report 08); #83 goes into `aursu.5`.
+
+Fixed along the way, outside the table:
+
+- the client address only from trusted proxies (an `aws:SourceIp`
+  bypass with one header, found during item 5): #51, #52, #53, #58,
+  #59, #61, #62, notes 26–28, 33, 34; in `aursu.2`;
+- a data race in the Snowball extract permission check: #45, note 21;
+- gobwas/ws GO-2026-6940: #46, note 22;
+- range reads of compressed SSE objects at 1 MiB boundaries: #71,
+  note 37; `aursu.4` (report 09);
+- FTP resumed downloads truncated after minio-go 7.4.1 (#80; never in a
+  release): #84, note 54, open when this status was written.
 
 Before every release: re-query OSV for `github.com/minio/minio` — new
 AIStor-only advisories keep appearing.

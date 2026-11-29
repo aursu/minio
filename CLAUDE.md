@@ -5,6 +5,13 @@ Fork of `minio/minio` (upstream archived, maintenance mode). Goal: run
 console** of RELEASE.2025-04-22T22-12-26Z, SSO/OIDC login above all, for use as
 a test object store.
 
+State as of 2026-11-29: the fork publishes its own releases,
+`RELEASE.<time>.aursu.<N>` images in `ghcr.io/aursu/minio` (workflow
+`release-image.yml`, note 18; one report per release in `fork/reports/`).
+They carry the fixes for the server advisories that upstream fixed only in
+AIStor, further fixes found along the way, and dependencies kept current
+within their majors. The plan is `fork/reports/04-plan-final-build.md`.
+
 ## Repos
 
 | Local path | GitHub | Role |
@@ -38,7 +45,14 @@ of every session.
 | [fork/reports/](fork/reports/) | numbered reports: what was found, what was done, which option lost |
 | [fork/notes/](fork/notes/) | one development note per code change: what, why, why not the obvious alternative |
 
-Upstream's own `docs/` stays untouched, so it can still be diffed against upstream.
+Upstream's own `docs/` changes only where the fork changes behaviour (for
+example `docs/config/README.md` for trusted proxies, `docs/sts/ldap.md` for
+the LDAP login limits) or where its test scripts and tools must work in
+this fork (twenty `docs/**/*.sh` install `mc` through
+`buildscripts/install-mc.sh`; the resiliency setup waits longer, note 11;
+`docs/debugging/xl-meta` is formatted for the fork's linter).
+Everything else stays as upstream, so it can still be diffed against
+upstream; the fork's own documents go under `fork/`.
 
 ## Rules
 
@@ -54,4 +68,7 @@ Upstream's own `docs/` stays untouched, so it can still be diffed against upstre
   credentials are throwaway and generated at test time.
 - **Language.** Dialogue may be in Russian; everything written into the repo
   (docs, notes, commits, comments) is in English.
-- Builds and tests run in Docker; the host has no Go toolchain.
+- Builds and tests run in Docker on the build server `media-gw`
+  (`DOCKER_CONTEXT=media-gw`, image `golang:1.27.4`), not on the
+  workstation, whose own Go is not used for checks. Names and networks
+  there are prefixed per working session, so parallel runs do not collide.
