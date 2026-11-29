@@ -240,12 +240,24 @@ func objectSpeedTest(ctx context.Context, opts speedTestOpts) chan madmin.SpeedT
 	return ch
 }
 
-func driveSpeedTest(ctx context.Context, opts madmin.DriveSpeedTestOpts) madmin.DriveSpeedTestResult {
-	perf := &dperf.DrivePerf{
-		Serial:    opts.Serial,
-		BlockSize: opts.BlockSize,
-		FileSize:  opts.FileSize,
+// driveSpeedTestIOPerDrive is the number of concurrent I/O streams per drive
+// in a drive speedtest: dperf's own default. dperf applies that default only
+// in parallel mode; in serial mode an unset IOPerDrive stays 0, no I/O runs
+// and every drive reports zero throughput without an error. So it is set
+// here for both modes.
+const driveSpeedTestIOPerDrive = 4
+
+func newDrivePerf(opts madmin.DriveSpeedTestOpts) *dperf.DrivePerf {
+	return &dperf.DrivePerf{
+		Serial:     opts.Serial,
+		BlockSize:  opts.BlockSize,
+		FileSize:   opts.FileSize,
+		IOPerDrive: driveSpeedTestIOPerDrive,
 	}
+}
+
+func driveSpeedTest(ctx context.Context, opts madmin.DriveSpeedTestOpts) madmin.DriveSpeedTestResult {
+	perf := newDrivePerf(opts)
 
 	localPaths := globalEndpoints.LocalDisksPaths()
 	var ignoredPaths []string
