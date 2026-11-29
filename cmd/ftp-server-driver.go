@@ -507,9 +507,13 @@ func (driver *ftpDriver) GetFile(ctx *ftp.Context, objPath string, offset int64)
 	if err != nil {
 		return 0, nil, err
 	}
+	return ftpOpenObjectAt(context.Background(), clnt, bucket, object, offset)
+}
 
-	opts := minio.GetObjectOptions{}
-	obj, err := clnt.GetObject(context.Background(), bucket, object, opts)
+// ftpOpenObjectAt opens an object for reading from offset (the position a
+// REST command set) and returns the number of bytes left to read.
+func ftpOpenObjectAt(ctx context.Context, clnt *minio.Client, bucket, object string, offset int64) (n int64, rc io.ReadCloser, err error) {
+	obj, err := clnt.GetObject(ctx, bucket, object, minio.GetObjectOptions{})
 	if err != nil {
 		return 0, nil, err
 	}
@@ -519,12 +523,16 @@ func (driver *ftpDriver) GetFile(ctx *ftp.Context, objPath string, offset int64)
 		}
 	}()
 
-	_, err = obj.Seek(offset, io.SeekStart)
+	// Stat before Seek. In minio-go v7.4.1, Stat reports the size left
+	// from the current position and stores it where Read and Seek look for
+	// the end of the object. After a Seek to offset, Stat would leave Read
+	// ending at size-offset and the size here counting the offset twice.
+	info, err := obj.Stat()
 	if err != nil {
 		return 0, nil, err
 	}
 
-	info, err := obj.Stat()
+	_, err = obj.Seek(offset, io.SeekStart)
 	if err != nil {
 		return 0, nil, err
 	}
