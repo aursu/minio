@@ -1,0 +1,100 @@
+name: GitHub Release
+
+# Creates the GitHub Release of a published release tag: title and text from
+# the annotated tag's message, plus the digest of the image that
+# release-image.yml pushed for it. Called by release-image.yml after the
+# image is published; run by hand to create the Release of an older tag.
+# fork/notes/56-github-release.md.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, RELEASE.<UTC time>.aursu.N
+        required: true
+        type: string
+      latest:
+        description: Mark it as the latest release
+        required: false
+        type: boolean
+        default: true
+
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, RELEASE.<UTC time>.aursu.N
+        required: true
+        type: string
+      latest:
+        description: Mark it as the latest release
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/aursu/minio
+
+jobs:
+  release:
+    name: Create the GitHub Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the GitHub Release
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      # The checkout may leave a lightweight copy of the tag; fetch the
+      # annotated tag object, whose message is the release text.
+      - name: Notes from the tag message
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^RELEASE\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z\.aursu\.[0-9]+$ ]] ||
+            { echo "::error::tag $TAG is not RELEASE.<YYYY-MM-DDTHH-MM-SSZ>.aursu.<N>"; exit 1; }
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          [[ $(git cat-file -t "$TAG") == tag ]] ||
+            { echo "::error::$TAG is not an annotated tag"; exit 1; }
+          digest="$(docker buildx imagetools inspect "$IMAGE:$TAG" | awk '$1 == "Digest:" { print $2; exit }')"
+          [[ $digest == sha256:* ]] ||
+            { echo "::error::no image $IMAGE:$TAG"; exit 1; }
+          git tag -l --format='%(contents:subject)' "$TAG" >"$RUNNER_TEMP/title"
+          {
+            git tag -l --format='%(contents:body)' "$TAG"
+            echo
+            echo "---"
+            echo
+            echo "**Image:** \`$IMAGE:$TAG\`, digest \`$digest\` (linux/amd64)."
+            echo
+            echo '```'
+            echo "docker pull $IMAGE:$TAG"
+            echo '```'
+            echo
+            echo "\`:latest\` points to the newest release, not necessarily this one."
+            echo "Each release has a report in [fork/reports/](https://github.com/$GITHUB_REPOSITORY/tree/master/fork/reports)."
+          } >"$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/title" "$RUNNER_TEMP/notes.md"
+
+      - name: Create
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          LATEST: ${{ inputs.latest }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::the GitHub Release $TAG exists; left as it is"
+            exit 0
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$(cat "$RUNNER_TEMP/title")" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --latest="$LATEST"

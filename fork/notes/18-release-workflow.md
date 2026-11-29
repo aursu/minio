@@ -59,6 +59,9 @@ when tagging, not read from the clock.
   release report (plan 04, 3.2: govulncheck, UI audit and OSV state; to
   be written per release in `fork/reports/`), SBOM/provenance
   attestations, image signing. arm64 is not built (decided 2026-11-23).
+  **Corrected 2026-11-29:** the GitHub Release object is now created by
+  `github-release.yml`, called after the image is published (note 56);
+  until then the Releases page stayed empty through `aursu.5`.
 
 ## Tests
 
