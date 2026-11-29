@@ -13,19 +13,20 @@ clusterDomain: cluster.local
 ## Set default image, imageTag, and imagePullPolicy. mode is used to indicate the
 ##
 image:
-  repository: quay.io/minio/minio
-  tag: RELEASE.2024-12-18T13-15-44Z
+  repository: ghcr.io/aursu/minio
+  tag: RELEASE.2026-11-29T10-41-09Z.aursu.5
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
 # - name: "image-pull-secret"
 
 ## Set default image, imageTag, and imagePullPolicy for the `mc` (the minio
-## client used to create a default bucket).
+## client used to create a default bucket). The aursu/minio release image
+## carries `mc` and `/bin/sh`, so the same image serves both.
 ##
 mcImage:
-  repository: quay.io/minio/mc
-  tag: RELEASE.2024-11-21T17-21-54Z
+  repository: ghcr.io/aursu/minio
+  tag: RELEASE.2026-11-29T10-41-09Z.aursu.5
   pullPolicy: IfNotPresent
 
 ## minio mode, i.e. standalone or distributed
