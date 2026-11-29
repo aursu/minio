@@ -64,3 +64,28 @@ pick a tag.
 - After merge: run `github-release.yml` by hand for `aursu.1`–`aursu.5`
   (`latest` true only for `aursu.5`); the Releases page then lists all
   five. The next tag exercises the called path.
+
+## Follow-up 2026-11-29: release texts written for outside readers
+
+The first Releases (created from the tag messages) carried the internal
+plan's vocabulary in their titles: "phase 4 items 3-6", "phase 4 item 7",
+"plan 04 step 2.4". The Releases page is public; that vocabulary means
+nothing outside the project.
+
+- **`fork/releases/aursu.<N>.md`** holds the public text: a summary line
+  (the title becomes `<tag> — <summary>`), then the text. The workflow
+  prefers it to the tag message (README in that directory).
+- **The file is named by the release number, not the tag**, because the
+  tag's time is chosen only when tagging.
+- **`update` input**: rewrites the title and text of an existing Release
+  (`gh release edit`), for a text corrected after the fact. Without it an
+  existing Release is still left as it is.
+- **The checkout uses the triggering ref**: the tag's commit when called
+  for a tag push, the default branch when run by hand, so the backfilled
+  texts are read from `master`.
+- The tag messages of `aursu.1`–`aursu.5` stay as they are: rewriting a
+  pushed tag would rerun the image workflow under the same name.
+
+Tests: the text step run in bash against `aursu.5` (file) and a tag
+number without a file (tag message); `actionlint` 1.7.12 with shellcheck:
+no findings.
