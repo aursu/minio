@@ -145,8 +145,14 @@ process with the divide by zero.
 - **`TestMergedLatestVersionID`:** the merged copy corrupt, for a version
   ID and for the null version; a sound copy as before.
 
-Full unit suite: see the PR. Live: the exploit against the fixed image,
-see the PR.
+- **Full unit suite** (uid 65534, no `/.dockerenv`, as
+  `fork/test/bin/unit-tests.sh`): `go test ./...` exit 0, 49 packages ok,
+  none failed. golangci-lint v2.15.0: 0 issues.
+- **Live** (`fork/test/exploits/fileinfo-blocksize/`, 4 nodes x 2 drives):
+  against `aursu.4` one anonymous GET through each node crashes all four,
+  heal crashes, `CheckParts` crashes its target; against this branch
+  every `WriteMetadata` is refused, every GET returns 200, `CheckParts`
+  answers `file is corrupted`, no node restarts.
 
 ## Not in this change
 
