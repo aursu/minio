@@ -35,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/klauspost/readahead"
 	"github.com/minio/madmin-go/v3"
 	"github.com/minio/minio-go/v7/pkg/tags"
@@ -591,6 +592,41 @@ func readAllRawFileInfo(ctx context.Context, disks []StorageAPI, bucket, object 
 	return rawFileInfos, g.Wait()
 }
 
+// mergedLatestVersionID returns the ID of the latest version in meta, the
+// versions merged from all drives, for the per-drive decode that follows.
+//
+// The merge keeps one drive's copy of each version, chosen among copies that
+// match loosely (version ID, type, erasure counts, mod time), so a copy whose
+// erasure geometry is invalid can stand for copies on other drives that are
+// sound. Its decode then fails with errFileCorrupt; the version is named from
+// its header instead, and the per-drive decode counts out only the drives
+// whose own copy is corrupt. ToFileInfo can fail that way only on the latest
+// non-free version: it ignores decode errors of free versions.
+func mergedLatestVersionID(meta *xlMetaV2, bucket, object string, inclFreeVers bool) (string, error) {
+	lfi, err := meta.ToFileInfo(bucket, object, "", inclFreeVers, true)
+	if errors.Is(err, errFileCorrupt) {
+		for _, ver := range meta.versions {
+			if ver.header.FreeVersion() {
+				continue
+			}
+			if ver.header.VersionID == [16]byte{} {
+				return nullVersionID, nil
+			}
+			return uuid.UUID(ver.header.VersionID).String(), nil
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	if !lfi.IsValid() {
+		return "", errFileCorrupt
+	}
+	if lfi.VersionID == "" {
+		return nullVersionID, nil
+	}
+	return lfi.VersionID, nil
+}
+
 func pickLatestQuorumFilesInfo(ctx context.Context, rawFileInfos []RawFileInfo, errs []error, bucket, object string, readData, inclFreeVers bool) ([]FileInfo, []error) {
 	metadataArray := make([]*xlMetaV2, len(rawFileInfos))
 	metaFileInfos := make([]FileInfo, len(rawFileInfos))
@@ -628,7 +664,7 @@ func pickLatestQuorumFilesInfo(ctx context.Context, rawFileInfos []RawFileInfo, 
 
 	readQuorum := (len(rawFileInfos) + 1) / 2
 	meta := &xlMetaV2{versions: mergeXLV2Versions(readQuorum, false, 1, metadataShallowVersions...)}
-	lfi, err := meta.ToFileInfo(bucket, object, "", inclFreeVers, true)
+	versionID, err := mergedLatestVersionID(meta, bucket, object, inclFreeVers)
 	if err != nil {
 		for i := range errs {
 			if errs[i] == nil {
@@ -636,19 +672,6 @@ func pickLatestQuorumFilesInfo(ctx context.Context, rawFileInfos []RawFileInfo, 
 			}
 		}
 		return metaFileInfos, errs
-	}
-	if !lfi.IsValid() {
-		for i := range errs {
-			if errs[i] == nil {
-				errs[i] = errFileCorrupt
-			}
-		}
-		return metaFileInfos, errs
-	}
-
-	versionID := lfi.VersionID
-	if versionID == "" {
-		versionID = nullVersionID
 	}
 
 	for index := range metadataArray {

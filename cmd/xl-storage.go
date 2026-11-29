@@ -2466,6 +2466,11 @@ func (s *xlStorage) CheckParts(ctx context.Context, volume string, path string, 
 	if err := checkPathArgs(path, fi.DataDir); err != nil {
 		return nil, err
 	}
+	// The shard sizes below come from the caller's fi, which may be a
+	// peer's and is not the stored metadata.
+	if !fi.erasureGeometryValid() {
+		return nil, errFileCorrupt
+	}
 	volumeDir, err := s.getVolDir(volume)
 	if err != nil {
 		return nil, err
@@ -3184,6 +3189,10 @@ func (s *xlStorage) bitrotVerify(ctx context.Context, partPath string, partSize 
 func (s *xlStorage) VerifyFile(ctx context.Context, volume, path string, fi FileInfo) (*CheckPartsResp, error) {
 	if err := checkPathArgs(path, fi.DataDir); err != nil {
 		return nil, err
+	}
+	// As in CheckParts: the shard sizes come from the caller's fi.
+	if !fi.erasureGeometryValid() {
+		return nil, errFileCorrupt
 	}
 	volumeDir, err := s.getVolDir(volume)
 	if err != nil {

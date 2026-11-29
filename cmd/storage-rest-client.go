@@ -549,7 +549,7 @@ func (client *storageRESTClient) ReadVersion(ctx context.Context, origvolume, vo
 		if err != nil {
 			return fi, toStorageErr(err)
 		}
-		return *resp, nil
+		return checkPeerFileInfo(*resp)
 	}
 
 	values := make(url.Values)
@@ -569,8 +569,22 @@ func (client *storageRESTClient) ReadVersion(ctx context.Context, origvolume, vo
 	dec := msgpNewReader(respBody)
 	defer readMsgpReaderPoolPut(dec)
 
-	err = fi.DecodeMsg(dec)
-	return fi, err
+	if err = fi.DecodeMsg(dec); err != nil {
+		return fi, err
+	}
+	return checkPeerFileInfo(fi)
+}
+
+// checkPeerFileInfo refuses a FileInfo from a peer's ReadVersion answer that
+// cannot be computed with. The peer decodes and checks its own drive's
+// metadata, but a peer that holds the internode token can answer with any
+// FileInfo without storing it; raw xl.meta (ReadXL, listings) is decoded and
+// checked on this node.
+func checkPeerFileInfo(fi FileInfo) (FileInfo, error) {
+	if !fi.erasureGeometryValid() {
+		return FileInfo{}, errFileCorrupt
+	}
+	return fi, nil
 }
 
 // ReadXL - reads all contents of xl.meta of a file.

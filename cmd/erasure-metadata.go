@@ -69,6 +69,43 @@ func (e ErasureInfo) ShardSize() int64 {
 	return ceilFrac(e.BlockSize, int64(e.DataBlocks))
 }
 
+// validErasureBlockSize reports whether an erasure block size is one the
+// erasure code can compute with. Every release has written blockSizeV1
+// (10 MiB) or, since 2021, blockSizeV2 (1 MiB). A block size of 0 divides by
+// zero in ShardFileSize; a huge one overflows the decode buffer slicing in
+// newParallelReader. Both panic on a goroutine with no recover.
+func validErasureBlockSize(blockSize int64) bool {
+	return blockSize > 0 && blockSize <= blockSizeV1
+}
+
+// erasureGeometryValid reports whether the erasure geometry of fi can be
+// computed with: data and parity counts, the block size, and part sizes that
+// are not negative. A negative part size makes the expected shard size 0, so
+// checkPart passes a truncated shard and heal skips its repair.
+//
+// It is the check for a FileInfo that comes from outside the stored
+// metadata: a peer's CheckParts or VerifyFile request, a peer's ReadVersion
+// answer. Stored metadata is checked on its raw fields when it is decoded
+// and written (xlMetaV2Object.erasureGeometryValid). A FileInfo with no
+// erasure info and no parts - a delete marker - has nothing to compute with.
+// Unlike IsValid, it does not trust fi.Deleted: a purge status in the
+// metadata sets Deleted on an object version too.
+func (fi FileInfo) erasureGeometryValid() bool {
+	if fi.Erasure.DataBlocks == 0 && len(fi.Parts) == 0 {
+		return true
+	}
+	if !isXLMetaErasureInfoValid(fi.Erasure.DataBlocks, fi.Erasure.ParityBlocks) ||
+		!validErasureBlockSize(fi.Erasure.BlockSize) {
+		return false
+	}
+	for _, part := range fi.Parts {
+		if part.Size < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // IsValid - tells if erasure info fields are valid.
 func (fi FileInfo) IsValid() bool {
 	if fi.Deleted {
