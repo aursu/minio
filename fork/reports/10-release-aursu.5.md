@@ -97,7 +97,7 @@ text). In short:
 | Check | Result |
 |---|---|
 | `govulncheck` v1.10.0, `./...`, Go 1.27.4, on `eb616c59e` (no Go code changed up to the tag) | **No vulnerabilities found** |
-| UI audit | not repeated: the console is the commit audited for `aursu.2` |
+| UI audit | not repeated at the tag (the console is the commit audited for `aursu.2`). **Run 2026-11-29 after the tag:** `yarn npm audit --recursive --environment production --no-deprecations` on `aursu/console` `7832665c91d3` (Node 26.13.1, yarn 4.18.1): **No audit suggestions**. From now on run at every release (`fork/releases/README.md`) |
 | OSV, `github.com/minio/minio` | the same 8 CVEs, **all fixed**; nothing published since 2026-06-25 |
 | Library advisories outside OSV | pkg/sftp GHSA-2cq8 and mysql GHSA-9qjq were in neither OSV nor the GitHub database at merge time; both fixed here |
 

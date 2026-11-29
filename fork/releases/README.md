@@ -17,3 +17,27 @@ vocabulary — phases, items, steps, groups — stays in `fork/reports/` and
 the workflow reads it from the tagged commit. Without it the Release text
 falls back to the tag message. A text changed later is applied with the
 workflow run by hand, `update: true`.
+
+## Before the tag
+
+Each result goes into the release report (`fork/reports/NN-release-aursu.<N>.md`).
+
+1. **Server Go code:** `govulncheck` v1.10.0 `./...` with Go 1.27.4 on
+   the commit to be tagged: no vulnerabilities.
+2. **Console UI:** `yarn npm audit --recursive --environment production
+   --no-deprecations` in `web-app/` of the `aursu/console` commit the
+   server's `replace` names (Node 26.13.1, corepack 0.36.0, the yarn of
+   `packageManager`). **Every release, even when the console did not
+   change:** npm advisories appear for code that did not move.
+3. **Server advisories:** the OSV query for `github.com/minio/minio`
+   (`fork/memory/server-cves-aistor-only.md`); every CVE fixed or
+   stated.
+4. **Library advisories outside OSV:** for each dependency moved since the
+   last release, its repository's advisories and release notes (notes 43,
+   53).
+5. **Base images:** every pinned digest in `Dockerfile.release` resolves
+   in its registry (`docker buildx imagetools inspect`), not only from a
+   local cache (note 57).
+6. **Release text:** `fork/releases/aursu.<N>.md` is in `master`.
+7. **`mc`:** the commit `buildscripts/install-mc.sh` pins, and its
+   `govulncheck` state.
