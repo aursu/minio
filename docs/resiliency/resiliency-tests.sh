@@ -346,7 +346,7 @@ function induce_bitrot_for_xlmeta() {
 	$(docker exec resiliency-minio$NODE-1 /bin/sh -c "cat $DIR/test-bucket/inlined-data/$FILE/xl.meta | tail --bytes 32 > /tail")
 
 	# Corrupt xl.meta by writing head followed by tail twice
-	$(docker exec resiliency-minio$NODE-1 /bin/sh -c "cat /head /tail tmp/tail > $DIR/test-bucket/inlined-data/$FILE/xl.meta")
+	$(docker exec resiliency-minio$NODE-1 /bin/sh -c "cat /head /tail /tail > $DIR/test-bucket/inlined-data/$FILE/xl.meta")
 }
 
 function test_resiliency_healing_inlined_metadata() {
