@@ -63,7 +63,7 @@ RUN chmod 0644 /out/certs/ca-certificates.crt && \
     install -D -m 0664 CREDITS /out/licenses/CREDITS && \
     install -D -m 0664 LICENSE /out/licenses/LICENSE
 
-FROM quay.io/rockylinux/rockylinux:9-ubi-micro@sha256:9d483f0d6b73d0e85e2a90d5a9e81e81602a49bb2ba069e8930d1a8a3ce3dc57
+FROM quay.io/rockylinux/rockylinux:9-ubi-micro@sha256:223e4ec87e98351ed4af2bc63c1f09a19332af2f6419b89f5a5e03aa4ead4208
 
 ARG RELEASE=""
 
