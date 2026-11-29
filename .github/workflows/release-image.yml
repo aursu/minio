@@ -4,7 +4,8 @@ name: Release image
 # Keycloak, version stamp) and, for a release tag, publishes it to
 # ghcr.io/aursu/minio. Plan 04, step 3.2; fork/notes/18-release-workflow.md.
 #
-#   tag RELEASE.<UTC time>.aursu.N  -> build, check, push :<tag> and :latest
+#   tag RELEASE.<UTC time>.aursu.N  -> build, check, push :<tag> and :latest,
+#                                     then the GitHub Release (github-release.yml)
 #   pull request touching the image -> build and check only
 on:
   push:
@@ -115,3 +116,15 @@ jobs:
             docker tag "$TEST_TAG" "$IMAGE:$tag"
             docker push "$IMAGE:$tag"
           done
+
+  # The Release page entry for the published tag (github-release.yml).
+  github-release:
+    name: GitHub Release
+    needs: image
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write # create the GitHub Release
+    uses: ./.github/workflows/github-release.yml
+    with:
+      tag: ${{ github.ref_name }}
+      latest: true
