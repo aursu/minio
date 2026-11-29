@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/cespare/xxhash/v2"
@@ -38,7 +39,9 @@ const (
 // format version and erasure coding information.
 func (m *xlMetaV1Object) valid() bool {
 	return isXLMetaFormatValid(m.Version, m.Format) &&
-		isXLMetaErasureInfoValid(m.Erasure.DataBlocks, m.Erasure.ParityBlocks)
+		isXLMetaErasureInfoValid(m.Erasure.DataBlocks, m.Erasure.ParityBlocks) &&
+		validErasureBlockSize(m.Erasure.BlockSize) &&
+		!slices.ContainsFunc(m.Parts, func(part ObjectPartInfo) bool { return part.Size < 0 })
 }
 
 // Verifies if the backend format metadata is sane by validating

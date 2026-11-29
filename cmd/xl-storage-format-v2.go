@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -345,7 +346,7 @@ func (j xlMetaV2Version) Valid() bool {
 		return j.ObjectV2 != nil &&
 			j.ObjectV2.ErasureAlgorithm.valid() &&
 			j.ObjectV2.BitrotChecksumAlgo.valid() &&
-			isXLMetaErasureInfoValid(j.ObjectV2.ErasureM, j.ObjectV2.ErasureN) &&
+			j.ObjectV2.erasureGeometryValid() &&
 			j.ObjectV2.ModTime > 0
 	case DeleteType:
 		return j.DeleteMarker != nil &&
@@ -599,7 +600,21 @@ func (j *xlMetaV2Object) Signature() [4]byte {
 	return tmp
 }
 
+// erasureGeometryValid is FileInfo.erasureGeometryValid on the stored fields.
+// Valid() runs it for every version written and for listings; ToFileInfo runs
+// it for every other decode, so a version stored with bad geometry - written
+// raw by a peer - makes its drive count as corrupt instead of reaching the
+// erasure arithmetic.
+func (j *xlMetaV2Object) erasureGeometryValid() bool {
+	return isXLMetaErasureInfoValid(j.ErasureM, j.ErasureN) &&
+		validErasureBlockSize(j.ErasureBlockSize) &&
+		!slices.ContainsFunc(j.PartSizes, func(size int64) bool { return size < 0 })
+}
+
 func (j xlMetaV2Object) ToFileInfo(volume, path string, allParts bool) (FileInfo, error) {
+	if !j.erasureGeometryValid() {
+		return FileInfo{}, errFileCorrupt
+	}
 	versionID := ""
 	var uv uuid.UUID
 	// check if the version is not "null"

@@ -304,7 +304,13 @@ The decisions for both steps are under "Decisions taken (2026-11-23)".
 Per advisory, the public fixes in other forks are compared (pgsty/silo,
 relvo-labs/granary, jarvit/minio-image, any others found) and the best
 one is cherry-picked with `-x`, author kept; our own code only where no
-public fix exists (decided 2026-11-23, after item 1). One PR per
+public fix exists (decided 2026-11-23, after item 1).
+**Corrected 2026-11-29:** this rule held for items 1–4 (#45–#49). Since
+2026-11-24 (from item 5) the third-party forks are a checklist, not a
+source. The problem is analysed in our code first; the forks'
+fixes are then compared, to find the best solution; their code is taken
+only where a piece is better than ours, and the note says why. Original
+minio/minio upstream commits stay the first choice. One PR per
 advisory, test first: the regression tests reproduce the exploit and fail
 on `master`, pass with the fix; full suites green; note in `fork/notes/`
 with the comparison. Release after each, or after the group.
