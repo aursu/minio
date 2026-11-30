@@ -2,10 +2,10 @@
 
 This guide explains how to configure MinIO Server with TLS certificates on Linux and Windows platforms.
 
-1. [Install MinIO Server](#install-minio-server)
-2. [Use an Existing Key and Certificate with MinIO](#use-an-existing-key-and-certificate-with-minio)
-3. [Generate and use Self-signed Keys and Certificates with MinIO](#generate-use-self-signed-keys-certificates)
-4. [Install Certificates from Third-party CAs](#install-certificates-from-third-party-cas)
+1. [Install MinIO Server](#1-install-minio-server)
+2. [Use an Existing Key and Certificate with MinIO](#2-use-an-existing-key-and-certificate-with-minio)
+3. [Generate and use Self-signed Keys and Certificates with MinIO](#3-generate-and-use-self-signed-keys-and-certificates-with-minio)
+4. [Install Certificates from Third-party CAs](#4-install-certificates-from-third-party-cas)
 
 ## 1. Install MinIO Server
 
@@ -13,7 +13,7 @@ Install MinIO Server using the instructions in the [MinIO Quickstart Guide](http
 
 ## 2. Use an Existing Key and Certificate with MinIO
 
-This section describes how to use a private key and public certificate that have been obtained from a certificate authority (CA). If these files have not been obtained, skip to [3. Generate Self-signed Certificates](#generate-use-self-signed-keys-certificates) or generate them with [Let's Encrypt](https://letsencrypt.org) using these instructions: [Generate Let's Encrypt certificate using Certbot for MinIO](https://docs.min.io/community/minio-object-store/integrations/generate-lets-encrypt-certificate-using-certbot-for-minio.html). For more about TLS and certificates in MinIO, see the [Network Encryption documentation](https://docs.min.io/community/minio-object-store/operations/network-encryption.html).
+This section describes how to use a private key and public certificate that have been obtained from a certificate authority (CA). If these files have not been obtained, skip to [3. Generate Self-signed Certificates](#3-generate-and-use-self-signed-keys-and-certificates-with-minio) or generate them with [Let's Encrypt](https://letsencrypt.org) using these instructions: [Generate Let's Encrypt certificate using Certbot for MinIO](https://docs.min.io/community/minio-object-store/integrations/generate-lets-encrypt-certificate-using-certbot-for-minio.html). For more about TLS and certificates in MinIO, see the [Network Encryption documentation](https://docs.min.io/community/minio-object-store/operations/network-encryption.html).
 
 Copy the existing private key and public certificate to the `certs` directory. The default certs directory is:
 
@@ -30,10 +30,9 @@ Copy the existing private key and public certificate to the `certs` directory. T
 
 This section describes how to generate a self-signed certificate using various tools:
 
-* 3.1 [Use certgen to Generate a Certificate](#using-go)
-* 3.2 [Use OpenSSL to Generate a Certificate](#using-open-ssl)
-* 3.3 [Use OpenSSL (with IP address) to Generate a Certificate](#using-open-ssl-with-ip)
-* 3.4 [Use GnuTLS (for Windows) to Generate a Certificate](#using-gnu-tls)
+* 3.1 [Use certgen to Generate a Certificate](#31-use-certgen-to-generate-a-certificate)
+* 3.2 [Use OpenSSL to Generate a Certificate](#32-use-openssl-to-generate-a-certificate)
+* 3.3 [Use GnuTLS (for Windows) to Generate a Certificate](#33-use-gnutls-for-windows-to-generate-a-certificate)
 
 **Note:**
 
@@ -61,9 +60,9 @@ A response similar to this one should be displayed:
 
 Use one of the following methods to generate a certificate using `openssl`:
 
-* 3.2.1 [Generate a private key with ECDSA](#generate-private-key-with-ecdsa)
-* 3.2.2 [Generate a private key with RSA](#generate-private-key-with-rsa)
-* 3.2.3 [Generate a self-signed certificate](#generate-a-self-signed-certificate)
+* 3.2.1 [Generate a private key with ECDSA](#321-generate-a-private-key-with-ecdsa)
+* 3.2.2 [Generate a private key with RSA](#322-generate-a-private-key-with-rsa)
+* 3.2.3 [Generate a self-signed certificate](#323-generate-a-self-signed-certificate)
 
 #### 3.2.1 Generate a private key with ECDSA
 
@@ -237,7 +236,7 @@ MinIO can connect to other servers, including MinIO nodes or other server types 
 
 ## Explore Further
 
-* [TLS Configuration for MinIO server on Kubernetes](https://github.com/minio/minio/tree/master/docs/tls/kubernetes)
+* [TLS Configuration for MinIO server on Kubernetes](kubernetes)
 * [MinIO Client Complete Guide](https://docs.min.io/community/minio-object-store/reference/minio-mc.html)
 * [MinIO Network Encryption Overview](https://docs.min.io/community/minio-object-store/operations/network-encryption.html)
 * [Generate Let's Encrypt Certificate](https://docs.min.io/community/minio-object-store/integrations/generate-lets-encrypt-certificate-using-certbot-for-minio.html)
