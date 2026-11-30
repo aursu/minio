@@ -214,6 +214,9 @@ func (s *erasureSets) connectDisks(log bool) {
 				continue
 			}
 		}
+		if cdisk == nil && s.adoptFormattedLocalDrive(endpoint) {
+			continue
+		}
 		if cdisk != nil {
 			// Close previous offline disk.
 			cdisk.Close()
@@ -276,6 +279,85 @@ func (s *erasureSets) connectDisks(log bool) {
 	}
 
 	wg.Wait()
+}
+
+// adoptFormattedLocalDrive keeps a local drive that was registered before it
+// was formatted, and still has no ID, instead of rebuilding it: it gives the
+// drive the ID its format.json now holds, if that ID belongs to the
+// endpoint's slot, and puts it in the slot. Such a drive counts as offline but
+// is healthy, and peers may already write to it (checkDiskStale lets calls
+// through while the ID is empty); rebuilding it through connectEndpoint would
+// move its .minio.sys/tmp away under those writes
+// (fork/notes/67-fresh-drive-reconnect.md).
+//
+// The drive is the one in the slot or, when the slot is empty, the one
+// registered for the endpoint: a drive unformatted at start-up leaves its slot
+// empty, and a HealFormat on another node can format it and send it writes
+// while this node's slots are not updated.
+func (s *erasureSets) adoptFormattedLocalDrive(endpoint Endpoint) bool {
+	if !endpoint.IsLocal || endpoint.SetIdx < 0 || endpoint.SetIdx >= s.setCount ||
+		endpoint.DiskIdx < 0 || endpoint.DiskIdx >= s.setDriveCount {
+		return false
+	}
+	s.erasureDisksMu.RLock()
+	disk := s.erasureDisks[endpoint.SetIdx][endpoint.DiskIdx]
+	s.erasureDisksMu.RUnlock()
+	if disk == nil {
+		disk = registeredLocalDrive(s.poolIndex, endpoint.SetIdx, endpoint.DiskIdx)
+	}
+
+	xldisk, ok := disk.(*xlStorageDiskIDCheck)
+	if !ok || *xldisk.diskID.Load() != emptyDiskID || !reflect.DeepEqual(xldisk.Endpoint(), endpoint) {
+		return false
+	}
+	diskID, err := xldisk.GetDiskID()
+	if err != nil {
+		return false
+	}
+	setIndex, diskIndex, err := findDiskIndexByDiskID(s.format, diskID)
+	if err != nil || setIndex != endpoint.SetIdx || diskIndex != endpoint.DiskIdx {
+		return false
+	}
+	xldisk.SetDiskID(diskID)
+	if !xldisk.IsOnline() {
+		return false
+	}
+
+	s.erasureDisksMu.Lock()
+	current := s.erasureDisks[setIndex][diskIndex]
+	if current == nil {
+		s.erasureDisks[setIndex][diskIndex] = xldisk
+	}
+	s.erasureDisksMu.Unlock()
+	if current != nil && current != StorageAPI(xldisk) {
+		// Something else took the slot meanwhile (a HealFormat on this node).
+		// Leave an online drive alone: rebuilding it would close it and move
+		// its .minio.sys/tmp away, the very thing this function avoids.
+		return current.IsOnline()
+	}
+
+	// As connectDisks does for the drives it connects: a drive formatted by
+	// healing carries an unfinished healing tracker.
+	if h := xldisk.Healing(); h != nil && !h.Finished {
+		globalBackgroundHealState.pushHealLocalDisks(xldisk.Endpoint())
+	}
+	return true
+}
+
+// registeredLocalDrive returns the drive registerStorageRESTHandlers set up
+// for a local endpoint of a distributed set-up, or nil.
+func registeredLocalDrive(poolIdx, setIdx, diskIdx int) StorageAPI {
+	globalLocalDrivesMu.RLock()
+	defer globalLocalDrivesMu.RUnlock()
+	if !globalIsDistErasure {
+		return nil
+	}
+	if poolIdx < 0 || poolIdx >= len(globalLocalSetDrives) ||
+		setIdx < 0 || setIdx >= len(globalLocalSetDrives[poolIdx]) ||
+		diskIdx < 0 || diskIdx >= len(globalLocalSetDrives[poolIdx][setIdx]) {
+		return nil
+	}
+	return globalLocalSetDrives[poolIdx][setIdx][diskIdx]
 }
 
 // monitorAndConnectEndpoints this is a monitoring loop to keep track of disconnected
@@ -445,6 +527,16 @@ func newErasureSets(ctx context.Context, endpoints PoolEndpoints, storageDisks [
 					}
 					if diskID == "" {
 						return
+					}
+					// A local drive registered before it was formatted has no
+					// ID in its wrapper yet: it would count as offline, and the
+					// first connectDisks would rebuild it and move its
+					// .minio.sys/tmp away under peers' writes in flight
+					// (fork/notes/67-fresh-drive-reconnect.md). Give it the ID
+					// its position expects, as connectDisks does for the drives
+					// it connects.
+					if disk.IsLocal() && diskID == format.Erasure.Sets[i][j] {
+						disk.SetDiskID(diskID)
 					}
 					s.erasureDisks[i][j] = disk
 				}(disk, i, j)
