@@ -1,4 +1,4 @@
-# How to secure access to MinIO server with TLS [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io)
+# How to secure access to MinIO server with TLS
 
 This guide explains how to configure MinIO Server with TLS certificates on Linux and Windows platforms.
 
@@ -9,11 +9,11 @@ This guide explains how to configure MinIO Server with TLS certificates on Linux
 
 ## 1. Install MinIO Server
 
-Install MinIO Server using the instructions in the [MinIO Quickstart Guide](https://docs.min.io/community/minio-object-store/operations/deployments/baremetal-deploy-minio-on-redhat-linux.html).
+Install MinIO Server using the instructions in the [MinIO Quickstart Guide](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-on-redhat-linux.rst).
 
 ## 2. Use an Existing Key and Certificate with MinIO
 
-This section describes how to use a private key and public certificate that have been obtained from a certificate authority (CA). If these files have not been obtained, skip to [3. Generate Self-signed Certificates](#3-generate-and-use-self-signed-keys-and-certificates-with-minio) or generate them with [Let's Encrypt](https://letsencrypt.org) using these instructions: [Generate Let's Encrypt certificate using Certbot for MinIO](https://docs.min.io/community/minio-object-store/integrations/generate-lets-encrypt-certificate-using-certbot-for-minio.html). For more about TLS and certificates in MinIO, see the [Network Encryption documentation](https://docs.min.io/community/minio-object-store/operations/network-encryption.html).
+This section describes how to use a private key and public certificate that have been obtained from a certificate authority (CA). If these files have not been obtained, skip to [3. Generate Self-signed Certificates](#3-generate-and-use-self-signed-keys-and-certificates-with-minio) or generate them with [Let's Encrypt](https://letsencrypt.org) using these instructions: [Generate Let's Encrypt certificate using Certbot for MinIO](https://github.com/aursu/docs/blob/main/source/integrations/generate-lets-encrypt-certificate-using-certbot-for-minio.md). For more about TLS and certificates in MinIO, see the [Network Encryption documentation](https://github.com/aursu/docs/blob/main/source/operations/network-encryption.rst).
 
 Copy the existing private key and public certificate to the `certs` directory. The default certs directory is:
 
@@ -158,7 +158,7 @@ This section describes how to use GnuTLS on Windows to generate a certificate.
 
 #### 3.3.1 Install and configure GnuTLS
 
-Download and decompress the Windows version of GnuTLS from [here](http://www.gnutls.org/download.html).
+Download and decompress the Windows version of GnuTLS from [here](https://www.gnutls.org/download.html).
 
 Use PowerShell to add the path of the extracted GnuTLS binary to the system path:
 
@@ -237,7 +237,7 @@ MinIO can connect to other servers, including MinIO nodes or other server types 
 ## Explore Further
 
 * [TLS Configuration for MinIO server on Kubernetes](kubernetes)
-* [MinIO Client Complete Guide](https://docs.min.io/community/minio-object-store/reference/minio-mc.html)
-* [MinIO Network Encryption Overview](https://docs.min.io/community/minio-object-store/operations/network-encryption.html)
-* [Generate Let's Encrypt Certificate](https://docs.min.io/community/minio-object-store/integrations/generate-lets-encrypt-certificate-using-certbot-for-minio.html)
-* [Setup nginx Proxy with MinIO Server](https://docs.min.io/community/minio-object-store/integrations/setup-nginx-proxy-with-minio.html)
+* [MinIO Client Complete Guide](https://github.com/aursu/docs/blob/main/source/reference/minio-mc.rst)
+* [MinIO Network Encryption Overview](https://github.com/aursu/docs/blob/main/source/operations/network-encryption.rst)
+* [Generate Let's Encrypt Certificate](https://github.com/aursu/docs/blob/main/source/integrations/generate-lets-encrypt-certificate-using-certbot-for-minio.md)
+* [Setup nginx Proxy with MinIO Server](https://github.com/aursu/docs/blob/main/source/integrations/setup-nginx-proxy-with-minio.rst)

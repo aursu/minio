@@ -1,4 +1,4 @@
-# etcd V3 Quickstart Guide [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io)
+# etcd V3 Quickstart Guide
 
 etcd is a distributed key value store that provides a reliable way to store data across a cluster of machines.
 
@@ -6,11 +6,11 @@ etcd is a distributed key value store that provides a reliable way to store data
 
 ### 1. Prerequisites
 
-- Docker 18.03 or above, refer here for [installation](https://docs.docker.com/install/).
+- Docker 18.03 or above, refer here for [installation](https://docs.docker.com/get-docker/).
 
 ### 2. Start etcd
 
-etcd uses [gcr.io/etcd-development/etcd](https://console.cloud.google.com/gcr/images/etcd-development/GLOBAL/etcd) as a primary container registry.
+etcd uses `gcr.io/etcd-development/etcd` as a primary container registry.
 
 ```
 rm -rf /tmp/etcd-data.tmp && mkdir -p /tmp/etcd-data.tmp && \
@@ -33,7 +33,7 @@ rm -rf /tmp/etcd-data.tmp && mkdir -p /tmp/etcd-data.tmp && \
   --initial-cluster-state new
 ```
 
-You may also setup etcd with TLS following this documentation [here](https://coreos.com/etcd/docs/latest/op-guide/security.html)
+You may also setup etcd with TLS following this documentation [here](https://etcd.io/docs/latest/op-guide/security/)
 
 ### 3. Setup MinIO with etcd
 
@@ -50,7 +50,7 @@ NOTE: If `etcd` is configured with `Client-to-server authentication with HTTPS c
 
 Once etcd is configured, **any STS configuration** will work including Client Grants, Web Identity or AD/LDAP.
 
-For example, you can configure STS with Client Grants (KeyCloak) using the guides at [MinIO STS Quickstart Guide](https://docs.min.io/community/minio-object-store/developers/security-token-service.html) and [KeyCloak Configuration Guide](keycloak.md). Once this is done, STS credentials can be generated:
+For example, you can configure STS with Client Grants (KeyCloak) using the guides at [MinIO STS Quickstart Guide](https://github.com/aursu/docs/blob/main/source/developers/security-token-service.rst) and [KeyCloak Configuration Guide](keycloak.md). Once this is done, STS credentials can be generated:
 
 ```
 go run client-grants.go -cid PoEgXP6uVO45IsENRngDXj5Au5Ya -csec eKsw6z8CtOJVBtrOWvhRWL4TUCga
@@ -68,5 +68,5 @@ These credentials can now be used to perform MinIO API operations, these credent
 
 ## Explore Further
 
-- [MinIO STS Quickstart Guide](https://docs.min.io/community/minio-object-store/developers/security-token-service.html)
-- [The MinIO documentation website](https://docs.min.io/community/minio-object-store/index.html)
+- [MinIO STS Quickstart Guide](https://github.com/aursu/docs/blob/main/source/developers/security-token-service.rst)
+- [The MinIO documentation website](https://github.com/aursu/docs/blob/main/source/index.rst)

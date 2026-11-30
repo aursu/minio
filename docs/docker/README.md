@@ -1,14 +1,14 @@
-# MinIO Docker Quickstart Guide [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io) [![Docker Pulls](https://img.shields.io/docker/pulls/minio/minio.svg?maxAge=604800)](https://hub.docker.com/r/minio/minio/)
+# MinIO Docker Quickstart Guide
 
 See our web documentation on [Deploying MinIO in Standalone Mode](Deploy Standalone MinIO in a Container) for a more structured tutorial on deploying MinIO in a container.
 
 ## Prerequisites
 
-Docker installed on your machine. Download the relevant installer from [here](https://www.docker.com/community-edition#/download).
+Docker installed on your machine. Download the relevant installer from [here](https://docs.docker.com/get-docker/).
 
 ## Run Standalone MinIO on Docker
 
-*Note*: Standalone MinIO is intended for early development and evaluation. For production clusters, deploy a [Distributed](https://docs.min.io/community/minio-object-store/operations/deployments/baremetal-deploy-minio-as-a-container.html) MinIO deployment.
+*Note*: Standalone MinIO is intended for early development and evaluation. For production clusters, deploy a [Distributed](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst) MinIO deployment.
 
 MinIO needs a persistent volume to store configuration and application data. For testing purposes, you can launch MinIO by simply passing a directory (`/data` in the example below). This directory gets created in the container filesystem at the time of container start. But all the data is lost after container exits.
 
@@ -18,7 +18,7 @@ docker run \
   -p 9001:9001 \
   -e "MINIO_ROOT_USER=AKIAIOSFODNN7EXAMPLE" \
   -e "MINIO_ROOT_PASSWORD=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" \
-  quay.io/minio/minio server /data --console-address ":9001"
+  ghcr.io/aursu/minio server /data --console-address ":9001"
 ```
 
 To create a MinIO container with persistent storage, you need to map local persistent directories from the host OS to virtual config. To do this, run the below commands
@@ -35,7 +35,7 @@ docker run \
   -v ~/minio/data:/data \
   -e "MINIO_ROOT_USER=AKIAIOSFODNN7EXAMPLE" \
   -e "MINIO_ROOT_PASSWORD=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" \
-  quay.io/minio/minio server /data --console-address ":9001"
+  ghcr.io/aursu/minio server /data --console-address ":9001"
 ```
 
 The command creates a new local directory `~/minio/data` in your user home directory. It then starts the MinIO container with the `-v` argument to map the local path (`~/minio/data`) to the specified virtual container directory (`/data`). When MinIO writes data to `/data`, that data is actually written to the local path `~/minio/data` where it can persist between container restarts.
@@ -50,14 +50,14 @@ docker run \
   -v D:\data:/data \
   -e "MINIO_ROOT_USER=AKIAIOSFODNN7EXAMPLE" \
   -e "MINIO_ROOT_PASSWORD=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" \
-  quay.io/minio/minio server /data --console-address ":9001"
+  ghcr.io/aursu/minio server /data --console-address ":9001"
 ```
 
 ## Run Distributed MinIO on Containers
 
 We recommend kubernetes based deployment for production level deployment <https://github.com/minio/operator>.
 
-See the [Kubernetes documentation](https://docs.min.io/community/minio-object-store/operations/deployments/kubernetes.html) for more information.
+See the [Kubernetes documentation](https://github.com/aursu/docs/blob/main/source/operations/deployments/kubernetes.rst) for more information.
 
 ## MinIO Docker Tips
 
@@ -75,7 +75,7 @@ docker run \
   -e "MINIO_ROOT_USER=AKIAIOSFODNN7EXAMPLE" \
   -e "MINIO_ROOT_PASSWORD=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" \
   -v /mnt/data:/data \
-  quay.io/minio/minio server /data --console-address ":9001"
+  ghcr.io/aursu/minio server /data --console-address ":9001"
 ```
 
 #### Windows (custom access and secret keys)
@@ -88,7 +88,7 @@ docker run \
   -e "MINIO_ROOT_USER=AKIAIOSFODNN7EXAMPLE" \
   -e "MINIO_ROOT_PASSWORD=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" \
   -v D:\data:/data \
-  quay.io/minio/minio server /data --console-address ":9001"
+  ghcr.io/aursu/minio server /data --console-address ":9001"
 ```
 
 ### Run MinIO Docker as a regular user
@@ -111,12 +111,12 @@ docker run \
   -e "MINIO_ROOT_USER=AKIAIOSFODNN7EXAMPLE" \
   -e "MINIO_ROOT_PASSWORD=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY" \
   -v ${HOME}/data:/data \
-  quay.io/minio/minio server /data --console-address ":9001"
+  ghcr.io/aursu/minio server /data --console-address ":9001"
 ```
 
 #### Windows (regular user)
 
-On windows you would need to use [Docker integrated windows authentication](https://success.docker.com/article/modernizing-traditional-dot-net-applications#integratedwindowsauthentication) and [Create a container with Active Directory Support](https://blogs.msdn.microsoft.com/containerstuff/2017/01/30/create-a-container-with-active-directory-support/)
+On windows you would need to use Docker integrated windows authentication and [Create a container with Active Directory Support](https://learn.microsoft.com/en-us/archive/blogs/containerstuff/create-a-container-with-active-directory-support)
 
 > NOTE: make sure your AD/Windows user has write permissions to *D:\data* prior to using `credentialspec=`.
 
@@ -129,7 +129,7 @@ docker run \
   -e "MINIO_ROOT_USER=AKIAIOSFODNN7EXAMPLE" \
   -e "MINIO_ROOT_PASSWORD=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY" \
   -v D:\data:/data \
-  quay.io/minio/minio server /data --console-address ":9001"
+  ghcr.io/aursu/minio server /data --console-address ":9001"
 ```
 
 ### MinIO Custom Access and Secret Keys using Docker secrets
@@ -144,7 +144,7 @@ echo "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" | docker secret create secret_ke
 Create a MinIO service using `docker service` to read from Docker secrets.
 
 ```
-docker service create --name="minio-service" --secret="access_key" --secret="secret_key" quay.io/minio/minio server /data
+docker service create --name="minio-service" --secret="access_key" --secret="secret_key" ghcr.io/aursu/minio server /data
 ```
 
 Read more about `docker service` [here](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/)
@@ -159,7 +159,7 @@ docker service create --name="minio-service" \
   --secret="my_secret_key" \
   --env="MINIO_ROOT_USER_FILE=my_access_key" \
   --env="MINIO_ROOT_PASSWORD_FILE=my_secret_key" \
-  quay.io/minio/minio server /data
+  ghcr.io/aursu/minio server /data
 ```
 
 `MINIO_ROOT_USER_FILE` and `MINIO_ROOT_PASSWORD_FILE` also support custom absolute paths, in case Docker secrets are mounted to custom locations or other tools are used to mount secrets into the container. For example, HashiCorp Vault injects secrets to `/vault/secrets`. With the custom names above, set the environment variables to
@@ -181,13 +181,13 @@ docker ps -a
 
 ### Starting and Stopping Containers
 
-To start a stopped container, you can use the [`docker start`](https://docs.docker.com/engine/reference/commandline/start/) command.
+To start a stopped container, you can use the [`docker start`](https://docs.docker.com/reference/cli/docker/container/start/) command.
 
 ```sh
 docker start <container_id>
 ```
 
-To stop a running container, you can use the [`docker stop`](https://docs.docker.com/engine/reference/commandline/stop/) command.
+To stop a running container, you can use the [`docker stop`](https://docs.docker.com/reference/cli/docker/container/stop/) command.
 
 ```sh
 docker stop <container_id>
@@ -195,7 +195,7 @@ docker stop <container_id>
 
 ### MinIO container logs
 
-To access MinIO logs, you can use the [`docker logs`](https://docs.docker.com/engine/reference/commandline/logs/) command.
+To access MinIO logs, you can use the [`docker logs`](https://docs.docker.com/reference/cli/docker/container/logs/) command.
 
 ```sh
 docker logs <container_id>
@@ -203,7 +203,7 @@ docker logs <container_id>
 
 ### Monitor MinIO Docker Container
 
-To monitor the resources used by MinIO container, you can use the [`docker stats`](https://docs.docker.com/engine/reference/commandline/stats/) command.
+To monitor the resources used by MinIO container, you can use the [`docker stats`](https://docs.docker.com/reference/cli/docker/container/stats/) command.
 
 ```sh
 docker stats <container_id>
@@ -211,5 +211,5 @@ docker stats <container_id>
 
 ## Explore Further
 
-* [MinIO in a Container Installation Guide](https://docs.min.io/community/minio-object-store/operations/deployments/baremetal-deploy-minio-as-a-container.html)
-* [MinIO Erasure Code QuickStart Guide](https://docs.min.io/community/minio-object-store/operations/concepts/erasure-coding.html)
+* [MinIO in a Container Installation Guide](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst)
+* [MinIO Erasure Code QuickStart Guide](https://github.com/aursu/docs/blob/main/source/operations/concepts/erasure-coding.rst)

@@ -1,4 +1,4 @@
-# Bucket Versioning Design Guide [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io) [![Docker Pulls](https://img.shields.io/docker/pulls/minio/minio.svg?maxAge=604800)](https://hub.docker.com/r/minio/minio/)
+# Bucket Versioning Design Guide
 
 ## Description of `xl.meta`
 
@@ -84,7 +84,7 @@ A sample msgpack-JSON `xl.meta`, you can debug the content inside `xl.meta` usin
 
 ### v1.3+ versions
 
-Version 1.3 introduces changes to help with [faster metadata reads and updates](https://blog.min.io/minio-versioning-metadata-deep-dive/)
+Version 1.3 introduces changes to help with faster metadata reads and updates
 
 | Entry           | Encoding                    | Content
 | ----------------|-----------------------------|----------------------------------------

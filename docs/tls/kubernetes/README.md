@@ -1,16 +1,16 @@
-# How to secure access to MinIO on Kubernetes with TLS [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io)
+# How to secure access to MinIO on Kubernetes with TLS
 
 This document explains how to configure MinIO server with TLS certificates on Kubernetes.
 
 ## 1. Prerequisites
 
-- Familiarity with [MinIO deployment process on Kubernetes](https://docs.min.io/community/minio-object-store/operations/deployments/kubernetes.html).
+- Familiarity with [MinIO deployment process on Kubernetes](https://github.com/aursu/docs/blob/main/source/operations/deployments/kubernetes.rst).
 
 - Kubernetes cluster with `kubectl` configured.
 
-- Acquire TLS certificates, either from a CA or [create self-signed certificates](https://docs.min.io/community/minio-object-store/operations/network-encryption.html).
+- Acquire TLS certificates, either from a CA or [create self-signed certificates](https://github.com/aursu/docs/blob/main/source/operations/network-encryption.rst).
 
-For a [distributed MinIO setup](https://docs.min.io/community/minio-object-store/operations/deployments/kubernetes.html), where there are multiple pods with different domain names expected to run, you will either need wildcard certificates valid for all the domains or have specific certificates for each domain. If you are going to use specific certificates, make sure to create Kubernetes secrets accordingly.
+For a [distributed MinIO setup](https://github.com/aursu/docs/blob/main/source/operations/deployments/kubernetes.rst), where there are multiple pods with different domain names expected to run, you will either need wildcard certificates valid for all the domains or have specific certificates for each domain. If you are going to use specific certificates, make sure to create Kubernetes secrets accordingly.
 
 For testing purposes, here is [how to create self-signed certificates](..#3-generate-self-signed-certificates).
 

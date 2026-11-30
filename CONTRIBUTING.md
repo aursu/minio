@@ -43,7 +43,7 @@ If you have questions, open a discussion or issue at [GitHub Issues](https://git
 
 ### 4. Commit and Push
 
-When cherry-picking upstream commits, use `git cherry-pick -x`. Write clear commit messages explaining **what** changed and **why** (see [How to Write a Git Commit Message](https://chris.beams.io/posts/git-commit/)).
+When cherry-picking upstream commits, use `git cherry-pick -x`. Write clear commit messages explaining **what** changed and **why** (see [How to Write a Git Commit Message](https://cbea.ms/git-commit/)).
 
 ```sh
 git commit -am 'subsystem: concise description'
@@ -52,7 +52,7 @@ git push origin my-feature
 
 ### 5. Create a Pull Request
 
-Open a pull request targeting `aursu/minio:master` using [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) (see [Creating a pull request](https://help.github.com/articles/creating-a-pull-request/)).
+Open a pull request targeting `aursu/minio:master` using [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) (see [Creating a pull request](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-a-pull-request)).
 PRs are merged via merge commit or rebase — **never squash**, so commit provenance and `-x` cherry-pick trailers are preserved.
 
 ## FAQs

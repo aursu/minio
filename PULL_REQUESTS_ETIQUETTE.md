@@ -49,4 +49,4 @@ Reviewers check:
 - [Contribution Guide](CONTRIBUTING.md)
 - [Fork Orientation & Conventions](CLAUDE.md)
 - [Effective Commit Messages](https://mislav.net/2014/02/hidden-documentation/)
-- [GitHub PR Tips](https://github.com/blog/1943-how-to-write-the-perfect-pull-request)
+- [GitHub PR Tips](https://github.blog/developer-skills/github/how-to-write-the-perfect-pull-request/)

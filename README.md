@@ -80,7 +80,7 @@ docker run -p 9000:9000 -p 9001:9001 myminio:minio server /data --console-addres
 Complete documentation for building Docker containers, managing custom images, or loading images into orchestration platforms is out of scope for this README.
 You can modify [`Dockerfile`](Dockerfile), [`Dockerfile.release`](Dockerfile.release), and [`dockerscripts/docker-entrypoint.sh`](dockerscripts/docker-entrypoint.sh) as needed for your environment.
 
-See the [MinIO Container](https://github.com/minio/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst) documentation for more guidance on running MinIO within a container image.
+See the [MinIO Container](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst) documentation for more guidance on running MinIO within a container image.
 
 ## Install from Source
 
@@ -127,7 +127,7 @@ mc admin info local
 ```
 
 See [Test using MinIO Client `mc`](#test-using-minio-client-mc) for more information on using the `mc` command-line tool.
-For application developers, see [MinIO SDKs](https://github.com/minio/docs/blob/main/source/developers/minio-drivers.rst) to view MinIO SDKs for supported languages.
+For application developers, see [MinIO SDKs](https://github.com/aursu/docs/blob/main/source/developers/minio-drivers.rst) to view MinIO SDKs for supported languages.
 
 > [!NOTE]
 > The AGPLv3 license provides no warranties or liabilities for production usage. Validate upgrades and backups against your workload before deploying.
@@ -139,7 +139,7 @@ There are two paths for installing MinIO onto Kubernetes infrastructure:
 - Use the [MinIO Operator](https://github.com/minio/operator)
 - Use the community-maintained [Helm charts](helm/minio)
 
-See the [MinIO Kubernetes Documentation](https://github.com/minio/docs/blob/main/source/operations/deployments/kubernetes.rst) for guidance on deploying using the Operator.
+See the [MinIO Kubernetes Documentation](https://github.com/aursu/docs/blob/main/source/operations/deployments/kubernetes.rst) for guidance on deploying using the Operator.
 The community Helm chart has instructions in its [chart README](helm/minio/README.md) (override the container image repository and tag to point at `ghcr.io/aursu/minio`).
 
 ## Test MinIO Connectivity
@@ -166,16 +166,16 @@ mc cp ~/Downloads/mydata local/data/
 mc ls local/data/
 ```
 
-Follow the MinIO Client [Quickstart Guide](https://github.com/minio/docs/blob/main/source/reference/minio-mc.rst) for further instructions, or see [`aursu/mc`](https://github.com/aursu/mc) for the fork's client builds.
+Follow the MinIO Client [Quickstart Guide](https://github.com/aursu/docs/blob/main/source/reference/minio-mc.rst) for further instructions, or see [`aursu/mc`](https://github.com/aursu/mc) for the fork's client builds.
 
 ## Explore Further
 
 - [Fork Release Reports](fork/reports) and [Engineering Notes](fork/notes)
 - [In-Repository Documentation](docs) (`config`, `distributed`, `erasure`, `resiliency`, `security`)
-- [The MinIO documentation sources](https://github.com/minio/docs/blob/main/source/index.rst)
-- [MinIO Erasure Code Overview](https://github.com/minio/docs/blob/main/source/operations/concepts/erasure-coding.rst)
-- [Use `mc` with MinIO Server](https://github.com/minio/docs/blob/main/source/reference/minio-mc.rst)
-- [Use `minio-go` SDK with MinIO Server](https://github.com/minio/docs/blob/main/source/developers/go/minio-go.rst)
+- [The MinIO documentation sources](https://github.com/aursu/docs/blob/main/source/index.rst)
+- [MinIO Erasure Code Overview](https://github.com/aursu/docs/blob/main/source/operations/concepts/erasure-coding.rst)
+- [Use `mc` with MinIO Server](https://github.com/aursu/docs/blob/main/source/reference/minio-mc.rst)
+- [Use `minio-go` SDK with MinIO Server](https://github.com/aursu/docs/blob/main/source/developers/go/minio-go.rst)
 
 ## Contribute to MinIO Project
 
