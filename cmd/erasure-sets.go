@@ -331,7 +331,9 @@ func (s *erasureSets) adoptFormattedLocalDrive(endpoint Endpoint) bool {
 	s.erasureDisksMu.Unlock()
 	if current != nil && current != StorageAPI(xldisk) {
 		// Something else took the slot meanwhile (a HealFormat on this node).
-		return false
+		// Leave an online drive alone: rebuilding it would close it and move
+		// its .minio.sys/tmp away, the very thing this function avoids.
+		return current.IsOnline()
 	}
 
 	// As connectDisks does for the drives it connects: a drive formatted by
@@ -345,13 +347,14 @@ func (s *erasureSets) adoptFormattedLocalDrive(endpoint Endpoint) bool {
 // registeredLocalDrive returns the drive registerStorageRESTHandlers set up
 // for a local endpoint of a distributed set-up, or nil.
 func registeredLocalDrive(poolIdx, setIdx, diskIdx int) StorageAPI {
+	globalLocalDrivesMu.RLock()
+	defer globalLocalDrivesMu.RUnlock()
 	if !globalIsDistErasure {
 		return nil
 	}
-	globalLocalDrivesMu.RLock()
-	defer globalLocalDrivesMu.RUnlock()
-	if poolIdx >= len(globalLocalSetDrives) || setIdx >= len(globalLocalSetDrives[poolIdx]) ||
-		diskIdx >= len(globalLocalSetDrives[poolIdx][setIdx]) {
+	if poolIdx < 0 || poolIdx >= len(globalLocalSetDrives) ||
+		setIdx < 0 || setIdx >= len(globalLocalSetDrives[poolIdx]) ||
+		diskIdx < 0 || diskIdx >= len(globalLocalSetDrives[poolIdx][setIdx]) {
 		return nil
 	}
 	return globalLocalSetDrives[poolIdx][setIdx][diskIdx]

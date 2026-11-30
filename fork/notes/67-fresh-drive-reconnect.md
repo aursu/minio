@@ -125,7 +125,9 @@ too, see below), `3e954ad0` (a node with a partial view of a set answers
   (`globalLocalSetDrives`, the second way above). If it is a local drive
   for this very endpoint with the empty ID, and its `format.json` names this
   slot, it gets the ID, goes into the slot if that is still empty, and is
-  kept — not closed, not rebuilt, `tmp` untouched. A drive carrying an
+  kept — not closed, not rebuilt, `tmp` untouched. If a `HealFormat` on this
+  node filled the slot meanwhile, its drive is left alone when online (a
+  rebuild would close it and move its `tmp`; found in review). A drive carrying an
   unfinished healing tracker is queued for local healing, as `connectDisks`
   does for the drives it connects. With the `newErasureSets` change the
   first way never reaches this function; it covers the second. The drive
