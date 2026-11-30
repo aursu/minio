@@ -106,8 +106,10 @@ Date: 2026-11-19. Supersedes [02-plan](02-plan.md); facts from
     - Actions must be enabled once in the fork's Actions tab (GitHub disables
       workflows in forks; no run so far, 2026-11-19).
     - `mint.yml` needs a self-hosted `mint` runner we do not have: disable it
-      in the Actions UI. `lock.yml`/`issues.yaml` are upstream housekeeping:
-      disable likewise. No file changes.
+      in the Actions UI. ~~`lock.yml`/`issues.yaml` are upstream housekeeping:
+      disable likewise. No file changes.~~ *Corrected 2026-11-30:* they
+      were never disabled, and `lock.yml` failed every day; both files are
+      removed (fork/notes/68-drop-upstream-housekeeping.md).
     - `vulncheck.yml` installs `govulncheck@latest`, which needs Go ≥ 1.26:
       it fails until 2.2. Expected; recorded, not fixed separately.
     - The Go version matrix (`1.24.x`) moves with the toolchain in 2.2.
