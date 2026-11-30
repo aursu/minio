@@ -3,7 +3,8 @@
 #
 # dl.min.io no longer serves community binaries (HTTP 410) and minio/mc is
 # archived, so every script gets mc from here: the fork aursu/mc, pinned by
-# commit to the last community release, built the way that release was built.
+# tag and commit to one of its releases (RELEASE.<time>.aursu.N), built the
+# way its release image builds it (fork/notes/69-mc-aursu-1.md).
 #
 # Usage: install-mc.sh <mc-destination> [functional-tests-destination]
 #   The optional second path receives functional-tests.sh from the same
@@ -13,8 +14,8 @@
 # MC_COMMIT together, e.g. RELEASE.2021-03-12T03-36-59Z / 501b7914...
 set -euo pipefail
 
-readonly DEFAULT_RELEASE_TAG="RELEASE.2025-08-13T08-35-41Z"
-readonly DEFAULT_COMMIT="7394ce0dd2a80935aded936b09fa12cbb3cb8096"
+readonly DEFAULT_RELEASE_TAG="RELEASE.2026-11-30T08-55-22Z.aursu.1"
+readonly DEFAULT_COMMIT="564e91119e0345d38970b03744a497ead67016b5"
 
 MC_GIT_URL="${MC_GIT_URL:-https://github.com/aursu/mc}"
 MC_RELEASE_TAG="${MC_RELEASE_TAG:-}"
@@ -60,7 +61,9 @@ main() {
 	# The variables mc's release build sets (buildscripts/gen-ldflags.go),
 	# set here: older releases' gen-ldflags stamps the build time instead.
 	# -X on a variable a release lacks (CopyrightYear in 2021) is ignored.
+	# RELEASE.<time>[.<suffix>]: the suffix (aursu.N) stays in ReleaseTag only.
 	local release_time="${MC_RELEASE_TAG#RELEASE.}"
+	release_time="${release_time%%.*}"
 	# 2025-08-13T08-35-41Z -> 2025-08-13T08:35:41Z (RFC 3339, as releases set it)
 	local version
 	version="${release_time%%T*}T$(tr - : <<<"${release_time#*T}")"

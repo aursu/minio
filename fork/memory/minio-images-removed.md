@@ -31,4 +31,11 @@ per-release reports (`fork/reports/06`–`09` for `aursu.1`–`aursu.4`). Use
 them, not the copy above, wherever the fork's server is meant; the copy
 above stays the reference for the last official upstream image.
 
+**The fork's own mc releases** (since 2026-11-30):
+`ghcr.io/aursu/mc:RELEASE.<time>.aursu.<N>` and `:latest`, public, amd64,
+built by aursu/mc's `release-image.yml` (its note 08). First:
+`RELEASE.2026-11-30T08-55-22Z.aursu.1`, digest `sha256:3e6678ef…`. Use
+them where a released `mc` image is needed; `buildscripts/install-mc.sh`
+pins the same release (note 69).
+
 Related: [[aistor-not-usable]], [[console-source-go-proxy]].
