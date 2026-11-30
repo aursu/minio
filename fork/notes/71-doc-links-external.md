@@ -1,7 +1,7 @@
-# 70 — Documentation: external links that died or moved
+# 71 — Documentation: external links that died or moved
 
 Date: 2026-11-30. Second pass over the links of the Markdown files
-inherited from upstream (the first, links into this repository: note 69).
+inherited from upstream (the first, links into this repository: note 70).
 `fork/` is not touched.
 
 ## What
@@ -109,7 +109,7 @@ where we put it.
 ## Tests
 
 - Every link in the branch's Markdown files outside `fork/` extracted
-  again: relative links and anchors resolve (as in note 69); every
+  again: relative links and anchors resolve (as in note 70); every
   `aursu/docs` link names a file present in `aursu/docs` `main`; every
   new external address answers 200 without a redirect, except the WSO2
   ones (Cloudflare 403; checked in a browser) and `etcd.io/docs/latest/`
