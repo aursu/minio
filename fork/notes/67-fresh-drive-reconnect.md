@@ -75,15 +75,26 @@ heal, count the copies, GET the object.
 
 ## Where else it can happen
 
-The path needs a local drive whose wrapper has the empty ID and sits in a
-set slot. Only `newErasureSets` puts the drive registered by
-`registerStorageRESTHandlers` into a slot, so it is a new cluster's first
-start. A drive formatted later — a replaced drive, or a new server with
-empty drives joining a running cluster — is formatted by `HealFormat`,
-which builds its own drive objects (without the `tmp` cleanup),
-`saveFormatErasure` gives them their ID, and they replace the registered
-ones in the slots and in `globalLocalSetDrives`. Read in the code, not
-measured.
+The path needs a local drive registered with the empty ID that peers can
+write to while its own node rebuilds it. Two ways lead there:
+
+1. **A new cluster's first start** (measured above): `newErasureSets` puts
+   the registered drive into its slot without the ID.
+2. **A node restarted with a replaced, empty drive** (found in review, read
+   in the code, not measured): `GetDiskID()` answers "unformatted", so
+   `newErasureSets` leaves the slot empty; the registered drive keeps the
+   empty ID in `globalLocalSetDrives`. A `HealFormat` normally formats such a
+   drive on its own node, which then puts its own drive objects (built
+   without the `tmp` cleanup, given their ID by `saveFormatErasure`) in the
+   slots and in `globalLocalSetDrives` — **only on the node where it runs**.
+   If another node's `HealFormat` comes first (`mc admin heal`, or a peer
+   that has a replaced drive too), the drive is formatted over REST, peers
+   write to it through the registered object, this node's own `HealFormat`
+   then finds nothing to heal, and its `connectDisks` rebuilds the drive
+   for the empty slot — the same `tmp` move.
+
+(An earlier version of this note said `HealFormat` replaces the registered
+drives everywhere; it does so only on its own node.)
 
 A transient error reading `format.json` on a running drive also makes it
 count as offline, and `connectDisks` then rebuilds it with the `tmp` move;
@@ -109,13 +120,18 @@ too, see below), `3e954ad0` (a node with a partial view of a set answers
   connects. The registered drive is then online from the start, and
   `connectDisks` leaves it alone.
 - **`connectDisks`**: before rebuilding an endpoint's drive,
-  `adoptFormattedLocalDrive` looks at the drive in the endpoint's slot;
-  if it is a local drive with the empty ID whose `format.json` names that
-  very slot, it gets the ID and is kept — not closed, not rebuilt, `tmp`
-  untouched. The drive is read from the slot, not from `getDiskMap`:
-  that map leaves offline drives out, so a check on its entry never sees
-  the drive in question (the first version of this fix had that check;
-  the test below caught it).
+  `adoptFormattedLocalDrive` takes the drive in the endpoint's slot or,
+  when the slot is empty, the one registered for the endpoint
+  (`globalLocalSetDrives`, the second way above). If it is a local drive
+  for this very endpoint with the empty ID, and its `format.json` names this
+  slot, it gets the ID, goes into the slot if that is still empty, and is
+  kept — not closed, not rebuilt, `tmp` untouched. A drive carrying an
+  unfinished healing tracker is queued for local healing, as `connectDisks`
+  does for the drives it connects. With the `newErasureSets` change the
+  first way never reaches this function; it covers the second. The drive
+  is read from the slot, not from `getDiskMap`: that map leaves offline
+  drives out (the first version of this fix checked its entry and could
+  not see the drive; the test caught it).
 
 ### Alternatives rejected
 
@@ -129,6 +145,16 @@ too, see below), `3e954ad0` (a node with a partial view of a set answers
 - **Give `IsOnline()` the same rule as `checkDiskStale()`** (empty ID =
   online). It would make every drive with an unknown ID count as online,
   including a replaced drive not yet validated against its slot.
+
+### Known limit
+
+A drive the set keeps (by the ID set at placement or by adoption) keeps the
+properties its object read when it was registered: device numbers, file
+system, rotational, O_DIRECT. If a mount point is mounted only between the
+registration and the set-up, they are the parent file system's. A rebuild
+would read them again. The same already holds upstream for every restart
+with formatted drives, where the registered object is kept too; not changed
+here.
 
 ## Side findings (not changed here)
 
@@ -164,13 +190,22 @@ is a separate question, to be checked.
     code before the fix it fails with "connectDisks rebuilt the drive",
     "must be online" and "the drive's .minio.sys/tmp lost a write in
     flight".
+  - `TestConnectDisksAdoptsRegisteredDriveOfEmptySlot` (the second way):
+    the slot empty, a formatted drive with the empty ID registered for the
+    endpoint, a file in its `tmp`; `connectDisks` must put that drive in
+    the slot, online, and keep the file. On the code before the fix it
+    fails the same three ways.
   - `TestConnectDisksKeepsDriveOfAnotherPosition`: a drive whose
     `format.json` names another slot is not adopted and keeps its empty ID.
   - `TestNewErasureSetsGivesRegisteredLocalDrivesTheirID`: the distributed
     set-up with 16 registered drives without ID; every slot must hold its
     registered drive, online. On the code before the fix all 16 slots
     count as offline.
-  - `TestNewErasureSets` still passes.
+  - `TestNewErasureSets` and the other tests of `erasure-sets_test.go`
+    still pass; all of them under `-race` without a race report.
+  - The tests close the formatted drives (their drive-monitoring goroutines
+    would outlive the test otherwise) and swap the global drive registry
+    under `globalLocalDrivesMu`.
 - The probe on the build server, 60 runs each, the harness's original
   upload (without note 61's check, which would mask the defect):
 

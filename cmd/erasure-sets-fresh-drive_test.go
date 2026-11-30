@@ -29,9 +29,9 @@ import (
 // not be rebuilt by connectDisks, which would move its .minio.sys/tmp away
 // under peers' writes in flight (fork/notes/67-fresh-drive-reconnect.md).
 
-// formattedErasureSets formats 16 local drives into one set and returns the
-// erasure sets over them with the drive paths.
-func formattedErasureSets(ctx context.Context, t *testing.T) (*erasureSets, []string) {
+// formattedDrives formats 16 local drives into one set. The drives are closed
+// before their directories are removed.
+func formattedDrives(t *testing.T) (Endpoints, []StorageAPI, *formatErasureV3, []string) {
 	t.Helper()
 	drivePaths := make([]string, 16)
 	for i := range drivePaths {
@@ -43,6 +43,15 @@ func formattedErasureSets(ctx context.Context, t *testing.T) (*erasureSets, []st
 	if err != nil {
 		t.Fatalf("format drives: %v", err)
 	}
+	// Registered after the removals, so it runs first.
+	t.Cleanup(func() { closeStorageDisks(storageDisks...) })
+	return endpoints, storageDisks, format, drivePaths
+}
+
+// formattedErasureSets returns erasure sets over 16 formatted local drives.
+func formattedErasureSets(ctx context.Context, t *testing.T) (*erasureSets, []string) {
+	t.Helper()
+	endpoints, storageDisks, format, drivePaths := formattedDrives(t)
 	parity, err := ecDrivesNoConfig(16)
 	if err != nil {
 		t.Fatalf("parity: %v", err)
@@ -72,36 +81,86 @@ func registeredWithoutID(t *testing.T, endpoint Endpoint) *xlStorageDiskIDCheck 
 	return drive
 }
 
+// setLocalDrives replaces the global registry of local drives for the test
+// and restores it afterwards, under its lock.
+func setLocalDrives(t *testing.T, distErasure bool, setDrives [][][]StorageAPI, drivesMap map[string]StorageAPI) {
+	t.Helper()
+	globalLocalDrivesMu.Lock()
+	savedDist, savedSetDrives, savedMap := globalIsDistErasure, globalLocalSetDrives, globalLocalDrivesMap
+	globalIsDistErasure, globalLocalSetDrives, globalLocalDrivesMap = distErasure, setDrives, drivesMap
+	globalLocalDrivesMu.Unlock()
+	t.Cleanup(func() {
+		globalLocalDrivesMu.Lock()
+		globalIsDistErasure, globalLocalSetDrives, globalLocalDrivesMap = savedDist, savedSetDrives, savedMap
+		globalLocalDrivesMu.Unlock()
+	})
+}
+
+// writeInFlight puts a file in a drive's .minio.sys/tmp, as a peer's shard
+// being written there.
+func writeInFlight(t *testing.T, drivePath string) string {
+	t.Helper()
+	inFlight := filepath.Join(drivePath, minioMetaTmpBucket, "in-flight-"+nextSuffix())
+	if err := os.WriteFile(inFlight, []byte("shard"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return inFlight
+}
+
+func slotDrive(sets *erasureSets, setIdx, diskIdx int) StorageAPI {
+	sets.erasureDisksMu.RLock()
+	defer sets.erasureDisksMu.RUnlock()
+	return sets.erasureDisks[setIdx][diskIdx]
+}
+
 func TestConnectDisksAdoptsFormattedLocalDrive(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sets, drivePaths := formattedErasureSets(ctx, t)
+	// A rebuild registers the new drive in globalLocalDrivesMap; give it a map
+	// to do so, so that a rebuild shows as a lost write, not as a panic.
+	setLocalDrives(t, false, nil, map[string]StorageAPI{})
 
-	// A rebuild registers the new drive here; give it a map to do so, so
-	// that a rebuild shows as a lost write, not as a panic.
-	savedDrivesMap := globalLocalDrivesMap
-	globalLocalDrivesMap = map[string]StorageAPI{}
-	t.Cleanup(func() { globalLocalDrivesMap = savedDrivesMap })
-
-	endpoint := sets.endpoints.Endpoints[0]
-	drive := registeredWithoutID(t, endpoint)
+	drive := registeredWithoutID(t, sets.endpoints.Endpoints[0])
 	sets.erasureDisksMu.Lock()
 	sets.erasureDisks[0][0] = drive
 	sets.erasureDisksMu.Unlock()
-
-	// A peer's shard being written to this drive.
-	inFlight := filepath.Join(drivePaths[0], minioMetaTmpBucket, "in-flight-"+nextSuffix())
-	if err := os.WriteFile(inFlight, []byte("shard"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	inFlight := writeInFlight(t, drivePaths[0])
 
 	sets.connectDisks(false)
 
-	sets.erasureDisksMu.RLock()
-	placed := sets.erasureDisks[0][0]
-	sets.erasureDisksMu.RUnlock()
-	if placed != StorageAPI(drive) {
+	if slotDrive(sets, 0, 0) != StorageAPI(drive) {
 		t.Errorf("connectDisks rebuilt the drive instead of adopting its ID")
+	}
+	if !drive.IsOnline() {
+		t.Errorf("the adopted drive must be online")
+	}
+	if _, err := os.Stat(inFlight); err != nil {
+		t.Errorf("the drive's .minio.sys/tmp lost a write in flight: %v", err)
+	}
+}
+
+func TestConnectDisksAdoptsRegisteredDriveOfEmptySlot(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sets, drivePaths := formattedErasureSets(ctx, t)
+
+	// The drive was unformatted when the sets were built, so its slot stayed
+	// empty; a HealFormat on another node then formatted the registered drive
+	// and peers write to it.
+	drive := registeredWithoutID(t, sets.endpoints.Endpoints[0])
+	registered := [][][]StorageAPI{{make([]StorageAPI, 16)}}
+	registered[0][0][0] = drive
+	setLocalDrives(t, true, registered, map[string]StorageAPI{drive.Endpoint().String(): drive})
+	sets.erasureDisksMu.Lock()
+	sets.erasureDisks[0][0] = nil
+	sets.erasureDisksMu.Unlock()
+	inFlight := writeInFlight(t, drivePaths[0])
+
+	sets.connectDisks(false)
+
+	if slotDrive(sets, 0, 0) != StorageAPI(drive) {
+		t.Errorf("connectDisks did not put the registered drive in its slot")
 	}
 	if !drive.IsOnline() {
 		t.Errorf("the adopted drive must be online")
@@ -133,17 +192,7 @@ func TestConnectDisksKeepsDriveOfAnotherPosition(t *testing.T) {
 func TestNewErasureSetsGivesRegisteredLocalDrivesTheirID(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-
-	drivePaths := make([]string, 16)
-	for i := range drivePaths {
-		drivePaths[i] = filepath.Join(globalTestTmpDir, "minio-"+nextSuffix())
-		t.Cleanup(func() { os.RemoveAll(drivePaths[i]) })
-	}
-	endpoints := mustGetNewEndpoints(0, 16, drivePaths...)
-	storageDisks, format, err := waitForFormatErasure(true, endpoints, 1, 1, 16, "")
-	if err != nil {
-		t.Fatalf("format drives: %v", err)
-	}
+	endpoints, storageDisks, format, _ := formattedDrives(t)
 	parity, err := ecDrivesNoConfig(16)
 	if err != nil {
 		t.Fatalf("parity: %v", err)
@@ -155,16 +204,14 @@ func TestNewErasureSetsGivesRegisteredLocalDrivesTheirID(t *testing.T) {
 	for i, endpoint := range endpoints {
 		registered[i] = registeredWithoutID(t, endpoint)
 	}
-	savedDist, savedDrives := globalIsDistErasure, globalLocalSetDrives
-	globalIsDistErasure = true
-	globalLocalSetDrives = [][][]StorageAPI{{registered}}
-	t.Cleanup(func() { globalIsDistErasure, globalLocalSetDrives = savedDist, savedDrives })
+	setLocalDrives(t, true, [][][]StorageAPI{{registered}}, map[string]StorageAPI{})
 
 	sets, err := newErasureSets(ctx, PoolEndpoints{Endpoints: endpoints}, storageDisks, format, parity, 0)
 	if err != nil {
 		t.Fatalf("erasure sets: %v", err)
 	}
-	for j, drive := range sets.erasureDisks[0] {
+	for j := range registered {
+		drive := slotDrive(sets, 0, j)
 		if drive != registered[j] {
 			t.Fatalf("slot %d: not the registered drive", j)
 		}
