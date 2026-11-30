@@ -1,4 +1,4 @@
-# Select API Quickstart Guide [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io)
+# Select API Quickstart Guide
 
 Traditional retrieval of objects is always as whole entities, i.e GetObject for a 5 GiB object, will always return 5 GiB of data. S3 Select API allows us to retrieve a subset of data by using simple SQL expressions. By using Select API to retrieve only the data needed by the application, drastic performance improvements can be achieved.
 
@@ -6,13 +6,13 @@ You can use the Select API to query objects with following features:
 
 - Objects must be in CSV, JSON, or Parquet(*) format.
 - UTF-8 is the only encoding type the Select API supports.
-- GZIP or BZIP2 - CSV and JSON files can be compressed using GZIP, BZIP2, [ZSTD](https://facebook.github.io/zstd/), and streaming formats of [LZ4](https://lz4.github.io/lz4/), [S2](https://github.com/klauspost/compress/tree/master/s2#s2-compression) and [SNAPPY](http://google.github.io/snappy/).
+- GZIP or BZIP2 - CSV and JSON files can be compressed using GZIP, BZIP2, [ZSTD](https://facebook.github.io/zstd/), and streaming formats of [LZ4](https://lz4.org/), [S2](https://github.com/klauspost/compress/tree/master/s2#s2-compression) and [SNAPPY](http://google.github.io/snappy/).
 - Parquet API supports columnar compression for  using GZIP, Snappy, LZ4. Whole object compression is not supported for Parquet objects.
 - Server-side encryption - The Select API supports querying objects that are protected with server-side encryption.
 
 Type inference and automatic conversion of values is performed based on the context when the value is un-typed (such as when reading CSV data). If present, the CAST function overrides automatic conversion.
 
-The [mc sql](https://docs.min.io/community/minio-object-store/reference/minio-mc/mc-sql.html) command can be used for executing queries using the command line.
+The [mc sql](https://github.com/aursu/docs/blob/main/source/reference/minio-mc/mc-sql.rst) command can be used for executing queries using the command line.
 
 (*) Parquet is disabled on the MinIO server by default. See below how to enable it.
 
@@ -27,7 +27,7 @@ To enable Parquet set the environment variable `MINIO_API_SELECT_PARQUET=on`.
 
 ### 1. Prerequisites
 
-- Install MinIO Server from [here](https://docs.min.io/community/minio-object-store/operations/deployments/baremetal-deploy-minio-on-redhat-linux.html#procedure).
+- Install MinIO Server from [here](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-on-redhat-linux.rst#procedure).
 - Familiarity with AWS S3 API.
 - Familiarity with Python and installing dependencies.
 
@@ -109,24 +109,24 @@ Stats details bytesProcessed:
 25786743
 ```
 
-For a more detailed SELECT SQL reference, please see [here](https://docs.aws.amazon.com/AmazonS3/latest/dev/s3-glacier-select-sql-reference-select.html)
+For a more detailed SELECT SQL reference, please see [here](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-select-sql-reference-select.html)
 
 ## 5. Explore Further
 
-- [Use `mc` with MinIO Server](https://docs.min.io/community/minio-object-store/reference/minio-mc.html)
-- [Use `mc sql` with MinIO Server](https://docs.min.io/community/minio-object-store/reference/minio-mc/mc-sql.html#command-mc.sql)
-- [Use `minio-go` SDK with MinIO Server](https://docs.min.io/community/minio-object-store/developers/go/minio-go.html)
-- [Use `aws-cli` with MinIO Server](https://docs.min.io/community/minio-object-store/integrations/aws-cli-with-minio.html)
-- [The MinIO documentation website](https://docs.min.io/community/minio-object-store/index.html)
+- [Use `mc` with MinIO Server](https://github.com/aursu/docs/blob/main/source/reference/minio-mc.rst)
+- [Use `mc sql` with MinIO Server](https://github.com/aursu/docs/blob/main/source/reference/minio-mc/mc-sql.rst)
+- [Use `minio-go` SDK with MinIO Server](https://github.com/aursu/docs/blob/main/source/developers/go/minio-go.rst)
+- [Use `aws-cli` with MinIO Server](https://github.com/aursu/docs/blob/main/source/integrations/aws-cli-with-minio.md)
+- [The MinIO documentation website](https://github.com/aursu/docs/blob/main/source/index.rst)
 
 ## 6. Implementation Status
 
-- Full AWS S3 [SELECT SQL](https://docs.aws.amazon.com/AmazonS3/latest/dev/s3-glacier-select-sql-reference-select.html) syntax is supported.
-- All [operators](https://docs.aws.amazon.com/AmazonS3/latest/dev/s3-glacier-select-sql-reference-operators.html) are supported.
+- Full AWS S3 [SELECT SQL](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-select-sql-reference-select.html) syntax is supported.
+- All [operators](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-select-sql-reference-operators.html) are supported.
 - All aggregation, conditional, type-conversion and string functions are supported.
 - JSON path expressions such as `FROM S3Object[*].path` are not yet evaluated.
 - Large numbers (outside of the signed 64-bit range) are not yet supported.
-- The Date [functions](https://docs.aws.amazon.com/AmazonS3/latest/dev/s3-glacier-select-sql-reference-date.html) `DATE_ADD`, `DATE_DIFF`, `EXTRACT` and `UTCNOW` along with type conversion using `CAST` to the `TIMESTAMP` data type are currently supported.
-- AWS S3's [reserved keywords](https://docs.aws.amazon.com/AmazonS3/latest/dev/s3-glacier-select-sql-reference-keyword-list.html) list is not yet respected.
+- The Date [functions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-select-sql-reference-date.html) `DATE_ADD`, `DATE_DIFF`, `EXTRACT` and `UTCNOW` along with type conversion using `CAST` to the `TIMESTAMP` data type are currently supported.
+- AWS S3's [reserved keywords](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-select-sql-reference-keyword-list.html) list is not yet respected.
 - CSV input fields (even quoted) cannot contain newlines even if `RecordDelimiter` is something else.
 - An input record (a CSV line or a JSON Lines line) longer than 1 MiB ends the query with the `OverMaxRecordSize` error, as does an output record over 1 MiB. Records produced before the error are delivered first. (aursu/minio fork: CVE-2026-39414; before the fix such a line was read into memory whole.)

@@ -1,4 +1,4 @@
-# AssumeRoleWithCertificate [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io)
+# AssumeRoleWithCertificate
 
 ## Introduction
 
@@ -113,5 +113,5 @@ Further, the temp. S3 credentials will never out-live the client certificate. Fo
 
 ## Explore Further
 
-- [MinIO Admin Complete Guide](https://docs.min.io/community/minio-object-store/reference/minio-mc-admin.html)
-- [The MinIO documentation website](https://docs.min.io/community/minio-object-store/index.html)
+- [MinIO Admin Complete Guide](https://github.com/aursu/docs/blob/main/source/reference/minio-mc-admin.rst)
+- [The MinIO documentation website](https://github.com/aursu/docs/blob/main/source/index.rst)

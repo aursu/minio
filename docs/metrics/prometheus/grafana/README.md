@@ -1,4 +1,4 @@
-# How to monitor MinIO server with Grafana [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io)
+# How to monitor MinIO server with Grafana
 
 [Grafana](https://grafana.com/) allows you to query, visualize, alert on and understand your metrics no matter where they are stored. Create, explore, and share dashboards with your team and foster a data driven culture.
 
@@ -9,7 +9,7 @@
 
 ## MinIO Grafana Dashboard
 
-Visualize MinIO metrics with our official Grafana dashboard available on the [Grafana dashboard portal](https://grafana.com/grafana/dashboards/13502).
+Visualize MinIO metrics with the Grafana dashboards in this directory.
 
 Refer to the dashboard [json file here](minio-dashboard.json).
 

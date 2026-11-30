@@ -1,8 +1,8 @@
-# MinIO Server Debugging Guide [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io) [![Docker Pulls](https://img.shields.io/docker/pulls/minio/minio.svg?maxAge=604800)](https://hub.docker.com/r/minio/minio/)
+# MinIO Server Debugging Guide
 
 ## HTTP Trace
 
-HTTP tracing can be enabled by using [`mc admin trace`](https://docs.min.io/community/minio-object-store/reference/minio-mc-admin/mc-admin-trace.html) command.
+HTTP tracing can be enabled by using [`mc admin trace`](https://github.com/aursu/docs/blob/main/source/reference/minio-mc-admin/mc-admin-trace.rst) command.
 
 Example:
 
@@ -72,7 +72,7 @@ Metadata is stored in `xl.meta` files for erasure coded objects. Each disk in th
 
 ### Installing xl-meta
 
-To install, [Go](https://golang.org/dl/) must be installed. Once installed, execute this to install the binary:
+To install, [Go](https://go.dev/dl/) must be installed. Once installed, execute this to install the binary:
 
 ```bash
 go install github.com/minio/minio/docs/debugging/xl-meta@latest
@@ -118,7 +118,7 @@ This file can be decrypted using the decryption tool below:
 
 ### Installing decryption tool
 
-To install, [Go](https://golang.org/dl/) must be installed.
+To install, [Go](https://go.dev/dl/) must be installed.
 
 Once installed, execute this to install the binary:
 

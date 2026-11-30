@@ -1,4 +1,4 @@
-# Deploy MinIO on Docker Compose [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io)  [![Docker Pulls](https://img.shields.io/docker/pulls/minio/minio.svg?maxAge=604800)](https://hub.docker.com/r/minio/minio/)
+# Deploy MinIO on Docker Compose
 
 Docker Compose allows defining and running single host, multi-container Docker applications.
 
@@ -6,8 +6,8 @@ With Compose, you use a Compose file to configure MinIO services. Then, using a 
 
 ## 1. Prerequisites
 
-* Familiarity with [Docker Compose](https://docs.docker.com/compose/overview/).
-* Docker installed on your machine. Download the relevant installer from [here](https://www.docker.com/community-edition#/download).
+* Familiarity with [Docker Compose](https://docs.docker.com/compose/).
+* Docker installed on your machine. Download the relevant installer from [here](https://docs.docker.com/get-docker/).
 
 ## 2. Run Distributed MinIO on Docker Compose
 
@@ -43,17 +43,17 @@ Distributed instances are now accessible on the host using the Minio CLI on port
 
 ### Notes
 
-* By default the Docker Compose file uses the Docker image for latest MinIO server release. You can change the image tag to pull a specific [MinIO Docker image](https://hub.docker.com/r/minio/minio/).
+* By default the Docker Compose file uses the Docker image for latest MinIO server release. You can change the image tag to pull a specific [MinIO Docker image](https://github.com/aursu/minio/pkgs/container/minio).
 
 * There are 4 minio distributed instances created by default. You can add more MinIO services (up to total 16) to your MinIO Compose deployment. To add a service
   * Replicate a service definition and change the name of the new service appropriately.
   * Update the command section in each service.
   * Add a new MinIO server instance to the upstream directive in the Nginx configuration file.
 
-  Read more about distributed MinIO [here](https://docs.min.io/community/minio-object-store/operations/deployments/baremetal-deploy-minio-as-a-container.html).
+  Read more about distributed MinIO [here](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst).
 
 ### Explore Further
 
-* [Overview of Docker Compose](https://docs.docker.com/compose/overview/)
-* [MinIO Docker Quickstart Guide](https://docs.min.io/community/minio-object-store/operations/deployments/baremetal-deploy-minio-as-a-container.html)
-* [MinIO Erasure Code QuickStart Guide](https://docs.min.io/community/minio-object-store/operations/concepts/erasure-coding.html)
+* [Overview of Docker Compose](https://docs.docker.com/compose/)
+* [MinIO Docker Quickstart Guide](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst)
+* [MinIO Erasure Code QuickStart Guide](https://github.com/aursu/docs/blob/main/source/operations/concepts/erasure-coding.rst)

@@ -1,4 +1,4 @@
-# MinIO Bucket Notification Guide [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io)
+# MinIO Bucket Notification Guide
 
 Events occurring on objects in a bucket can be monitored using bucket event notifications.
 
@@ -30,7 +30,7 @@ Various event types supported by MinIO server are
 | `s3:BucketCreated`                                                           |
 | `s3:BucketRemoved`                                                           |
 
-Use client tools like `mc` to set and listen for event notifications using the [`event` sub-command](https://docs.min.io/community/minio-object-store/reference/minio-mc/mc-event-add.html). MinIO SDK's [`BucketNotification` APIs](https://docs.min.io/community/minio-object-store/developers/go/API.html#setbucketnotification-ctx-context-context-bucketname-string-config-notification-configuration-error) can also be used. The notification message MinIO sends to publish an event is a JSON message with the following [structure](https://docs.aws.amazon.com/AmazonS3/latest/dev/notification-content-structure.html).
+Use client tools like `mc` to set and listen for event notifications using the [`event` sub-command](https://github.com/aursu/docs/blob/main/source/reference/minio-mc/mc-event-add.rst). MinIO SDK's [`BucketNotification` APIs](https://github.com/minio/minio-go/blob/master/docs/API.md#SetBucketNotification) can also be used. The notification message MinIO sends to publish an event is a JSON message with the following [structure](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-content-structure.html).
 
 Bucket events can be published to the following targets:
 
@@ -43,8 +43,8 @@ Bucket events can be published to the following targets:
 
 ## Prerequisites
 
-- Install and configure MinIO Server from [here](https://docs.min.io/community/minio-object-store/operations/deployments/baremetal-deploy-minio-on-redhat-linux.html#procedure).
-- Install and configure MinIO Client from [here](https://docs.min.io/community/minio-object-store/reference/minio-mc.html#quickstart).
+- Install and configure MinIO Server from [here](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-on-redhat-linux.rst#procedure).
+- Install and configure MinIO Client from [here](https://github.com/aursu/docs/blob/main/source/reference/minio-mc.rst#quickstart).
 
 ```
 $ mc admin config get myminio | grep notify
@@ -142,7 +142,7 @@ Note that, you can add as many AMQP server endpoint configurations as needed by 
 
 ### Step 2: Enable RabbitMQ bucket notification using MinIO client
 
-We will enable bucket event notification to trigger whenever a JPEG image is uploaded or deleted `images` bucket on `myminio` server. Here ARN value is `arn:minio:sqs::1:amqp`. To understand more about ARN please follow [AWS ARN](http://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html) documentation.
+We will enable bucket event notification to trigger whenever a JPEG image is uploaded or deleted `images` bucket on `myminio` server. Here ARN value is `arn:minio:sqs::1:amqp`. To understand more about ARN please follow [AWS ARN](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference-arns.html) documentation.
 
 ```
 mc mb myminio/images
@@ -153,7 +153,7 @@ arn:minio:sqs::1:amqp s3:ObjectCreated:*,s3:ObjectRemoved:* Filter: suffix=”.j
 
 ### Step 3: Test on RabbitMQ
 
-The python program below waits on the queue exchange `bucketevents` and prints event notifications on the console. We use [Pika Python Client](https://www.rabbitmq.com/tutorials/tutorial-three-python.html) library to do this.
+The python program below waits on the queue exchange `bucketevents` and prints event notifications on the console. We use [Pika Python Client](https://www.rabbitmq.com/tutorials/tutorial-three-python) library to do this.
 
 ```py
 #!/usr/bin/env python
@@ -263,7 +263,7 @@ Use `mc admin config set` command to update the configuration for the deployment
 mc admin config set myminio notify_mqtt:1 broker="tcp://localhost:1883" password="" queue_dir="" queue_limit="0" reconnect_interval="0s"  keep_alive_interval="0s" qos="1" topic="minio" username=""
 ```
 
-MinIO supports any MQTT server that supports MQTT 3.1 or 3.1.1 and can connect to them over TCP, TLS, or a Websocket connection using `tcp://`, `tls://`, or `ws://` respectively as the scheme for the broker url. See the [Go Client](http://www.eclipse.org/paho/clients/golang/) documentation for more information.
+MinIO supports any MQTT server that supports MQTT 3.1 or 3.1.1 and can connect to them over TCP, TLS, or a Websocket connection using `tcp://`, `tls://`, or `ws://` respectively as the scheme for the broker url. See the [Go Client](https://eclipse.dev/paho/clients/golang/) documentation for more information.
 
 Note that, you can add as many MQTT server endpoint configurations as needed by providing an identifier (like "1" in the example above) for the MQTT instance and an object of per-server configuration parameters.
 
@@ -280,7 +280,7 @@ arn:minio:sqs::1:amqp s3:ObjectCreated:*,s3:ObjectRemoved:* Filter: suffix=”.j
 
 ### Step 3: Test on MQTT
 
-The python program below waits on mqtt topic `/minio` and prints event notifications on the console. We use [paho-mqtt](https://pypi.python.org/pypi/paho-mqtt/) library to do this.
+The python program below waits on mqtt topic `/minio` and prints event notifications on the console. We use [paho-mqtt](https://pypi.org/project/paho-mqtt/) library to do this.
 
 ```py
 #!/usr/bin/env python3
@@ -340,7 +340,7 @@ The steps below show how to use this notification target in `namespace` format. 
 
 ### Step 1: Ensure Elasticsearch minimum requirements are met
 
-MinIO requires a 5.x series version of Elasticsearch. This is the latest major release series. Elasticsearch provides version upgrade migration guidelines [here](https://www.elastic.co/guide/en/elasticsearch/reference/current/setup-upgrade.html).
+MinIO requires a 5.x series version of Elasticsearch. This is the latest major release series. Elasticsearch provides version upgrade migration guidelines [here](https://www.elastic.co/docs/deploy-manage/upgrade/deployment-or-cluster).
 
 ### Step 2: Add Elasticsearch endpoint to MinIO
 
@@ -404,7 +404,7 @@ Note that, you can add as many Elasticsearch server endpoint configurations as n
 
 We will now enable bucket event notifications on a bucket named `images`. Whenever a JPEG image is created/overwritten, a new document is added or an existing document is updated in the Elasticsearch index configured above. When an existing object is deleted, the corresponding document is deleted from the index. Thus, the rows in the Elasticsearch index, reflect the `.jpg` objects in the `images` bucket.
 
-To configure this bucket notification, we need the ARN printed by MinIO in the previous step. Additional information about ARN is available [here](http://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html).
+To configure this bucket notification, we need the ARN printed by MinIO in the previous step. Additional information about ARN is available [here](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference-arns.html).
 
 With the `mc` tool, the configuration is very simple to add. Let us say that the MinIO server is aliased as `myminio` in our mc configuration. Execute the following:
 
@@ -499,13 +499,13 @@ Here we see that the document ID is the bucket and object name. In case `access`
 
 ## Publish MinIO events via Redis
 
-Install [Redis](http://redis.io/download) server. For illustrative purposes, we have set the database password as "yoursecret".
+Install [Redis](https://redis.io/downloads/) server. For illustrative purposes, we have set the database password as "yoursecret".
 
 This notification target supports two formats: _namespace_ and _access_.
 
 When the _namespace_ format is used, MinIO synchronizes objects in the bucket with entries in a hash. For each entry, the key is formatted as "bucketName/objectName" for an object that exists in the bucket, and the value is the JSON-encoded event data about the operation that created/replaced the object in MinIO. When objects are updated or deleted, the corresponding entry in the hash is also updated or deleted.
 
-When the _access_ format is used, MinIO appends events to a list using [RPUSH](https://redis.io/commands/rpush). Each item in the list is a JSON encoded list with two items, where the first item is a timestamp string, and the second item is a JSON object containing event data about the operation that happened in the bucket. No entries appended to the list are updated or deleted by MinIO in this format.
+When the _access_ format is used, MinIO appends events to a list using [RPUSH](https://redis.io/docs/latest/commands/rpush/). Each item in the list is a JSON encoded list with two items, where the first item is a timestamp string, and the second item is a JSON object containing event data about the operation that happened in the bucket. No entries appended to the list are updated or deleted by MinIO in this format.
 
 The steps below show how to use this notification target in `namespace` and `access` format.
 
@@ -564,7 +564,7 @@ Note that, you can add as many Redis server endpoint configurations as needed by
 
 We will now enable bucket event notifications on a bucket named `images`. Whenever a JPEG image is created/overwritten, a new key is added or an existing key is updated in the Redis hash configured above. When an existing object is deleted, the corresponding key is deleted from the Redis hash. Thus, the rows in the Redis hash, reflect the `.jpg` objects in the `images` bucket.
 
-To configure this bucket notification, we need the ARN printed by MinIO in the previous step. Additional information about ARN is available [here](http://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html).
+To configure this bucket notification, we need the ARN printed by MinIO in the previous step. Additional information about ARN is available [here](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference-arns.html).
 
 With the `mc` tool, the configuration is very simple to add. Let us say that the MinIO server is aliased as `myminio` in our mc configuration. Execute the following:
 
@@ -606,7 +606,7 @@ In case, `access` format was used, then `minio_events` would be a list, and the 
 
 ## Publish MinIO events via NATS
 
-Install NATS from [here](http://nats.io/).
+Install NATS from [here](https://nats.io/).
 
 ### Step 1: Add NATS endpoint to MinIO
 
@@ -678,13 +678,13 @@ Use `mc admin config set` command to update the configuration for the deployment
 mc admin config set myminio notify_nats:1 password="yoursecret" streaming_max_pub_acks_in_flight="10" subject="" address="0.0.0.0:4222"  token="" username="yourusername" ping_interval="0" queue_limit="0" tls="off" streaming_async="on" queue_dir="" streaming_cluster_id="test-cluster" streaming_enable="on"
 ```
 
-MinIO server also supports [NATS Streaming mode](http://nats.io/documentation/streaming/nats-streaming-intro/) that offers additional functionality like `At-least-once-delivery`, and `Publisher rate limiting`. To configure MinIO server to send notifications to NATS Streaming server, update the MinIO server configuration file as follows:
+MinIO server also supports [NATS Streaming mode](https://github.com/nats-io/nats-streaming-server) that offers additional functionality like `At-least-once-delivery`, and `Publisher rate limiting`. To configure MinIO server to send notifications to NATS Streaming server, update the MinIO server configuration file as follows:
 
-Read more about sections `cluster_id`, `client_id` on [NATS documentation](https://github.com/nats-io/nats-streaming-server/blob/master/README.md). Section `maxPubAcksInflight` is explained [here](https://github.com/nats-io/stan.go#publisher-rate-limiting).
+Read more about sections `cluster_id`, `client_id` on [NATS documentation](https://github.com/nats-io/nats-streaming-server/blob/main/README.md). Section `maxPubAcksInflight` is explained [here](https://github.com/nats-io/stan.go#publisher-rate-limiting).
 
 ### Step 2: Enable NATS bucket notification using MinIO client
 
-We will enable bucket event notification to trigger whenever a JPEG image is uploaded or deleted from `images` bucket on `myminio` server. Here ARN value is `arn:minio:sqs::1:nats`. To understand more about ARN please follow [AWS ARN](http://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html) documentation.
+We will enable bucket event notification to trigger whenever a JPEG image is uploaded or deleted from `images` bucket on `myminio` server. Here ARN value is `arn:minio:sqs::1:nats`. To understand more about ARN please follow [AWS ARN](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference-arns.html) documentation.
 
 ```
 mc mb myminio/images
@@ -845,7 +845,7 @@ Received a message: {"EventType":"s3:ObjectCreated:Put","Key":"images/myphoto.jp
 >
 > Please make sure this step is carried out, without this step PostgreSQL notification targets will not work,
 > an error message will be shown on the console upon server upgrade/restart, make sure to follow the above
-> instructions appropriately. For further questions please join our <https://slack.min.io>
+> instructions appropriately.
 
 Install [PostgreSQL](https://www.postgresql.org/) database server. For illustrative purposes, we have set the "postgres" user password as `password` and created a database called `minio_events` to store the events.
 
@@ -859,7 +859,7 @@ The steps below show how to use this notification target in `namespace` format. 
 
 ### Step 1: Ensure postgresql minimum requirements are met
 
-MinIO requires PostgreSQL version 9.5 or above. MinIO uses the [`INSERT ON CONFLICT`](https://www.postgresql.org/docs/9.5/static/sql-insert.html#SQL-ON-CONFLICT) (aka UPSERT) feature, introduced in version 9.5 and the [JSONB](https://www.postgresql.org/docs/9.4/static/datatype-json.html) data-type introduced in version 9.4.
+MinIO requires PostgreSQL version 9.5 or above. MinIO uses the [`INSERT ON CONFLICT`](https://www.postgresql.org/docs/9.5/sql-insert.html#SQL-ON-CONFLICT) (aka UPSERT) feature, introduced in version 9.5 and the [JSONB](https://www.postgresql.org/docs/9.4/datatype-json.html) data-type introduced in version 9.4.
 
 ### Step 2: Add PostgreSQL endpoint to MinIO
 
@@ -921,7 +921,7 @@ Note that, you can add as many PostgreSQL server endpoint configurations as need
 
 We will now enable bucket event notifications on a bucket named `images`. Whenever a JPEG image is created/overwritten, a new row is added or an existing row is updated in the PostgreSQL configured above. When an existing object is deleted, the corresponding row is deleted from the PostgreSQL table. Thus, the rows in the PostgreSQL table, reflect the `.jpg` objects in the `images` bucket.
 
-To configure this bucket notification, we need the ARN printed by MinIO in the previous step. Additional information about ARN is available [here](http://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html).
+To configure this bucket notification, we need the ARN printed by MinIO in the previous step. Additional information about ARN is available [here](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference-arns.html).
 
 With the `mc` tool, the configuration is very simple to add. Let us say that the MinIO server is aliased as `myminio` in our mc configuration. Execute the following:
 
@@ -978,7 +978,7 @@ key                 |                      value
 >
 > Please make sure this step is carried out, without this step MySQL notification targets will not work,
 > an error message will be shown on the console upon server upgrade/restart, make sure to follow the above
-> instructions appropriately. For further questions please join our <https://slack.min.io>
+> instructions appropriately.
 
 Install MySQL from [here](https://dev.mysql.com/downloads/mysql/). For illustrative purposes, we have set the root password as `password` and created a database called `miniodb` to store the events.
 
@@ -1057,7 +1057,7 @@ Restart the MinIO server to put the changes into effect. The server will print a
 
 We will now setup bucket notifications on a bucket named `images`. Whenever a JPEG image object is created/overwritten, a new row is added or an existing row is updated in the MySQL table configured above. When an existing object is deleted, the corresponding row is deleted from the MySQL table. Thus, the rows in the MySQL table, reflect the `.jpg` objects in the `images` bucket.
 
-To configure this bucket notification, we need the ARN printed by MinIO in the previous step. Additional information about ARN is available [here](http://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html).
+To configure this bucket notification, we need the ARN printed by MinIO in the previous step. Additional information about ARN is available [here](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference-arns.html).
 
 With the `mc` tool, the configuration is very simple to add. Let us say that the MinIO server is aliased as `myminio` in our mc configuration. Execute the following:
 
@@ -1095,11 +1095,11 @@ mysql> select * from minio_images;
 
 ## Publish MinIO events via Kafka
 
-Install Apache Kafka from [here](http://kafka.apache.org/).
+Install Apache Kafka from [here](https://kafka.apache.org/).
 
 ### Step 1: Ensure minimum requirements are met
 
-MinIO requires Kafka version 0.10 or 0.9. Internally MinIO uses the [Shopify/sarama](https://github.com/Shopify/sarama/) library and so has the same version compatibility as provided by this library.
+MinIO requires Kafka version 0.10 or 0.9. Internally MinIO uses the [Shopify/sarama](https://github.com/IBM/sarama) library and so has the same version compatibility as provided by this library.
 
 ### Step 2: Add Kafka endpoint to MinIO
 
@@ -1169,7 +1169,7 @@ mc admin config set myminio notify_kafka:1 tls_skip_verify="off"  queue_dir="" q
 
 ### Step 3: Enable Kafka bucket notification using MinIO client
 
-We will enable bucket event notification to trigger whenever a JPEG image is uploaded or deleted from `images` bucket on `myminio` server. Here ARN value is `arn:minio:sqs::1:kafka`. To understand more about ARN please follow [AWS ARN](http://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html) documentation.
+We will enable bucket event notification to trigger whenever a JPEG image is uploaded or deleted from `images` bucket on `myminio` server. Here ARN value is `arn:minio:sqs::1:kafka`. To understand more about ARN please follow [AWS ARN](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference-arns.html) documentation.
 
 ```
 mc mb myminio/images
@@ -1180,7 +1180,7 @@ arn:minio:sqs::1:kafka s3:ObjectCreated:*,s3:ObjectRemoved:* Filter: suffix=”.
 
 ### Step 4: Test on Kafka
 
-We used [kafkacat](https://github.com/edenhill/kafkacat) to print all notifications on the console.
+We used [kafkacat](https://github.com/edenhill/kcat) to print all notifications on the console.
 
 ```
 kafkacat -C -b localhost:9092 -t bucketevents
@@ -1303,7 +1303,7 @@ mc admin config set myminio notify_webhook:1 queue_limit="0"  endpoint="http://l
 
 ### Step 2: Enable Webhook bucket notification using MinIO client
 
-We will enable bucket event notification to trigger whenever a JPEG image is uploaded to `images` bucket on `myminio` server. Here ARN value is `arn:minio:sqs::1:webhook`. To learn more about ARN please follow [AWS ARN](http://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html) documentation.
+We will enable bucket event notification to trigger whenever a JPEG image is uploaded to `images` bucket on `myminio` server. Here ARN value is `arn:minio:sqs::1:webhook`. To learn more about ARN please follow [AWS ARN](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference-arns.html) documentation.
 
 ```
 mc mb myminio/images

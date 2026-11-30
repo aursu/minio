@@ -1,11 +1,11 @@
-# Casdoor Quickstart Guide [![Slack](https://slack.min.io/slack?type=svg)](https://slack.min.io)
+# Casdoor Quickstart Guide
 
 Casdoor is a UI-first centralized authentication / Single-Sign-On (SSO) platform supporting OAuth 2.0, OIDC and SAML, integrated with Casbin RBAC and ABAC permission management. This document covers configuring Casdoor identity provider support with MinIO.
 
 ## Prerequisites
 
-Configure and install casdoor server by following [Casdoor Server Installation](https://casdoor.org/docs/basic/server-installation).
-For a quick installation, docker-compose reference configs are also available on the [Casdoor Try with Docker](https://casdoor.org/docs/basic/try-with-docker).
+Configure and install casdoor server by following [Casdoor Server Installation](https://casdoor.ai/docs/basic/server-installation/).
+For a quick installation, docker-compose reference configs are also available on the [Casdoor Try with Docker](https://casdoor.ai/docs/basic/try-with-docker/).
 
 ### Configure Casdoor
 
@@ -111,6 +111,6 @@ This will open the login page of Casdoor, upon successful login, STS credentials
 
 ## Explore Further
 
-- [Casdoor MinIO Integration](https://casdoor.org/docs/integration/minio)
-- [MinIO STS Quickstart Guide](https://docs.min.io/community/minio-object-store/developers/security-token-service.html)
-- [The MinIO documentation website](https://docs.min.io/community/minio-object-store/index.html)
+- [Casdoor MinIO Integration](https://casdoor.ai/docs/integration/go/minio/)
+- [MinIO STS Quickstart Guide](https://github.com/aursu/docs/blob/main/source/developers/security-token-service.rst)
+- [The MinIO documentation website](https://github.com/aursu/docs/blob/main/source/index.rst)
