@@ -1,20 +1,20 @@
-# 11 — Release RELEASE.TBD.aursu.6
+# 11 — Release RELEASE.2026-11-30T13-28-00Z.aursu.6
 
-Date: TBD. **Draft of 2026-11-30**, written before the tag: the server
-checks below were run on `master` `4e237ad5c` (#103's merge); `master`
-`6aed3348f` (#107's merge) changes no Go file and neither `go.mod` nor
-`go.sum` since then (workflows, `buildscripts/install-mc.sh`, documents,
-the compose example). Fields marked TBD are filled at the tag; the checks
-are run again on the tagged commit if its Go code or modules differ.
+Date: 2026-11-30. The server checks below were run on `master`
+`4e237ad5c` (#103's merge); the tagged commit `708d299bd` (#108's merge)
+changes no Go file and neither `go.mod`, `go.sum` nor `Dockerfile.release`
+since then (workflows, `buildscripts/install-mc.sh`, documents, the
+compose example, `fork/`).
 
 | | |
 |---|---|
-| Tag | TBD (annotated) on `master` TBD |
-| Image | `ghcr.io/aursu/minio:TBD`, also `:latest` |
-| Digest | TBD |
-| Package | TBD (public manifest, anonymous token) |
-| `minio --version` | TBD |
-| Workflow | "Release image" run TBD; "GitHub Release" run TBD |
+| Tag | `RELEASE.2026-11-30T13-28-00Z.aursu.6` (annotated) on `master` `708d299bd` (#108's merge) |
+| Image | `ghcr.io/aursu/minio:RELEASE.2026-11-30T13-28-00Z.aursu.6`, also `:latest` |
+| Digest | `sha256:54f88575a5e3777fe2c8fb601db25439f49fd2847688e9dbc11097eac745aea3` (both tags) |
+| Package | public: the manifest is served to an anonymous token (HTTP 200) |
+| `minio --version` | `RELEASE.2026-11-30T13-28-00Z.aursu.6 (commit-id=708d299bd7941afc32339506677a8c797fdf767e)`, `go1.27.4 linux/amd64` |
+| Workflow | "Release image" run `46428962520`, started by hand on the tag (see below); attempt 1 failed in the build on a Go proxy download error, attempt 2: build, version stamp, console login through Keycloak, publish, GitHub Release; all green |
+| GitHub Release | created by that run, title and text from `fork/releases/aursu.6.md`; marked latest |
 | Since `aursu.5` | #89, #91–#107 (#89, #92, #93 merged after the `aursu.5` tag) |
 | Dependencies | plan 04 step 2.4 completed: group H and the direct modules; console `aursu/console` `2466382726e0` (was `7832665c91d3`) |
 | `mc` | `aursu/mc` `RELEASE.2026-11-30T08-55-22Z.aursu.1` / `564e91119e03` (was upstream `RELEASE.2025-08-13T08-35-41Z` / `7394ce0dd2a8`) |
@@ -146,10 +146,36 @@ its Go code or modules differ.
 
 ## Check of the published image
 
-TBD at the tag: image pulled from ghcr; `minio --version` prints the tag
-and commit; `mc --version` prints `RELEASE.2026-11-30T08-55-22Z.aursu.1`;
-the Helm chart's command as uid 1000; `mc support perf drive --serial`
-measures (#101).
+On media-gw, with the image pulled from ghcr (2026-11-30, 13:44–14:50
+UTC):
+
+- `:<tag>` and `:latest` resolve to the same digest; the manifest is
+  served to an anonymous token.
+- `minio --version` prints the tag and `708d299bd`; `mc --version` prints
+  `RELEASE.2026-11-30T08-55-22Z.aursu.1 (commit-id=564e9111…)`.
+- **The Helm chart's command as uid 1000** (the chart's default
+  `securityContext`), one node with four drives: the server starts, a
+  bucket is created, a 3 MB object written and read back with the same
+  SHA-256; no panic or fatal line in the log.
+- **Drive speedtest** (#101), 64 MiB per drive: `--serial` measures on all
+  four drives (about 3.6 GB/s read, 2.95 GB/s write each); parallel
+  measures too.
+
+Found on the way, not changed:
+
+- `mc support perf` refuses an unregistered cluster ("Please register the
+  cluster first by running 'mc license register'"): `aursu/mc` keeps
+  upstream's SUBNET registration check, and SUBNET is MinIO's commercial
+  service. It runs with the subcommand flags `--dev --airgap`
+  (`mc support perf drive --dev --airgap --serial <alias>`). The check is
+  upstream's since June 2022 (`80ae287b`) and is in
+  `RELEASE.2025-08-13T08-35-41Z`, the `mc` of `aursu.5`: not new in this
+  release. The fix belongs to `aursu/mc`.
+- The first drive speedtest after a server start leaves one 2049-byte
+  file named by a UUID in each drive's `.minio.sys/tmp`; later runs add
+  none (the server moves `tmp` aside at its next start, read in
+  `prepare-storage.go`, not measured). `aursu.5` does the same
+  (same run, parallel mode), so it is not new; its writer was not traced.
 
 ## CI on the way
 
@@ -163,11 +189,27 @@ measures (#101).
   tag). #104, #106, #107: documents and workflows, `[skip ci]`. VulnCheck
   green on `master` after each merge, last on `6aed3348f`.
 
-## Also in this pull request
+## The tag push started nothing
 
-Before the tag: `fork/releases/aursu.6.md`, this report as a draft, and
-plan 04's "Fixed along the way" (#101, #103, #105 in `aursu.6`).
+The tagged commit is #108's merge, whose message carries `[skip ci]`
+(the release text's pull request changes documents only). GitHub applies
+the skip to every push-triggered workflow, the push of a tag included:
+the tag push at 13:28 UTC started no run. "Release image" was then run by
+hand on the tag ref (`gh workflow run release-image.yml --ref <tag>`); on
+a tag ref `GITHUB_REF_TYPE` is `tag`, so it built, checked, published and
+called "GitHub Release" as a tag push would. Its first attempt failed in
+the build: `proxy.golang.org` reset the module downloads (HTTP/2 stream
+`INTERNAL_ERROR` on `minio/pkg` v3.1.3 and `participle` v0.7.1); the
+rerun of the failed job passed. `fork/releases/README.md` now says so.
 
-After the tag, a second pull request as for `aursu.5`: `helm/minio`
-defaults to this release's image (chart 5.4.2), and this report's TBD
-fields.
+## Pull requests
+
+- #108, before the tag: `fork/releases/aursu.6.md`, this report as a
+  draft, and plan 04's "Fixed along the way" (#101, #103, #105 in
+  `aursu.6`).
+- After the tag: `helm/minio` defaults to this release's image for the
+  server and `mc` (chart 5.4.2; `helm lint` clean, `helm template` names
+  `ghcr.io/aursu/minio:RELEASE.2026-11-30T13-28-00Z.aursu.6` for both);
+  the compose example in `docs/orchestration/docker-compose` follows the
+  chart; this report completed; the `[skip ci]` rule in
+  `fork/releases/README.md`.
