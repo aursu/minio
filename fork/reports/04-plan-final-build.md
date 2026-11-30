@@ -368,7 +368,15 @@ Fixed along the way, outside the table:
 - FTP resumed downloads truncated after minio-go 7.4.1 (#80; never in a
   release): #84, note 54; in `aursu.5`;
 - serial drive speedtest (`mc support perf drive --serial`) measured
-  nothing, zero throughput and no error: #101, note 66; not yet released.
+  nothing, zero throughput and no error: #101, note 66; in `aursu.6`
+  (report 11);
+- a node rebuilt its own healthy drives about a second after a new
+  cluster's first start, and uploads acknowledged at that moment kept
+  less redundancy than their storage class (no spare copy at `EC:4` with
+  16-drive sets): #103, note 67; in `aursu.6` (report 11);
+- the bundled `mc` built from `aursu/mc` (its release `aursu.1`, which
+  closes GO-2026-6865, a crash of `mc` by one zstd response): #105,
+  note 69; in `aursu.6` (report 11).
 
 Before every release: re-query OSV for `github.com/minio/minio` — new
 AIStor-only advisories keep appearing.
