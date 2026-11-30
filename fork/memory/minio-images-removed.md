@@ -1,6 +1,6 @@
 ---
 name: minio-images-removed
-description: MinIO's public server and mc images are gone from Docker Hub and Quay; use Alexander's copies in ghcr.io/aursu/minio/* (public) — last official server, mc, Dex/OpenLDAP test images; the fork's own releases are ghcr.io/aursu/minio:RELEASE.*.aursu.*.
+description: MinIO's public server and mc images are gone from Docker Hub and Quay; use Alexander's copies in ghcr.io/aursu/minio/* (public) — last official server, mc, Dex/OpenLDAP test images, Operator v7.1.1 and its sidecar; the fork's own releases are ghcr.io/aursu/minio:RELEASE.*.aursu.*.
 metadata:
   type: reference
 ---
@@ -18,9 +18,19 @@ Copies in Alexander's registry, all public, amd64, verified 2026-11-19:
 | `ghcr.io/aursu/minio/mc:RELEASE.2025-08-13T08-35-41Z` | `sha256:bdfae21c…` | last official `mc` image; use it for tests instead of building `mc` |
 | `ghcr.io/aursu/minio/dex:latest` | list `sha256:d166f4d4…` → `sha256:2faa1449…` | identical to `quay.io/minio/dex:latest` (original manifest inside the list) |
 | `ghcr.io/aursu/minio/openldap:latest` | list `sha256:072da886…` → `sha256:45afc9fa…` | identical to `quay.io/minio/openldap:latest` |
+| `ghcr.io/aursu/minio/operator:v7.1.1` | list `sha256:cd587f60…` | MinIO Operator, last release (2025-04-23); same digest as `quay.io/minio/operator:v7.1.1` and Docker Hub; amd64, arm64, ppc64le, s390x. Copied 2026-11-30 |
+| `ghcr.io/aursu/minio/operator-sidecar:v7.0.1` | list `sha256:ccc4fb79…` | the sidecar Operator v7.1.1 uses by default (`pkg/resources/statefulsets/minio-sidecar.go`); there is no `v7.1.1` sidecar tag in any registry. Same digest as quay and Docker Hub. Copied 2026-11-30 |
 
 Copied with `docker buildx imagetools create`, which wraps the original
 single manifest in a manifest list: compare the inner digest, not the top one.
+A source that already is a manifest list (the two Operator images) is copied
+as is, with its original digest.
+
+The Operator copies are the upstream images unchanged, not rebuilt from
+source: they carry the dependencies of `aursu/operator` `master` (Go 1.23;
+13 reachable `govulncheck` findings on 2026-11-30). The default MinIO and KES images the Operator names
+(`quay.io/minio/minio:RELEASE.2025-04-08T15-41-24Z`, `quay.io/minio/kes`)
+are not pullable: a Tenant must set `spec.image` to a fork release.
 
 **The fork's own server releases** (since 2026-11-24) are a different
 repository path: `ghcr.io/aursu/minio:RELEASE.<time>.aursu.<N>` and
