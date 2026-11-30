@@ -44,8 +44,10 @@ above stays the reference for the last official upstream image.
 **The fork's own mc releases** (since 2026-11-30):
 `ghcr.io/aursu/mc:RELEASE.<time>.aursu.<N>` and `:latest`, public, amd64,
 built by aursu/mc's `release-image.yml` (its note 08). First:
-`RELEASE.2026-11-30T08-55-22Z.aursu.1`, digest `sha256:3e6678ef…`. Use
-them where a released `mc` image is needed; `buildscripts/install-mc.sh`
-pins the same release (note 69).
+`RELEASE.2026-11-30T08-55-22Z.aursu.1`, digest `sha256:3e6678ef…`.
+Current: `RELEASE.2026-11-30T20-44-49Z.aursu.2` (support commands without
+SUBNET), digest `sha256:8391b563…`. Use them where a released `mc` image
+is needed; `buildscripts/install-mc.sh` pins the same release (notes 69,
+72).
 
 Related: [[aistor-not-usable]], [[console-source-go-proxy]].
