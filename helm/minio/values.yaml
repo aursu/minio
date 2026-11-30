@@ -14,7 +14,7 @@ clusterDomain: cluster.local
 ##
 image:
   repository: ghcr.io/aursu/minio
-  tag: RELEASE.2026-11-29T10-41-09Z.aursu.5
+  tag: RELEASE.2026-11-30T13-28-00Z.aursu.6
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -26,7 +26,7 @@ imagePullSecrets: []
 ##
 mcImage:
   repository: ghcr.io/aursu/minio
-  tag: RELEASE.2026-11-29T10-41-09Z.aursu.5
+  tag: RELEASE.2026-11-30T13-28-00Z.aursu.6
   pullPolicy: IfNotPresent
 
 ## minio mode, i.e. standalone or distributed

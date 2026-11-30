@@ -18,6 +18,14 @@ the workflow reads it from the tagged commit. Without it the Release text
 falls back to the tag message. A text changed later is applied with the
 workflow run by hand, `update: true`.
 
+**`[skip ci]` on the tagged commit.** GitHub skips every push-triggered
+workflow, the push of a tag included, when the commit the tag names has
+`[skip ci]` in its message, and the release text's own pull request is
+usually merged with it. Then the tag push starts nothing: run "Release
+image" by hand on the tag (`gh workflow run release-image.yml --ref
+<tag>`); on a tag ref it publishes and creates the Release as a tag push
+would (`aursu.6`, report 11).
+
 ## Before the tag
 
 Each result goes into the release report (`fork/reports/NN-release-aursu.<N>.md`).
