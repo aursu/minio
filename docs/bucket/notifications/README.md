@@ -34,12 +34,12 @@ Use client tools like `mc` to set and listen for event notifications using the [
 
 Bucket events can be published to the following targets:
 
-| Supported Notification Targets    |                             |                                 |
-| :-------------------------------- | --------------------------- | ------------------------------- |
-| [`AMQP`](#AMQP)                   | [`Redis`](#Redis)           | [`MySQL`](#MySQL)               |
-| [`MQTT`](#MQTT)                   | [`NATS`](#NATS)             | [`Apache Kafka`](#apache-kafka) |
-| [`Elasticsearch`](#Elasticsearch) | [`PostgreSQL`](#PostgreSQL) | [`Webhooks`](#webhooks)         |
-| [`NSQ`](#NSQ)                     |                             |                                 |
+| Supported Notification Targets                             |                                                      |                                                   |
+| :--------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------- |
+| [`AMQP`](#publish-minio-events-via-amqp)                   | [`Redis`](#publish-minio-events-via-redis)           | [`MySQL`](#publish-minio-events-via-mysql)        |
+| [`MQTT`](#publish-minio-events-mqtt)                       | [`NATS`](#publish-minio-events-via-nats)             | [`Apache Kafka`](#publish-minio-events-via-kafka) |
+| [`Elasticsearch`](#publish-minio-events-via-elasticsearch) | [`PostgreSQL`](#publish-minio-events-via-postgresql) | [`Webhooks`](#publish-minio-events-via-webhooks)  |
+| [`NSQ`](#publish-minio-events-to-nsq)                      |                                                      |                                                   |
 
 ## Prerequisites
 

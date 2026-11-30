@@ -4,8 +4,6 @@
 
 A circular buffer (ring buffer) in Go, implemented io.ReaderWriter interface
 
-[![wikipedia](Circular_Buffer_Animation.gif)](https://github.com/smallnest/ringbuffer)
-
 # Usage
 
 ```go
