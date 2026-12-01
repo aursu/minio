@@ -46,9 +46,11 @@ above stays the reference for the last official upstream image.
 built by aursu/mc's `release-image.yml` (its note 08). First:
 `RELEASE.2026-11-30T08-55-22Z.aursu.1`, digest `sha256:3e6678ef…`.
 aursu.2 `RELEASE.2026-11-30T20-44-49Z.aursu.2` (support commands without
-SUBNET), digest `sha256:8391b563…`. Current: `RELEASE.2026-12-01T08-16-46Z.aursu.3`
-(etcd client 3.6.17), digest `sha256:25cd4fc7…`. Use them where a released `mc` image
+SUBNET), digest `sha256:8391b563…`. aursu.3 `RELEASE.2026-12-01T08-16-46Z.aursu.3`
+(etcd client 3.6.17), digest `sha256:25cd4fc7…`. Current:
+`RELEASE.2026-12-01T13-56-00Z.aursu.4` (`mc update` from the fork, signed
+binaries), digest `sha256:5af95936…`. Use them where a released `mc` image
 is needed; `buildscripts/install-mc.sh` pins the same release (notes 69,
-72, 75). The server binary links mc's code from the same commit (note 75).
+72, 75, 81). The server binary links mc's code from the same commit (note 75).
 
 Related: [[aistor-not-usable]], [[console-source-go-proxy]].
