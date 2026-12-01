@@ -348,9 +348,33 @@ func SetForwardingHeaders(h http.Header, addr string) {
 // condition and put that address in the audit log.
 func ResolveForwarding(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proto := forwardedScheme(r)
 		SetForwardingHeaders(r.Header, GetSourceIPRaw(r))
+		if proto != "" {
+			r.Header.Set(forwarded, r.Header.Get(forwarded)+";proto="+proto)
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// forwardedScheme returns the scheme ResolveForwarding keeps in the
+// Forwarded header it writes. The console reads it from there, when
+// X-Forwarded-Proto and X-Forwarded-Scheme are absent, to build its single
+// sign-on callback URL; dropping it turned an https callback into http.
+// The scheme the trusted proxy rules resolve comes first. Without one, the
+// proto of the header's first element, as the console read it before:
+// X-Forwarded-Proto passes through unchanged, so this trusts no more.
+func forwardedScheme(r *http.Request) string {
+	if scheme := GetSourceScheme(r); scheme != "" {
+		return scheme
+	}
+	if hops := forwardingHops(r.Header, forwarded); len(hops) > 0 {
+		switch proto := strings.ToLower(hops[0].proto); proto {
+		case "http", "https":
+			return proto
+		}
+	}
+	return ""
 }
 
 // forwardedForParam returns the "for" parameter of a Forwarded element for

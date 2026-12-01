@@ -12,6 +12,12 @@ Date: 2026-12-01.
    and cluster nodes always trusted; note 26, note 33). `cmd/common-main.go`
    puts it in front of the embedded console's handler, so every request to
    the console, its WebSocket requests included, carries only that address.
+   **Correction (2026-12-01):** ~~carries only that address~~ — `Forwarded`
+   was rewritten as `for=<address>` alone, which also dropped its `proto=`.
+   The console reads the scheme from there for its single sign-on callback
+   URL when `X-Forwarded-Proto` is absent, so behind a TLS proxy that sends
+   only `Forwarded` the callback became `http://`. Found in review; fixed
+   in note 77.
 2. **The console requirement** moves to aursu/console `d967c7d09`
    (`replace … v1.7.7-0.20261201080032-d967c7d099e4`), which adds #32
    (its note 20): the console passes the address in all three forwarding
