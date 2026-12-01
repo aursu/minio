@@ -469,14 +469,26 @@ func TestResolveForwarding(t *testing.T) {
 		{"untrusted peer, x-real-ip", "", ProxyHeaderXRealIP, "192.0.2.99:5000", spoofed(), "192.0.2.99"},
 		{"untrusted peer, forwarded", "", ProxyHeaderForwarded, "192.0.2.99:5000", spoofed(), "192.0.2.99"},
 		{"untrusted IPv6 peer", "", ProxyHeaderXForwardedFor, "[2001:db8::99]:5000", spoofed(), "2001:db8::99"},
-		{"trusted proxy", "198.51.100.0/24", ProxyHeaderXForwardedFor, "198.51.100.5:5000",
-			http.Header{xForwardedFor: {"192.0.2.1"}, xRealIP: {"203.0.113.7"}}, "192.0.2.1"},
-		{"trusted proxy, client prepends", "198.51.100.0/24", ProxyHeaderXForwardedFor, "198.51.100.5:5000",
-			http.Header{xForwardedFor: {"203.0.113.7, 192.0.2.1"}}, "192.0.2.1"},
-		{"trusted proxy, x-real-ip", "198.51.100.0/24", ProxyHeaderXRealIP, "198.51.100.5:5000",
-			http.Header{xForwardedFor: {"203.0.113.7"}, xRealIP: {"192.0.2.1"}}, "192.0.2.1"},
-		{"trusted proxy, forwarded", "198.51.100.0/24", ProxyHeaderForwarded, "198.51.100.5:5000",
-			http.Header{xForwardedFor: {"203.0.113.7"}, forwarded: {"for=192.0.2.1;proto=https"}}, "192.0.2.1"},
+		{
+			"trusted proxy", "198.51.100.0/24", ProxyHeaderXForwardedFor, "198.51.100.5:5000",
+			http.Header{xForwardedFor: {"192.0.2.1"}, xRealIP: {"203.0.113.7"}},
+			"192.0.2.1",
+		},
+		{
+			"trusted proxy, client prepends", "198.51.100.0/24", ProxyHeaderXForwardedFor, "198.51.100.5:5000",
+			http.Header{xForwardedFor: {"203.0.113.7, 192.0.2.1"}},
+			"192.0.2.1",
+		},
+		{
+			"trusted proxy, x-real-ip", "198.51.100.0/24", ProxyHeaderXRealIP, "198.51.100.5:5000",
+			http.Header{xForwardedFor: {"203.0.113.7"}, xRealIP: {"192.0.2.1"}},
+			"192.0.2.1",
+		},
+		{
+			"trusted proxy, forwarded", "198.51.100.0/24", ProxyHeaderForwarded, "198.51.100.5:5000",
+			http.Header{xForwardedFor: {"203.0.113.7"}, forwarded: {"for=192.0.2.1;proto=https"}},
+			"192.0.2.1",
+		},
 	} {
 		withTrustedProxies(t, mustTrustedProxies(t, tc.list, tc.header))
 		var seen http.Header
