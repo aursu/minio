@@ -49,8 +49,14 @@ var (
 	// MinioOSARCH - OS and ARCH.
 	minioOSARCH = runtime.GOOS + "-" + runtime.GOARCH
 
-	// MinioReleaseBaseURL - release url without os and arch.
-	MinioReleaseBaseURL = "https://dl.min.io/server/minio/release/"
+	// MinioReleaseBaseURL - release url without os and arch: the release
+	// information files (<os>-<arch>/minio.sha256sum), which the fork's site
+	// publishes for the latest release (fork/notes/78-self-update.md).
+	MinioReleaseBaseURL = "https://aursu.github.io/server/minio/release/"
+
+	// MinioReleaseDownloadURL - where the release binaries and their minisign
+	// signatures are: <MinioReleaseDownloadURL><tag>/minio-<os>-<arch>[.minisig].
+	MinioReleaseDownloadURL = "https://github.com/aursu/minio/releases/download/"
 
 	// MinioReleaseURL - release URL.
 	MinioReleaseURL = MinioReleaseBaseURL + minioOSARCH + SlashSeparator

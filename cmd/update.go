@@ -30,6 +30,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -438,14 +439,15 @@ func getUpdateTransport(timeout time.Duration) http.RoundTripper {
 	return updateTransport
 }
 
-func getLatestReleaseTime(u *url.URL, timeout time.Duration, mode string) (sha256Sum []byte, releaseTime time.Time, err error) {
+func getLatestReleaseTime(u *url.URL, timeout time.Duration, mode string) (sha256Sum []byte, releaseTime time.Time, releaseTag string, err error) {
 	data, err := downloadReleaseURL(u, timeout, mode)
 	if err != nil {
-		return sha256Sum, releaseTime, err
+		return sha256Sum, releaseTime, releaseTag, err
 	}
 
-	sha256Sum, releaseTime, _, err = parseReleaseData(data)
-	return sha256Sum, releaseTime, err
+	var releaseInfo string
+	sha256Sum, releaseTime, releaseInfo, err = parseReleaseData(data)
+	return sha256Sum, releaseTime, strings.TrimPrefix(releaseInfo, "minio."), err
 }
 
 const (
@@ -472,15 +474,34 @@ func getDownloadURL(releaseTag string) (downloadURL string) {
 	// Check if we are docker environment, return docker update command
 	if IsDocker() {
 		// Construct release tag name.
-		return fmt.Sprintf("podman pull quay.io/minio/minio:%s", releaseTag)
+		return fmt.Sprintf("docker pull ghcr.io/aursu/minio:%s", releaseTag)
 	}
 
-	// For binary only installations, we return link to the latest binary.
-	if runtime.GOOS == "windows" {
-		return MinioReleaseURL + "minio.exe"
-	}
+	// For binary only installations, we return link to the release binary.
+	return MinioReleaseDownloadURL + releaseTag + "/minio-" + minioOSARCH
+}
 
-	return MinioReleaseURL + "minio"
+// releaseTagPattern - a release tag as the fork names them,
+// RELEASE.<UTC time>[.<suffix>...], e.g. RELEASE.2026-12-01T00-00-00Z.aursu.7.
+var releaseTagPattern = regexp.MustCompile(`^RELEASE\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z(\.[A-Za-z0-9-]+){0,2}$`)
+
+// releaseBinaryURL - the URL of the release binary named by releaseInfo
+// ("minio.<release tag>") that the release information file at infoURL
+// describes. For the default information file the binary is the release
+// asset minio-<os>-<arch> on GitHub; for any other URL (a mirror) it sits
+// next to the information file as <releaseInfo>, as on dl.min.io.
+// Its minisign signature is the binary URL + ".minisig" in both cases.
+func releaseBinaryURL(infoURL *url.URL, releaseInfo string) (*url.URL, error) {
+	if infoURL.String() == minioReleaseInfoURL {
+		tag := strings.TrimPrefix(releaseInfo, "minio.")
+		if !releaseTagPattern.MatchString(tag) {
+			return nil, fmt.Errorf("unexpected release tag %q", tag)
+		}
+		return url.Parse(MinioReleaseDownloadURL + tag + "/minio-" + minioOSARCH)
+	}
+	u := *infoURL
+	u.Path = path.Dir(u.Path) + SlashSeparator + releaseInfo
+	return &u, nil
 }
 
 func getUpdateReaderFromURL(u *url.URL, transport http.RoundTripper, mode string) (io.ReadCloser, error) {
@@ -556,8 +577,10 @@ func downloadBinary(u *url.URL, mode string) (binCompressed []byte, bin []byte, 
 }
 
 const (
-	// Update this whenever the official minisign pubkey is rotated.
-	defaultMinisignPubkey = "RWTx5Zr1tiHQLwG9keckT0c45M3AGeHD6IvimQHpyRywVWGbP1aVSGav"
+	// The fork's release signing key (minisign key ID 2E3AFDFB5DE980EF);
+	// release-binaries.yml signs every release binary with its secret half.
+	// Update this whenever the key is rotated (fork/notes/78-self-update.md).
+	defaultMinisignPubkey = "RWTvgOld+/06Lrk1N2l2Xl/dlFuXqfNFB94zvnrREww9vLNQix3OIt16"
 )
 
 func verifyBinary(u *url.URL, sha256Sum []byte, releaseInfo, mode string, reader io.Reader) (err error) {
@@ -583,7 +606,8 @@ func verifyBinary(u *url.URL, sha256Sum []byte, releaseInfo, mode string, reader
 	minisignPubkey := env.Get(envMinisignPubKey, defaultMinisignPubkey)
 	if minisignPubkey != "" {
 		v := selfupdate.NewVerifier()
-		u.Path = path.Dir(u.Path) + slashSeparator + releaseInfo + ".minisig"
+		// The signature is next to the binary (releaseBinaryURL).
+		u.Path += ".minisig"
 		if err = v.LoadFromURL(u.String(), minisignPubkey, transport); err != nil {
 			return AdminError{
 				Code:       AdminUpdateApplyFailure,
