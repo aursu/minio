@@ -288,3 +288,5 @@ require (
 )
 
 replace github.com/minio/console => github.com/aursu/console v1.7.7-0.20261201080032-d967c7d099e4
+
+replace github.com/minio/mc => github.com/aursu/mc v0.0.0-20261201081516-19557a5cc83a
