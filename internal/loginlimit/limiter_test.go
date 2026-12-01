@@ -19,6 +19,7 @@ package loginlimit
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 )
@@ -112,6 +113,31 @@ func TestLoginLimiterWaitCapped(t *testing.T) {
 	c.advance(1000 * time.Second)
 	fail(t, l, dn, addr)
 	wantWait(t, l, dn, addr, 15*time.Minute) // 1e6 s, capped
+}
+
+// A wait beyond the Duration range, or NaN (Parse refuses a NaN factor, a
+// Limits value can still hold one), is capped at Lockout too, instead of
+// converting to a negative Duration that ends the wait and forgets the
+// failures.
+func TestLoginLimiterWaitOverflow(t *testing.T) {
+	for _, factor := range []float64{1e10, 1e308, math.NaN()} {
+		limits := defaultLimits
+		limits.BackoffFactor = factor
+		limits.MaxFailures = 3
+		l, c := testLimiter(limits)
+		if got := l.waitAfter(2); got != limits.Lockout {
+			t.Fatalf("factor %v: wait after failure 2 is %v, want %v", factor, got, limits.Lockout)
+		}
+		// Three failures, each after its wait, still lock the account out.
+		fail(t, l, dn, addr)
+		c.advance(time.Second)
+		fail(t, l, dn, addr)
+		c.advance(limits.Lockout)
+		if !fail(t, l, dn, addr) {
+			t.Fatalf("factor %v: failure 3 did not start a lockout", factor)
+		}
+		wantWait(t, l, dn, addr, limits.Lockout)
+	}
 }
 
 // An attempt reserves the wait at once: a concurrent attempt is refused

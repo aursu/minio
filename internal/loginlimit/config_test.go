@@ -76,8 +76,11 @@ func TestParseInvalid(t *testing.T) {
 			t.Errorf("%s=%q: error %v, want one naming the key", key, value, err)
 		}
 	}
-	if _, err := Parse(values(map[string]string{KeyBackoffFactor: "+Inf"})); err == nil {
-		t.Errorf("%s=+Inf accepted", KeyBackoffFactor)
+	// strconv.ParseFloat accepts these without an error.
+	for _, value := range []string{"+Inf", "-Inf", "NaN", "nan"} {
+		if _, err := Parse(values(map[string]string{KeyBackoffFactor: value})); err == nil {
+			t.Errorf("%s=%s accepted", KeyBackoffFactor, value)
+		}
 	}
 }
 

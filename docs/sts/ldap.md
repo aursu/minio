@@ -49,7 +49,7 @@ MINIO_IDENTITY_LDAP_SERVER_STARTTLS         (on|off)    use StartTLS connection 
 MINIO_IDENTITY_LDAP_LOGIN_FAILURE_DELAY     (duration)  least time a failed login takes, so that an unknown user and a wrong password cannot be told apart by timing; set it above the slowest normal LDAP lookup and bind (default: '1s')
 MINIO_IDENTITY_LDAP_LOGIN_BACKOFF           (duration)  wait after a failed login before the same account may try again from the same client address (default: '1s')
 MINIO_IDENTITY_LDAP_LOGIN_BACKOFF_FACTOR    (number)    factor the wait grows by after every further failure in a row; 1 keeps it at login_backoff (default: '2')
-MINIO_IDENTITY_LDAP_LOGIN_MAX_FAILURES      (number)    failed logins in a row that lock the account out for that client address; 0 turns the login limits off (default: '10')
+MINIO_IDENTITY_LDAP_LOGIN_MAX_FAILURES      (number)    failed logins in a row that lock the account out for that client address; 0 turns this limit off (default: '10')
 MINIO_IDENTITY_LDAP_LOGIN_LOCKOUT           (duration)  how long a lockout lasts; failures are also forgotten this long after the last wait ended (default: '15m')
 MINIO_IDENTITY_LDAP_LOGIN_MAX_ACCOUNTS_PER_ADDRESS (number) different accounts that may fail from one client address within login_address_lockout before the address is locked out for every account; 0 turns this limit off (default: '10')
 MINIO_IDENTITY_LDAP_LOGIN_ADDRESS_LOCKOUT   (duration)  how long an address lockout lasts, and how long a failed account counts against its address (default: '15m')

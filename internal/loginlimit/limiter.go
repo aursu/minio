@@ -22,6 +22,7 @@ package loginlimit
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"sync"
 	"time"
@@ -263,11 +264,18 @@ func (l *Limiter) waitAfter(n int) time.Duration {
 	if n >= l.limits.MaxFailures {
 		return l.limits.Lockout
 	}
+	lockout := float64(l.limits.Lockout)
 	wait := float64(l.limits.Backoff)
-	for i := 1; i < n && wait < float64(l.limits.Lockout); i++ {
+	for i := 1; i < n && wait < lockout; i++ {
 		wait *= l.limits.BackoffFactor
 	}
-	return min(time.Duration(wait), l.limits.Lockout)
+	// Cap before the conversion: a float64 beyond the int64 range, or NaN,
+	// converts to an implementation-defined Duration (math.MinInt64 on
+	// amd64), which would end the wait at once and forget the failures.
+	if math.IsNaN(wait) || wait >= lockout {
+		return l.limits.Lockout
+	}
+	return time.Duration(wait)
 }
 
 // expired reports whether st can be forgotten: its wait ended at least

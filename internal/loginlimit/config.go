@@ -73,7 +73,7 @@ var Help = config.HelpKVS{
 	},
 	config.HelpKV{
 		Key:         KeyMaxFailures,
-		Description: `failed logins in a row that lock the account out for that client address; 0 turns the login limits off` + defaultHelpPostfix(KeyMaxFailures),
+		Description: `failed logins in a row that lock the account out for that client address; 0 turns this limit off` + defaultHelpPostfix(KeyMaxFailures),
 		Optional:    true,
 		Type:        "number",
 	},
@@ -137,7 +137,7 @@ func Parse(value func(key string) string) (limits Limits, err error) {
 		return Limits{}, err
 	}
 	if limits.BackoffFactor, err = strconv.ParseFloat(value(KeyBackoffFactor), 64); err != nil ||
-		limits.BackoffFactor < 1 || math.IsInf(limits.BackoffFactor, 0) {
+		limits.BackoffFactor < 1 || math.IsInf(limits.BackoffFactor, 0) || math.IsNaN(limits.BackoffFactor) {
 		return Limits{}, fmt.Errorf("invalid %s %q: expecting a number of 1 or more", KeyBackoffFactor, value(KeyBackoffFactor))
 	}
 	if limits.MaxFailures, err = count(KeyMaxFailures); err != nil {
