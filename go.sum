@@ -76,8 +76,8 @@ github.com/armon/go-metrics v0.4.1 h1:hR91U9KYmb6bLBYLQjyM+3j+rcd/UhE+G78SFnF8gJ
 github.com/armon/go-metrics v0.4.1/go.mod h1:E6amYzXo6aW1tqzoZGT755KkbgrJsSdpwZ+3JqfkOG4=
 github.com/aursu/console v1.7.7-0.20261201080032-d967c7d099e4 h1:CJ+VzqFA0zsMCH66mcfwjqeX6XpkIZh+H+eww7+L+2Y=
 github.com/aursu/console v1.7.7-0.20261201080032-d967c7d099e4/go.mod h1:dRRcwDYBF4Gkf7EPNZmx4f5Fe499PbjaoHb0sKri58Y=
-github.com/aursu/mc v0.0.0-20261201081516-19557a5cc83a h1:zCWlGh4DE9p7tthlrHtHviMtGfjcuFNcaakt+UoeU9Q=
-github.com/aursu/mc v0.0.0-20261201081516-19557a5cc83a/go.mod h1:jADldMabDY4lN4/yr8LjIcVRJFucBWq27h4jUahtZjg=
+github.com/aursu/mc v0.0.0-20261201135256-80b0637a726c h1:BhBs1wUf3ayqAhWO3t6/wsWSYJ1H1GEn6fpsoNW7Ho0=
+github.com/aursu/mc v0.0.0-20261201135256-80b0637a726c/go.mod h1:jADldMabDY4lN4/yr8LjIcVRJFucBWq27h4jUahtZjg=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1/go.mod h1:uYgXzlJ7ZpABp8OJ+exZzJJhRNQ2ASbcXHWsFqH8hp8=
 github.com/aymanbagabas/go-udiff v0.2.0 h1:TK0fH4MteXUDspT88n8CKzvK0X9O2xu9yQjWpi6yML8=
