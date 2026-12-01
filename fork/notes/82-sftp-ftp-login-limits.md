@@ -139,21 +139,31 @@ All "Recommended, accepted".
 - **`identity_ldap` unchanged:** a JSON dump of `ldap.DefaultKVS` and
   `ldap.Help` is byte-identical on master and on the branch (a one-off
   test, not committed).
-- **Integration** (`TestSFTPAuthentication`, all four server types, with
-  `quay.io/minio/openldap` for the LDAP part; the etcd variants are left
-  to CI). The limits are set through the admin API without a restart.
+- **Integration: `TestIAMBuiltinLoginLimits`** (all four server types,
+  with `quay.io/minio/openldap` for the LDAP part; the etcd variants are
+  left to CI; also under `-race`). Its name starts with `TestIAM` because
+  the IAM integration workflow, the one CI job with an LDAP server, runs
+  only `TestIAM*` (`make test-iam`): the LDAP part of
+  `TestSFTPAuthentication` never runs in CI. The limits are set through
+  the admin API without a restart.
   - `SFTPBuiltinLoginLimits`: 3 wrong passwords lock the account out for
     one address, the right password is refused there alike and accepted
     from another; 5 public-key attempts leave the password login open.
+  - `FTPBuiltinLoginLimits`: the same over FTP with LDAP off.
   - `SFTPServiceAccountLoginLimitsWithLDAP`: 2 wrong passwords of an LDAP
     user's service account, then the right one, under a limit of 3.
-  - Three mutations each fail their test: a limiter that never refuses
+  - `FTPServiceAccountLoginLimitsWithLDAP`: an LDAP user's service account
+    over FTP, locked out for one address only.
+  - Five mutations each fail their test: a limiter that never refuses
     ("right password during the lockout was not refused alike"); counting
     public keys ("right password after public key attempts was
     refused"); checking a service account twice ("right password after
-    two failures was refused").
-- **Existing:** `TestServerConfig`, `TestServerConfigFile`, the config
-  serialization tests, `TestFTPOpenObjectAt`.
+    two failures was refused"); FTP without the limiter, and its
+    service-account branch alone without it ("right password during the
+    lockout was accepted").
+- **Existing:** `TestSFTPAuthentication` (with LDAP), `TestServerConfig`,
+  `TestServerConfigFile`, the config serialization tests,
+  `TestFTPOpenObjectAt`.
 - **Lint and build:** golangci-lint v2.15.0 reports 0 issues; `go build
   ./...` and `go vet` pass.
 - **Live:** `aursu.7` and the same image with the branch binary,
@@ -171,6 +181,36 @@ All "Recommended, accepted".
   | lockouts in the server log | — | 2 |
 
   Setting the three `login_max_*` keys to 0 then let A log in at once.
+
+## Review fixes (2026-12-01)
+
+A review of the PR found two bugs in the limiter of note 30, now shared;
+both affect `identity_ldap` too, since `aursu.2`:
+
+- **`login_backoff_factor=NaN` was accepted.** `strconv.ParseFloat`
+  parses `NaN` without an error, and `NaN < 1` is false. `Parse` now
+  refuses it (`TestParseInvalid`: `NaN`, `nan`, `+Inf`, `-Inf`).
+- **A huge factor ended every wait.** `waitAfter` converted the float
+  wait to a `Duration` before capping it at `login_lockout`; beyond the
+  int64 range (factor `1e10` with `login_backoff=1s`) the conversion
+  gives `math.MinInt64` on amd64, so the next attempt saw the state as
+  expired, and `login_max_failures` never locked anything out. The cap is
+  now taken on the float (NaN included). `TestLoginLimiterWaitOverflow`
+  (factors `1e10`, `1e308`, NaN): before the fix the wait after failure 2
+  was `-2562047h47m16.854775808s`.
+- The help of `login_max_failures` said "0 turns the login limits off";
+  since the address and account limits it turns off only its own limit.
+  The text of `identity_ldap` changes with it (and `docs/sts/ldap.md`).
+- **FTP had no automated test.** An `ftp.Context` with a client address
+  cannot be built outside the FTP server (`ftp.Session.conn` is
+  unexported), so `CheckPasswd` now hands the address to
+  `checkFTPPassword(username, password, clientAddr)`, which the tests call;
+  `CheckPasswd` behaves as before. The integration tests moved from
+  `TestSFTPAuthentication` to `TestIAMBuiltinLoginLimits`, with two FTP
+  tests (see Tests).
+- Not taken: writing the SFTP public-key check as
+  `key != nil || pass == nil`. It is equivalent, and the current form
+  mirrors the trusted-CA check just above it.
 
 ## Found, not changed
 

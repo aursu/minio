@@ -1,0 +1,226 @@
+// Copyright (c) 2015-2026 MinIO, Inc.
+//
+// This file is part of MinIO Object Storage stack
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+package cmd
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+
+	"github.com/minio/madmin-go/v3"
+	"golang.org/x/crypto/ssh"
+)
+
+// TestIAMBuiltinLoginLimits tests the identity_builtin login limits over
+// SFTP and FTP, without and with LDAP. Its name starts with TestIAM so that
+// the IAM integration workflow, which has an LDAP server, runs it.
+func TestIAMBuiltinLoginLimits(t *testing.T) {
+	for i, testCase := range iamTestSuites {
+		t.Run(
+			fmt.Sprintf("Test: %d, ServerType: %s", i+1, testCase.ServerTypeDescription),
+			func(t *testing.T) {
+				c := &check{t, testCase.serverType}
+				suite := testCase
+
+				suite.SetUpSuite(c)
+
+				suite.SFTPBuiltinLoginLimits(c)
+				suite.FTPBuiltinLoginLimits(c)
+
+				ldapServer := os.Getenv(EnvTestLDAPServer)
+				if ldapServer == "" {
+					c.Skipf("Skipping LDAP test as no LDAP server is provided via %s", EnvTestLDAPServer)
+				}
+				suite.SetUpLDAP(c, ldapServer)
+
+				suite.SFTPServiceAccountLoginLimitsWithLDAP(c)
+				suite.FTPServiceAccountLoginLimitsWithLDAP(c)
+
+				suite.TearDownSuite(c)
+			},
+		)
+	}
+}
+
+// The addresses of a guesser and of another client.
+const attackerAddr, otherAddr = "203.0.113.20", "203.0.113.21"
+
+// testLoginLimits are the limits of these tests: three failures in a row
+// lock out, without waits between them.
+const testLoginLimits = "login_backoff=0s login_max_failures=3 login_lockout=1h"
+
+// setBuiltinLoginLimits sets identity_builtin through the admin API. The
+// subsystem is dynamic, so no restart follows: the tests also prove that
+// the new limits apply at once. It returns a function that restores the
+// defaults.
+func (s *TestSuiteIAM) setBuiltinLoginLimits(c *check, kvs string) (restore func()) {
+	set := func(kvs string) {
+		ctx, cancel := context.WithTimeout(context.Background(), testDefaultTimeout)
+		defer cancel()
+		if _, err := s.adm.SetConfigKV(ctx, "identity_builtin "+kvs); err != nil {
+			c.Fatalf("unable to set the login limits: %v", err)
+		}
+	}
+	set(kvs)
+	return func() { set("login_backoff=1s login_max_failures=10 login_lockout=15m") }
+}
+
+// newBuiltinUser adds a built-in user with the readwrite policy.
+func (s *TestSuiteIAM) newBuiltinUser(c *check) (accessKey, secretKey string) {
+	ctx, cancel := context.WithTimeout(context.Background(), testDefaultTimeout)
+	defer cancel()
+	accessKey, secretKey = mustGenerateCredentials(c)
+	if err := s.adm.SetUser(ctx, accessKey, secretKey, madmin.AccountEnabled); err != nil {
+		c.Fatalf("Unable to set user: %v", err)
+	}
+	req := madmin.PolicyAssociationReq{Policies: []string{"readwrite"}, User: accessKey}
+	if _, err := s.adm.AttachPolicy(ctx, req); err != nil {
+		c.Fatalf("Unable to attach policy: %v", err)
+	}
+	return accessKey, secretKey
+}
+
+// newLDAPServiceAccount adds a service account of the LDAP user dillon.
+func (s *TestSuiteIAM) newLDAPServiceAccount(c *check) (accessKey, secretKey string) {
+	ctx, cancel := context.WithTimeout(context.Background(), testDefaultTimeout)
+	defer cancel()
+	accessKey, secretKey = mustGenerateCredentials(c)
+	if _, err := s.adm.AddServiceAccount(ctx, madmin.AddServiceAccountReq{
+		TargetUser: "dillon", // the LDAP username; the server looks up its DN
+		AccessKey:  accessKey,
+		SecretKey:  secretKey,
+	}); err != nil {
+		c.Fatalf("Unable to add a service account: %v", err)
+	}
+	return accessKey, secretKey
+}
+
+// sftpPassword makes one SFTP password login of user from ip.
+func sftpPassword(user, ip, password string) error {
+	_, err := sshPasswordAuth(newSSHConnMockFrom(user, ip), []byte(password))
+	return err
+}
+
+// ftpPassword makes one FTP password login of user from ip.
+func ftpPassword(c *check, user, ip, password string) bool {
+	c.Helper()
+	ok, err := checkFTPPassword(user, password, ip)
+	if err != nil {
+		c.Fatalf("FTP login of %s: %v", user, err)
+	}
+	return ok
+}
+
+// After login_max_failures wrong SFTP passwords from one address, a built-in
+// account is refused there even with the right password, with the answer
+// of a wrong password; another address is not affected. Public keys that
+// no trusted CA signed do not count.
+func (s *TestSuiteIAM) SFTPBuiltinLoginLimits(c *check) {
+	defer s.setBuiltinLoginLimits(c, testLoginLimits)()
+
+	user, secret := s.newBuiltinUser(c)
+	for i := 1; i <= 3; i++ {
+		if err := sftpPassword(user+"=svc", attackerAddr, "wrong-password"); !errors.Is(err, errAuthentication) {
+			c.Fatalf("wrong password %d: %v", i, err)
+		}
+	}
+	if err := sftpPassword(user+"=svc", attackerAddr, secret); !errors.Is(err, errAuthentication) {
+		c.Fatalf("right password during the lockout was not refused alike: %v", err)
+	}
+	if err := sftpPassword(user+"=svc", otherAddr, secret); err != nil {
+		c.Fatalf("right password from another address was refused: %v", err)
+	}
+
+	// Clients offer their keys before a password: more key attempts than
+	// login_max_failures leave the password login open.
+	user, secret = s.newBuiltinUser(c)
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		c.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		c.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if _, err := sshPubKeyAuth(newSSHConnMockFrom(user+"=svc", attackerAddr), key); err == nil {
+			c.Fatalf("public key %d accepted without a trusted CA", i)
+		}
+	}
+	if err := sftpPassword(user+"=svc", attackerAddr, secret); err != nil {
+		c.Fatalf("right password after public key attempts was refused: %v", err)
+	}
+}
+
+// The same over FTP with LDAP off: a built-in user.
+func (s *TestSuiteIAM) FTPBuiltinLoginLimits(c *check) {
+	defer s.setBuiltinLoginLimits(c, testLoginLimits)()
+
+	user, secret := s.newBuiltinUser(c)
+	for i := 1; i <= 3; i++ {
+		if ftpPassword(c, user, attackerAddr, "wrong-password") {
+			c.Fatalf("wrong password %d accepted", i)
+		}
+	}
+	if ftpPassword(c, user, attackerAddr, secret) {
+		c.Fatal("right password during the lockout was accepted")
+	}
+	if !ftpPassword(c, user, otherAddr, secret) {
+		c.Fatal("right password from another address was refused")
+	}
+}
+
+// With LDAP on, an SFTP login without a suffix checks a service account's
+// secret on the LDAP path first; a refusal there must not be checked again
+// on the internal path, or one wrong password would count twice.
+func (s *TestSuiteIAM) SFTPServiceAccountLoginLimitsWithLDAP(c *check) {
+	defer s.setBuiltinLoginLimits(c, testLoginLimits)()
+
+	accessKey, secretKey := s.newLDAPServiceAccount(c)
+	for i := 1; i <= 2; i++ {
+		if err := sftpPassword(accessKey, attackerAddr, "wrong-password"); !errors.Is(err, errAuthentication) {
+			c.Fatalf("wrong password %d: %v", i, err)
+		}
+	}
+	// Two failures of three: counted twice, they would be four.
+	if err := sftpPassword(accessKey, attackerAddr, secretKey); err != nil {
+		c.Fatalf("right password after two failures was refused: %v", err)
+	}
+}
+
+// With LDAP on, FTP checks a service account's secret under the limits.
+func (s *TestSuiteIAM) FTPServiceAccountLoginLimitsWithLDAP(c *check) {
+	defer s.setBuiltinLoginLimits(c, testLoginLimits)()
+
+	accessKey, secretKey := s.newLDAPServiceAccount(c)
+	for i := 1; i <= 3; i++ {
+		if ftpPassword(c, accessKey, attackerAddr, "wrong-password") {
+			c.Fatalf("wrong password %d accepted", i)
+		}
+	}
+	if ftpPassword(c, accessKey, attackerAddr, secretKey) {
+		c.Fatal("right password during the lockout was accepted")
+	}
+	if !ftpPassword(c, accessKey, otherAddr, secretKey) {
+		c.Fatal("right password from another address was refused")
+	}
+}

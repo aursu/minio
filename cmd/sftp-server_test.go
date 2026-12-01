@@ -79,7 +79,6 @@ func TestSFTPAuthentication(t *testing.T) {
 
 				suite.SFTPServiceAccountLogin(c)
 				suite.SFTPInvalidServiceAccountPassword(c)
-				suite.SFTPBuiltinLoginLimits(c)
 
 				// LDAP tests
 				ldapServer := os.Getenv(EnvTestLDAPServer)
@@ -95,7 +94,6 @@ func TestSFTPAuthentication(t *testing.T) {
 				suite.SFTPFailedAuthDueToInvalidPassword(c)
 
 				suite.SFTPValidLDAPLoginWithPassword(c)
-				suite.SFTPServiceAccountLoginLimitsWithLDAP(c)
 
 				suite.SFTPPublicKeyAuthentication(c)
 				suite.SFTPFailedPublicKeyAuthenticationInvalidKey(c)

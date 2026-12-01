@@ -263,13 +263,22 @@ func (driver *ftpDriver) CheckPasswd(c *ftp.Context, username, password string) 
 	stopFn := globalFtpMetrics.log(c, username)
 	defer stopFn(0, err)
 
+	return checkFTPPassword(username, password, remoteHost(c.Sess.RemoteAddr()))
+}
+
+// checkFTPPassword checks the password of an FTP login of username from
+// clientAddr: an LDAP user, or with LDAP off a built-in user, or a service
+// account, the last two under the identity_builtin login limits. It is
+// apart from CheckPasswd so that tests can give it a client address; an
+// ftp.Context with one cannot be built outside the FTP server.
+func checkFTPPassword(username, password, clientAddr string) (bool, error) {
 	if globalIAMSys.LDAPConfig.Enabled() {
 		sa, _, err := globalIAMSys.getServiceAccount(context.Background(), username)
 		if err != nil && !errors.Is(err, errNoSuchServiceAccount) {
 			return false, err
 		}
 		if errors.Is(err, errNoSuchServiceAccount) {
-			lookupRes, groupDistNames, err := globalIAMSys.LDAPConfig.Bind(username, password, remoteHost(c.Sess.RemoteAddr()))
+			lookupRes, groupDistNames, err := globalIAMSys.LDAPConfig.Bind(username, password, clientAddr)
 			if err != nil {
 				logLDAPLoginFailure(context.Background(), err)
 				return false, err
@@ -277,14 +286,14 @@ func (driver *ftpDriver) CheckPasswd(c *ftp.Context, username, password string) 
 			ldapPolicies, _ := globalIAMSys.PolicyDBGet(lookupRes.NormDN, groupDistNames...)
 			return len(ldapPolicies) > 0, nil
 		}
-		return checkBuiltinSecret(context.Background(), sa.Credentials, []byte(password), remoteHost(c.Sess.RemoteAddr())), nil
+		return checkBuiltinSecret(context.Background(), sa.Credentials, []byte(password), clientAddr), nil
 	}
 
 	ui, ok := globalIAMSys.GetUser(context.Background(), username)
 	if !ok {
 		return false, nil
 	}
-	return checkBuiltinSecret(context.Background(), ui.Credentials, []byte(password), remoteHost(c.Sess.RemoteAddr())), nil
+	return checkBuiltinSecret(context.Background(), ui.Credentials, []byte(password), clientAddr), nil
 }
 
 func (driver *ftpDriver) getMinIOClient(ctx *ftp.Context) (*minio.Client, error) {
