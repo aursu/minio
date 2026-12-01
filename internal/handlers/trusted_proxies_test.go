@@ -464,30 +464,53 @@ func TestResolveForwarding(t *testing.T) {
 		name, list, header, peer string
 		h                        http.Header
 		want                     string
+		proto                    string // kept in Forwarded
 	}{
-		{"untrusted peer", "", ProxyHeaderXForwardedFor, "192.0.2.99:5000", spoofed(), "192.0.2.99"},
-		{"untrusted peer, x-real-ip", "", ProxyHeaderXRealIP, "192.0.2.99:5000", spoofed(), "192.0.2.99"},
-		{"untrusted peer, forwarded", "", ProxyHeaderForwarded, "192.0.2.99:5000", spoofed(), "192.0.2.99"},
-		{"untrusted IPv6 peer", "", ProxyHeaderXForwardedFor, "[2001:db8::99]:5000", spoofed(), "2001:db8::99"},
+		{"untrusted peer", "", ProxyHeaderXForwardedFor, "192.0.2.99:5000", spoofed(), "192.0.2.99", ""},
+		{"untrusted peer, x-real-ip", "", ProxyHeaderXRealIP, "192.0.2.99:5000", spoofed(), "192.0.2.99", ""},
+		{"untrusted peer, forwarded", "", ProxyHeaderForwarded, "192.0.2.99:5000", spoofed(), "192.0.2.99", ""},
+		{"untrusted IPv6 peer", "", ProxyHeaderXForwardedFor, "[2001:db8::99]:5000", spoofed(), "2001:db8::99", ""},
 		{
 			"trusted proxy", "198.51.100.0/24", ProxyHeaderXForwardedFor, "198.51.100.5:5000",
 			http.Header{xForwardedFor: {"192.0.2.1"}, xRealIP: {"203.0.113.7"}},
-			"192.0.2.1",
+			"192.0.2.1", "",
 		},
 		{
 			"trusted proxy, client prepends", "198.51.100.0/24", ProxyHeaderXForwardedFor, "198.51.100.5:5000",
 			http.Header{xForwardedFor: {"203.0.113.7, 192.0.2.1"}},
-			"192.0.2.1",
+			"192.0.2.1", "",
 		},
 		{
 			"trusted proxy, x-real-ip", "198.51.100.0/24", ProxyHeaderXRealIP, "198.51.100.5:5000",
 			http.Header{xForwardedFor: {"203.0.113.7"}, xRealIP: {"192.0.2.1"}},
-			"192.0.2.1",
+			"192.0.2.1", "",
 		},
 		{
 			"trusted proxy, forwarded", "198.51.100.0/24", ProxyHeaderForwarded, "198.51.100.5:5000",
 			http.Header{xForwardedFor: {"203.0.113.7"}, forwarded: {"for=192.0.2.1;proto=https"}},
-			"192.0.2.1",
+			"192.0.2.1", "https",
+		},
+		// The scheme survives the rewrite: the console builds its single
+		// sign-on callback URL from it.
+		{
+			"trusted proxy, forwarded, IPv6", "198.51.100.0/24", ProxyHeaderForwarded, "198.51.100.5:5000",
+			http.Header{forwarded: {`for="[2001:db8::1]:4711";proto=HTTPS`}},
+			"2001:db8::1", "https",
+		},
+		{
+			"trusted proxy, x-forwarded-for, scheme in X-Forwarded-Proto", "198.51.100.0/24", ProxyHeaderXForwardedFor, "198.51.100.5:5000",
+			http.Header{xForwardedFor: {"192.0.2.1"}, xForwardedProto: {"https"}},
+			"192.0.2.1", "https",
+		},
+		{
+			"untrusted proxy, scheme only in Forwarded", "", ProxyHeaderXForwardedFor, "192.0.2.99:5000",
+			http.Header{forwarded: {"for=203.0.113.7;proto=https"}},
+			"192.0.2.99", "https",
+		},
+		{
+			"untrusted peer, scheme not http(s)", "", ProxyHeaderXForwardedFor, "192.0.2.99:5000",
+			http.Header{forwarded: {"for=203.0.113.7;proto=gopher"}},
+			"192.0.2.99", "",
 		},
 	} {
 		withTrustedProxies(t, mustTrustedProxies(t, tc.list, tc.header))
@@ -500,8 +523,12 @@ func TestResolveForwarding(t *testing.T) {
 		if got := seen.Values(xRealIP); len(got) != 1 || got[0] != tc.want {
 			t.Errorf("%s: X-Real-IP %q, want %q", tc.name, got, tc.want)
 		}
-		if got := seen.Values(forwarded); len(got) != 1 || got[0] != forwardedForParam(tc.want) {
-			t.Errorf("%s: Forwarded %q, want %q", tc.name, got, forwardedForParam(tc.want))
+		wantForwarded := forwardedForParam(tc.want)
+		if tc.proto != "" {
+			wantForwarded += ";proto=" + tc.proto
+		}
+		if got := seen.Values(forwarded); len(got) != 1 || got[0] != wantForwarded {
+			t.Errorf("%s: Forwarded %q, want %q", tc.name, got, wantForwarded)
 		}
 	}
 }
