@@ -12,9 +12,13 @@ Date: 2026-12-01.
    and cluster nodes always trusted; note 26, note 33). `cmd/common-main.go`
    puts it in front of the embedded console's handler, so every request to
    the console, its WebSocket requests included, carries only that address.
-2. **The console requirement** moves to aursu/console #32 (its note 20):
-   the console passes the address in all three forwarding headers, not
-   only in `X-Forwarded-For`.
+2. **The console requirement** moves to aursu/console `d967c7d09`
+   (`replace … v1.7.7-0.20261201080032-d967c7d099e4`), which adds #32
+   (its note 20): the console passes the address in all three forwarding
+   headers, not only in `X-Forwarded-For`. It also brings console #33 (its
+   note 21, mc from aursu/mc), which does not reach this module: a
+   `replace` applies only in the main module (note 75). `go mod tidy`
+   changes nothing else; `govulncheck` reports no vulnerabilities.
 
 ## Why
 
@@ -66,7 +70,8 @@ were seen as 127.0.0.1 and refused by `aws:SourceIp` conditions.
   media-gw, `golang:1.27.4`: the `internal/handlers` package passes,
   `go vet` clean on `internal/handlers` and `cmd`, the server builds.
 - Live (media-gw; the aursu.6 image, and the same image with `minio`
-  built from this branch and console #32's branch). User `bob`, policy:
+  built from this branch, first with console #32's branch, then again
+  with the final `go.mod`: same results). User `bob`, policy:
   S3 allowed only from `203.0.113.7`. A client container logs in to the
   console as `bob` and lists a bucket, sending `203.0.113.7` in a header:
 
