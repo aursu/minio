@@ -314,7 +314,7 @@ func checkUpdate(mode string) {
 		return
 	}
 
-	_, lrTime, err := getLatestReleaseTime(u, 2*time.Second, mode)
+	_, lrTime, lrTag, err := getLatestReleaseTime(u, 2*time.Second, mode)
 	if err != nil {
 		return
 	}
@@ -323,7 +323,7 @@ func checkUpdate(mode string) {
 	var downloadURL string
 	if lrTime.After(currentReleaseTime) {
 		older = lrTime.Sub(currentReleaseTime)
-		downloadURL = getDownloadURL(releaseTimeToReleaseTag(lrTime))
+		downloadURL = getDownloadURL(lrTag)
 	}
 
 	updateMsg := prepareUpdateMessage(downloadURL, older)

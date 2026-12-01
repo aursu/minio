@@ -98,21 +98,16 @@ func TestReleaseTagToNFromTimeConversion(t *testing.T) {
 }
 
 func TestDownloadURL(t *testing.T) {
-	minioVersion1 := releaseTimeToReleaseTag(UTCNow())
+	minioVersion1 := releaseTimeToReleaseTag(UTCNow()) + ".aursu.1"
 	durl := getDownloadURL(minioVersion1)
 	if IsDocker() {
-		if durl != "podman pull quay.io/minio/minio:"+minioVersion1 {
-			t.Errorf("Expected %s, got %s", "podman pull quay.io/minio/minio:"+minioVersion1, durl)
+		if durl != "docker pull ghcr.io/aursu/minio:"+minioVersion1 {
+			t.Errorf("Expected %s, got %s", "docker pull ghcr.io/aursu/minio:"+minioVersion1, durl)
 		}
 	} else {
-		if runtime.GOOS == "windows" {
-			if durl != MinioReleaseURL+"minio.exe" {
-				t.Errorf("Expected %s, got %s", MinioReleaseURL+"minio.exe", durl)
-			}
-		} else {
-			if durl != MinioReleaseURL+"minio" {
-				t.Errorf("Expected %s, got %s", MinioReleaseURL+"minio", durl)
-			}
+		want := "https://github.com/aursu/minio/releases/download/" + minioVersion1 + "/minio-" + runtime.GOOS + "-" + runtime.GOARCH
+		if durl != want {
+			t.Errorf("Expected %s, got %s", want, durl)
 		}
 	}
 
@@ -126,6 +121,62 @@ func TestDownloadURL(t *testing.T) {
 	durl = getDownloadURL(minioVersion1)
 	if durl != mesosDeploymentDoc {
 		t.Errorf("Expected %s, got %s", mesosDeploymentDoc, durl)
+	}
+}
+
+// The binary of the default release information file is the GitHub release
+// asset; a mirror keeps dl.min.io's layout. The signature is next to the
+// binary either way.
+func TestReleaseBinaryURL(t *testing.T) {
+	osArch := runtime.GOOS + "-" + runtime.GOARCH
+	testCases := []struct {
+		infoURL     string
+		releaseInfo string
+		want        string
+		wantErr     bool
+	}{
+		{
+			infoURL:     minioReleaseInfoURL,
+			releaseInfo: "minio.RELEASE.2026-12-01T12-00-00Z.aursu.7",
+			want:        "https://github.com/aursu/minio/releases/download/RELEASE.2026-12-01T12-00-00Z.aursu.7/minio-" + osArch,
+		},
+		{
+			infoURL:     minioReleaseInfoURL,
+			releaseInfo: "minio.RELEASE.2026-12-01T12-00-00Z",
+			want:        "https://github.com/aursu/minio/releases/download/RELEASE.2026-12-01T12-00-00Z/minio-" + osArch,
+		},
+		{
+			infoURL:     minioReleaseInfoURL,
+			releaseInfo: "minio.RELEASE.2026-12-01T12-00-00Z.aursu/../../evil",
+			wantErr:     true,
+		},
+		{
+			infoURL:     "https://minio-mirror.example.com/server/minio/release/linux-amd64/minio.sha256sum",
+			releaseInfo: "minio.RELEASE.2026-12-01T12-00-00Z.aursu.7",
+			want:        "https://minio-mirror.example.com/server/minio/release/linux-amd64/minio.RELEASE.2026-12-01T12-00-00Z.aursu.7",
+		},
+	}
+	for i, tc := range testCases {
+		infoURL, err := url.Parse(tc.infoURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := releaseBinaryURL(infoURL, tc.releaseInfo)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("case %d: expected an error, got %s", i+1, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("case %d: %v", i+1, err)
+		}
+		if got.String() != tc.want {
+			t.Errorf("case %d: expected %s, got %s", i+1, tc.want, got)
+		}
+		if infoURL.String() != tc.infoURL {
+			t.Errorf("case %d: the information URL changed to %s", i+1, infoURL)
+		}
 	}
 }
 
