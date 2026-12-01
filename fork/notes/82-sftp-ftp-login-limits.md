@@ -1,0 +1,179 @@
+# 82 — SFTP and FTP login limits for built-in accounts (`identity_builtin`)
+
+Date: 2026-12-01.
+
+Security item 2, option A. Note 30 limited password guessing for LDAP
+logins (CVE-2026-33419). The SFTP and FTP servers also check the secrets
+of the accounts MinIO keeps itself (built-in IDP users, service accounts,
+the root user), and nothing limited how often. This change gives them the
+same limits, configured in a new subsystem, `identity_builtin`. aursu.8
+waits for it.
+
+## Why
+
+On `aursu.7`, 5 wrong passwords in a row and then the right one, over SFTP
+or over FTP, from one address: the right one logs in. Nothing stops a
+guesser but the network. The root user logs in this way too:
+`IAMSys.CheckKey` returns it by its access key.
+
+Paths that compared a built-in secret without a limit:
+
+- SFTP, `authenticateSSHConnection`: the internal path (`user=svc`, and
+  the fallback after LDAP for a user without a suffix);
+- SFTP, `processLDAPAuthentication`: the service-account branch (also
+  reached with `user=ldap`);
+- FTP, `CheckPasswd`: the service-account branch (LDAP on) and the
+  built-in user branch (LDAP off).
+
+## Design (agreed with Alexander, 2026-12-01)
+
+All "Recommended, accepted".
+
+- **The limiter of note 30, shared.** It moves from the LDAP package to
+  `internal/loginlimit`, unchanged: key = account + client address, wait
+  `login_backoff` doubling by `login_backoff_factor`, lockout after
+  `login_max_failures` for `login_lockout`, plus the address limit and the
+  account limit of PRs 6 and 7. A refused login looks like a wrong
+  password; the start of a lockout is logged once.
+- **A new subsystem, `identity_builtin`,** with the same eight keys and
+  defaults as `identity_ldap`, so that an administrator learns one set.
+  - The name: "builtin" is the term clients see (admin API
+    `/idp/builtin/policy/…`, mc "builtin users", `docs/ftp/README.md`
+    "Built-in IDP users"); "internal IDP" appears only in code comments.
+  - Dynamic: `mc admin config set` applies at once. Changed limits start
+    afresh, as a change of `identity_ldap` does; the same limits applied
+    again keep the state.
+  - `login_failure_delay` stays LDAP-only. It hides by timing whether an
+    LDAP user exists; a built-in account is looked up in memory, and its
+    time does not tell.
+- **Every built-in account counts,** the root user included. The lockout
+  is on SFTP and FTP only; S3 and the Console are untouched.
+- **All three limits** (account + address, address across accounts,
+  account across addresses).
+- **The account is the access key; the address is the connection peer**
+  (`remoteHost`), as for LDAP over SFTP and FTP.
+
+## What
+
+1. **`internal/loginlimit`** (moved from `internal/config/identity/ldap`):
+   - `limiter.go`, `limiter_test.go`: `git mv`; the API is exported
+     (`Limits`, `Limiter`, `New`, `Attempt`, `Failed`, `Succeeded`);
+     comments no longer say LDAP. No change of behaviour.
+   - `config.go`: the keys (`Key*`), `DefaultKVS`, `Help`, `Parse`,
+     `ParseDuration`; `config_test.go` (4 tests).
+2. **`identity_ldap`** uses them: its `Login*` constants alias the shared
+   keys, its `DefaultKVS` and `Help` splice in the shared ones at the same
+   place, `lookupLoginLimits` keeps only `login_failure_delay`.
+3. **`identity_builtin`:**
+   - `internal/config/config.go`: `IdentityBuiltinSubSys`. madmin-go's
+     `SubSystems` is the set of valid names, and does not have it, so
+     `config.SubSystems` becomes a new set, madmin-go's plus this one;
+     madmin-go's set stays as it is. Also added to `SubSystemsDynamic`,
+     `SubSystemsSingleTargets` and `resolvableSubsystems` (environment
+     `MINIO_IDENTITY_BUILTIN_<KEY>`, and the value source in
+     `mc admin config get`). mc does not check subsystem names, so it
+     needs no change.
+   - `internal/config/identity/builtin`: `DefaultKVS`, `Help`, `Lookup`
+     (environment, then the stored value, then the default; an empty
+     value has the default).
+   - `cmd/config-current.go`: defaults, help, validation, dynamic apply.
+     `gofmt` realigned two map literals there (whitespace only).
+   - Configurations stored before this change get the defaults:
+     `Config.Merge` starts from `New()`.
+4. **`cmd/builtin-login-limits.go`:** `globalBuiltinLoginLimiter`, which
+   starts with the defaults, so that no login is unlimited before the
+   configuration applies; `checkBuiltinSecret`, the one place that compares
+   a built-in secret: `Attempt`, constant-time compare, `Failed` or
+   `Succeeded`.
+5. **SFTP and FTP** call `checkBuiltinSecret` on every path listed above.
+   Two SFTP details:
+   - **Public keys do not count.** Without a trusted CA, the internal path
+     compared the secret with a nil password, which always fails. Clients
+     offer their keys before a password, so counting them would lock out
+     a client with a few keys in `~/.ssh`. A nil password now fails before
+     the limiter.
+   - **No double count.** With LDAP on, a user without a suffix whose name
+     is a service account had its secret checked on the LDAP path and,
+     after a refusal, again on the internal path: one wrong password would
+     count twice. A refusal there is now final
+     (`errSFTPServiceAccountRefused`, which wraps `errAuthentication`).
+     The outcome of a login does not change: both paths compared the same
+     secret of the same access key.
+6. **Docs:** `docs/ftp/README.md` "Login limits for built-in accounts";
+   a cross-link in `docs/sts/ldap.md`.
+
+## Client-visible change (for the release notes)
+
+- **New subsystem `identity_builtin`:** SFTP and FTP logins of built-in
+  users, service accounts and the root user are limited per account and
+  client address, with the defaults of `identity_ldap`: 10 failures in a
+  row lock the account out for that address for 15 minutes.
+- **During a wait or a lockout, even the right password is refused,**
+  with the usual authentication failure.
+- **Turn it off** with `login_max_failures=0 login_max_accounts_per_address=0
+  login_max_failures_per_account=0`.
+
+## Alternatives rejected
+
+- **Reuse the `identity_ldap` values for built-in accounts.** The limits
+  would depend on an unrelated subsystem, and be undefined with LDAP off.
+- **`--sftp`/`--ftp` flags.** Two sets for one rule, and a restart for
+  every change.
+- **A subsystem `login` with short keys** (`max_failures`). Shorter, but a
+  second vocabulary next to `identity_ldap`'s, and vague for the later
+  limits of S3, STS and the Console.
+- **Leave the root user out.** It is the most valuable account to guess;
+  the lockout does not reach S3, where it administers.
+- **Share the state between the servers of a cluster.** As in note 30:
+  each server counts on its own, so N servers allow up to N times the
+  tries when connections are spread. Broadcasting the start of a lockout
+  to the peers is possible, for LDAP and built-in accounts together, as
+  separate work.
+
+## Tests (media-gw, golang:1.27.4, `-tags kqueue,dev`)
+
+- **Unit:** `internal/loginlimit` (19 limiter tests moved, 4 config tests),
+  `internal/config/identity/builtin` (3: defaults, stored value and
+  environment, invalid key and value), cmd `TestBuiltinLoginLimiterSet`
+  and `TestCheckBuiltinSecret`. `-race` on the config packages.
+- **`identity_ldap` unchanged:** a JSON dump of `ldap.DefaultKVS` and
+  `ldap.Help` is byte-identical on master and on the branch (a one-off
+  test, not committed).
+- **Integration** (`TestSFTPAuthentication`, all four server types, with
+  `quay.io/minio/openldap` for the LDAP part; the etcd variants are left
+  to CI). The limits are set through the admin API without a restart.
+  - `SFTPBuiltinLoginLimits`: 3 wrong passwords lock the account out for
+    one address, the right password is refused there alike and accepted
+    from another; 5 public-key attempts leave the password login open.
+  - `SFTPServiceAccountLoginLimitsWithLDAP`: 2 wrong passwords of an LDAP
+    user's service account, then the right one, under a limit of 3.
+  - Three mutations each fail their test: a limiter that never refuses
+    ("right password during the lockout was not refused alike"); counting
+    public keys ("right password after public key attempts was
+    refused"); checking a service account twice ("right password after
+    two failures was refused").
+- **Existing:** `TestServerConfig`, `TestServerConfigFile`, the config
+  serialization tests, `TestFTPOpenObjectAt`.
+- **Lint and build:** golangci-lint v2.15.0 reports 0 issues; `go build
+  ./...` and `go vet` pass.
+- **Live:** `aursu.7` and the same image with the branch binary,
+  real `curl` clients over SFTP and FTP from two fixed addresses; on the
+  branch `identity_builtin login_backoff=0s login_max_failures=3
+  login_lockout=10m`, set with `mc admin config set` (applied without a
+  restart; `aursu.7` answers "unknown sub-system").
+
+  | step | `aursu.7` | this branch |
+  |---|---|---|
+  | A: 5 wrong SFTP passwords, then the right one | **logged in** | refused (curl 67), alike |
+  | B: the right SFTP password | logged in | logged in |
+  | A: 5 wrong FTP passwords, then the right one | **logged in** | refused (curl 67), alike |
+  | B: the right FTP password | logged in | logged in |
+  | lockouts in the server log | — | 2 |
+
+  Setting the three `login_max_*` keys to 0 then let A log in at once.
+
+## Found, not changed
+
+FTP with LDAP off does not refuse temporary (STS) credentials; SFTP does
+(`ui.Credentials.IsTemp()`), and `docs/ftp/README.md` says rotating
+credentials may not log in. Outside this change; for a separate one.

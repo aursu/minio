@@ -280,6 +280,7 @@ Password guessing is limited per account and client address. After a failed logi
 - Only known accounts are counted; an unknown user has no password to guess.
 - Anyone who knows a user name can lock that user out for their own address only; other addresses are not affected.
 - The limits are kept in memory on each server: a restart or a change of the LDAP configuration forgets them, and each server of a cluster counts on its own.
+- Service accounts, LDAP users' included, have their own limits on SFTP and FTP, in `identity_builtin` (see [Login limits for built-in accounts](../ftp/README.md#login-limits-for-built-in-accounts)).
 
 A failed login gets one answer, whatever the cause (an unknown user, a wrong password, a refused bind): `InvalidParameterValue` with the message `LDAP authentication failed: user not found or invalid password`, after at least `login_failure_delay`. The server does not tell which users exist. Causes other than an unknown user or a wrong password, such as an ambiguous user or a lost connection to the LDAP server, are written to the server log as warnings.
 
