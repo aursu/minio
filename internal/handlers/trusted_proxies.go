@@ -339,6 +339,20 @@ func SetForwardingHeaders(h http.Header, addr string) {
 	h.Set(forwarded, forwardedForParam(addr))
 }
 
+// ResolveForwarding replaces the forwarding headers of every request with
+// the client address the trusted proxy rules resolve, before next sees the
+// request. It is for the embedded console: the console takes its client's
+// address from these headers as they arrive, from whoever sent them, and
+// passes it to the S3 API over loopback, which is trusted. Without this, a
+// console user could name any address and so meet an aws:SourceIp
+// condition and put that address in the audit log.
+func ResolveForwarding(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		SetForwardingHeaders(r.Header, GetSourceIPRaw(r))
+		next.ServeHTTP(w, r)
+	})
+}
+
 // forwardedForParam returns the "for" parameter of a Forwarded element for
 // an IP address; IPv6 is bracketed and quoted (RFC 7239, section 6).
 func forwardedForParam(addr string) string {

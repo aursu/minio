@@ -54,6 +54,7 @@ import (
 	"github.com/minio/minio/internal/auth"
 	"github.com/minio/minio/internal/color"
 	"github.com/minio/minio/internal/config"
+	"github.com/minio/minio/internal/handlers"
 	"github.com/minio/minio/internal/kms"
 	"github.com/minio/minio/internal/logger"
 	"github.com/minio/pkg/v3/certs"
@@ -274,6 +275,9 @@ func initConsoleServer() (*consoleapi.Server, error) {
 	server := consoleapi.NewServer(api)
 	// register all APIs
 	server.ConfigureAPI()
+	// The console must see the client the S3 API would see, not what the
+	// client claims in its forwarding headers (internal/handlers/trusted_proxies.go).
+	server.SetHandler(handlers.ResolveForwarding(server.GetHandler()))
 
 	consolePort, _ := strconv.Atoi(globalMinioConsolePort)
 
