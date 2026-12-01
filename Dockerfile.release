@@ -1,4 +1,5 @@
-# Release image of the fork (ghcr.io/aursu/minio), linux/amd64.
+# Release image of the fork (ghcr.io/aursu/minio), linux/amd64, and the
+# release binaries minio-linux-amd64 and minio-linux-arm64 (target "dist").
 #
 # User, ports, environment, entrypoint, volume and file modes are those of
 # the community image of the last releases with the full console (up to
@@ -39,7 +40,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         set -- "${release_time%%T*}T$(echo "${release_time#*T}" | tr - :)"; \
     fi; \
     ldflags="$(go run buildscripts/gen-ldflags.go "$@")"; \
-    CGO_ENABLED=0 go build -tags kqueue -trimpath -ldflags "$ldflags" -o /out/bin/minio; \
+    for arch in amd64 arm64; do \
+        CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -tags kqueue -trimpath -ldflags "$ldflags" \
+            -o /out/dist/minio-linux-$arch; \
+    done; \
+    install -D /out/dist/minio-linux-"$(go env GOARCH)" /out/bin/minio; \
     /out/bin/minio --version
 
 # mc from aursu/mc at the commit the test scripts use.
@@ -62,6 +67,11 @@ COPY --from=ca /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /out/certs/ca-c
 RUN chmod 0644 /out/certs/ca-certificates.crt && \
     install -D -m 0664 CREDITS /out/licenses/CREDITS && \
     install -D -m 0664 LICENSE /out/licenses/LICENSE
+
+# The release binaries, the same build as the image's minio (release-binaries.yml):
+#   docker build -f Dockerfile.release --target dist --output type=local,dest=dist .
+FROM scratch AS dist
+COPY --from=build /out/dist/ /
 
 FROM quay.io/rockylinux/rockylinux:9-ubi-micro@sha256:223e4ec87e98351ed4af2bc63c1f09a19332af2f6419b89f5a5e03aa4ead4208
 
