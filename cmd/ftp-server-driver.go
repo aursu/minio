@@ -20,7 +20,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -278,14 +277,14 @@ func (driver *ftpDriver) CheckPasswd(c *ftp.Context, username, password string) 
 			ldapPolicies, _ := globalIAMSys.PolicyDBGet(lookupRes.NormDN, groupDistNames...)
 			return len(ldapPolicies) > 0, nil
 		}
-		return subtle.ConstantTimeCompare([]byte(sa.Credentials.SecretKey), []byte(password)) == 1, nil
+		return checkBuiltinSecret(context.Background(), sa.Credentials, []byte(password), remoteHost(c.Sess.RemoteAddr())), nil
 	}
 
 	ui, ok := globalIAMSys.GetUser(context.Background(), username)
 	if !ok {
 		return false, nil
 	}
-	return subtle.ConstantTimeCompare([]byte(ui.Credentials.SecretKey), []byte(password)) == 1, nil
+	return checkBuiltinSecret(context.Background(), ui.Credentials, []byte(password), remoteHost(c.Sess.RemoteAddr())), nil
 }
 
 func (driver *ftpDriver) getMinIOClient(ctx *ftp.Context) (*minio.Client, error) {
