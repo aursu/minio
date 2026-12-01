@@ -1,8 +1,12 @@
 {
     "name": "s3-zip-example",
     "version": "1.0.0",
+    "private": true,
     "main": "main.js",
+    "engines": {
+        "node": ">=20"
+    },
     "dependencies": {
-        "aws-sdk": "^2.924.0"
+        "@aws-sdk/client-s3": "3.1170.0"
     }
 }

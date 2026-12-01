@@ -24,7 +24,7 @@ All properties except the file size are tied to the zip file. This means that mo
 ## Code Examples
 
 [Using minio-go library](examples/minio-go/main.go)
-[Using AWS JS SDK v2](examples/aws-js/main.js)
+[Using AWS JS SDK v3](examples/aws-js/main.js)
 [Using boto3](examples/boto3/main.py)
 
 ## Requirements and limits
