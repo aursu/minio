@@ -247,13 +247,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/get"
+          # The release-asset CDN sometimes answers 618 (jwt:expired); retry (note 80).
           sudo apt-get install -y -q --no-install-recommends minisign >/dev/null
           for arch in amd64 arm64; do
             url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/minio-linux-$arch"
-            curl -fsSL -o "$RUNNER_TEMP/get/minio" "$url"
-            curl -fsSL -o "$RUNNER_TEMP/get/minio.sha256sum" "$url.sha256sum"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/get/minio" "$url"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/get/minio.sha256sum" "$url.sha256sum"
             (cd "$RUNNER_TEMP/get" && sha256sum -c minio.sha256sum)
-            curl -fsSL -o "$RUNNER_TEMP/get/minio.minisig" "$url.minisig"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/get/minio.minisig" "$url.minisig"
             minisign -V -P "$MINISIGN_PUBLIC_KEY" -m "$RUNNER_TEMP/get/minio" -x "$RUNNER_TEMP/get/minio.minisig"
             cmp "$RUNNER_TEMP/get/minio" "minio-linux-$arch"
           done
