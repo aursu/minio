@@ -143,10 +143,43 @@ func (l *Limiter) Attempt(account, addr string) (ok bool, wait time.Duration) {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.attemptLocked(k, now)
+}
+
+// Check runs verify, a password check, and the limits as one step: whether
+// account may try from addr now, the check, and its result. It holds the
+// limiter's lock throughout, so concurrent checks see each other's results:
+// the right password is never refused only because another check of the
+// same account is in progress, as it can be between Attempt and Succeeded.
+// verify must therefore be quick and local, such as a comparison in
+// memory, never a network call, and must not use the limiter. Check returns
+// whether the attempt was allowed and verify passed, and, when a failure
+// starts a lockout, its description for the server log.
+func (l *Limiter) Check(account, addr string, verify func() bool) (ok bool, lockout string) {
+	if !l.anyLimit() {
+		return verify(), ""
+	}
+	k := l.key(account, addr)
+	now := l.now()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if allowed, _ := l.attemptLocked(k, now); !allowed {
+		return false, ""
+	}
+	if !verify() {
+		return false, l.failedLocked(k, now)
+	}
+	l.succeededLocked(k)
+	return true, ""
+}
+
+// attemptLocked is Attempt, with l.mu held.
+func (l *Limiter) attemptLocked(k loginKey, now time.Time) (ok bool, wait time.Duration) {
 	if as := l.addresses[k.addr]; as != nil && now.Before(as.lockedUntil) {
 		return false, as.lockedUntil.Sub(now)
 	}
-	if ac := l.accounts[account]; ac != nil && now.Before(ac.lockedUntil) {
+	if ac := l.accounts[k.account]; ac != nil && now.Before(ac.lockedUntil) {
 		return false, ac.lockedUntil.Sub(now)
 	}
 	if !l.pairLimit() {
@@ -181,6 +214,12 @@ func (l *Limiter) Failed(account, addr string) (lockout string) {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.failedLocked(k, now)
+}
+
+// failedLocked is Failed, with l.mu held.
+func (l *Limiter) failedLocked(k loginKey, now time.Time) (lockout string) {
+	account := k.account
 	if l.pairLimit() {
 		st := l.state[k]
 		if st == nil {
@@ -251,9 +290,14 @@ func (l *Limiter) Succeeded(account, addr string) {
 	k := l.key(account, addr)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.succeededLocked(k)
+}
+
+// succeededLocked is Succeeded, with l.mu held.
+func (l *Limiter) succeededLocked(k loginKey) {
 	delete(l.state, k)
 	if as := l.addresses[k.addr]; as != nil {
-		delete(as.failed, account)
+		delete(as.failed, k.account)
 	}
 }
 

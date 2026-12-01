@@ -20,6 +20,8 @@ package loginlimit
 import (
 	"fmt"
 	"math"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -155,6 +157,47 @@ func TestLoginLimiterConcurrentAttempts(t *testing.T) {
 	}
 	wantWait(t, l, dn, addr, 0)
 	wantWait(t, l, dn, addr, 15*time.Minute)
+}
+
+// simultaneously runs check in n goroutines released at once.
+func simultaneously(n int, check func()) {
+	var start, done sync.WaitGroup
+	start.Add(1)
+	for range n {
+		done.Go(func() {
+			start.Wait()
+			check()
+		})
+	}
+	start.Done()
+	done.Wait()
+}
+
+// Check is one step: the parallel logins of one client with the right
+// password are never refused, which Attempt and Succeeded allow between
+// them; a parallel burst of wrong passwords still reaches the check once.
+func TestLoginLimiterCheckConcurrent(t *testing.T) {
+	l := New(defaultLimits)
+	var refused atomic.Int64
+	for range 2000 {
+		simultaneously(8, func() {
+			if ok, _ := l.Check(dn, addr, func() bool { return true }); !ok {
+				refused.Add(1)
+			}
+		})
+	}
+	if n := refused.Load(); n != 0 {
+		t.Fatalf("%d of 16000 parallel right-password logins refused", n)
+	}
+
+	l, _ = testLimiter(defaultLimits) // a clock that stands still
+	var verified atomic.Int64
+	simultaneously(8, func() {
+		l.Check(dn, addr, func() bool { verified.Add(1); return false })
+	})
+	if n := verified.Load(); n != 1 {
+		t.Fatalf("a parallel burst of 8 wrong passwords reached the check %d times, want 1", n)
+	}
 }
 
 func TestLoginLimiterSuccessForgets(t *testing.T) {
