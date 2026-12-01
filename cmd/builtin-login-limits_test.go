@@ -60,22 +60,22 @@ func TestCheckBuiltinSecret(t *testing.T) {
 	const a, b = "192.0.2.1", "192.0.2.2"
 	ctx := t.Context()
 
-	if !checkBuiltinSecret(ctx, cred, []byte("right-secret"), a) {
+	if !checkBuiltinSecret(ctx, "SFTP", cred, []byte("right-secret"), a) {
 		t.Fatal("the right secret was refused")
 	}
 	for i := range 3 {
-		if checkBuiltinSecret(ctx, cred, []byte("wrong"), a) {
+		if checkBuiltinSecret(ctx, "SFTP", cred, []byte("wrong"), a) {
 			t.Fatalf("wrong secret %d accepted", i+1)
 		}
 	}
-	if checkBuiltinSecret(ctx, cred, []byte("right-secret"), a) {
+	if checkBuiltinSecret(ctx, "SFTP", cred, []byte("right-secret"), a) {
 		t.Fatal("the right secret was accepted during the lockout")
 	}
-	if !checkBuiltinSecret(ctx, cred, []byte("right-secret"), b) {
+	if !checkBuiltinSecret(ctx, "SFTP", cred, []byte("right-secret"), b) {
 		t.Fatal("the right secret from another address was refused")
 	}
 	other := auth.Credentials{AccessKey: "otheruser", SecretKey: "other-secret"}
-	if !checkBuiltinSecret(ctx, other, []byte("other-secret"), a) {
+	if !checkBuiltinSecret(ctx, "SFTP", other, []byte("other-secret"), a) {
 		t.Fatal("another account from the locked address was refused")
 	}
 }

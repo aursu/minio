@@ -61,6 +61,13 @@ func (b *builtinLoginLimiter) set(limits loginlimit.Limits) {
 	b.limits, b.limiter = limits, loginlimit.New(limits)
 }
 
+// current returns the limits in force.
+func (b *builtinLoginLimiter) current() loginlimit.Limits {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.limits
+}
+
 // get returns the limiter in force.
 func (b *builtinLoginLimiter) get() *loginlimit.Limiter {
 	b.mu.RLock()
@@ -71,22 +78,23 @@ func (b *builtinLoginLimiter) get() *loginlimit.Limiter {
 // checkBuiltinSecret checks a password against the secret key of a built-in
 // account, under the identity_builtin login limits. The account counts by
 // its access key; clientAddr is the connection peer. Only a known account
-// gets here, so an unknown one keeps no state.
+// gets here, so an unknown one keeps no state. protocol ("SFTP" or "FTP")
+// names the server in the log.
+//
+// The comparison runs inside Limiter.Check, under the limiter's lock: the
+// parallel logins of one client (rclone, lftp, sshfs open several
+// connections at once) are then never refused only because another of them
+// is being checked.
 //
 // A refused attempt fails like a wrong password: a distinct answer would
 // tell that the account exists, since only existing accounts are locked
 // out. The start of a lockout is logged once; refusals are not logged.
-func checkBuiltinSecret(ctx context.Context, cred auth.Credentials, password []byte, clientAddr string) bool {
-	limiter := globalBuiltinLoginLimiter.get()
-	if ok, _ := limiter.Attempt(cred.AccessKey, clientAddr); !ok {
-		return false
+func checkBuiltinSecret(ctx context.Context, protocol string, cred auth.Credentials, password []byte, clientAddr string) bool {
+	ok, lockout := globalBuiltinLoginLimiter.get().Check(cred.AccessKey, clientAddr, func() bool {
+		return subtle.ConstantTimeCompare([]byte(cred.SecretKey), password) == 1
+	})
+	if lockout != "" {
+		authNLogIf(ctx, fmt.Errorf("%s login limits: %s", protocol, lockout), logger.WarningKind)
 	}
-	if subtle.ConstantTimeCompare([]byte(cred.SecretKey), password) != 1 {
-		if lockout := limiter.Failed(cred.AccessKey, clientAddr); lockout != "" {
-			authNLogIf(ctx, fmt.Errorf("SFTP/FTP login limits: %s", lockout), logger.WarningKind)
-		}
-		return false
-	}
-	limiter.Succeeded(cred.AccessKey, clientAddr)
-	return true
+	return ok
 }

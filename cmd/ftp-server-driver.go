@@ -286,14 +286,14 @@ func checkFTPPassword(username, password, clientAddr string) (bool, error) {
 			ldapPolicies, _ := globalIAMSys.PolicyDBGet(lookupRes.NormDN, groupDistNames...)
 			return len(ldapPolicies) > 0, nil
 		}
-		return checkBuiltinSecret(context.Background(), sa.Credentials, []byte(password), clientAddr), nil
+		return checkBuiltinSecret(context.Background(), "FTP", sa.Credentials, []byte(password), clientAddr), nil
 	}
 
 	ui, ok := globalIAMSys.GetUser(context.Background(), username)
 	if !ok {
 		return false, nil
 	}
-	return checkBuiltinSecret(context.Background(), ui.Credentials, []byte(password), clientAddr), nil
+	return checkBuiltinSecret(context.Background(), "FTP", ui.Credentials, []byte(password), clientAddr), nil
 }
 
 func (driver *ftpDriver) getMinIOClient(ctx *ftp.Context) (*minio.Client, error) {

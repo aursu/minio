@@ -63,6 +63,7 @@ func TestLookupConfiguredAndEnv(t *testing.T) {
 	s := withKVS(
 		config.KV{Key: loginlimit.KeyMaxFailures, Value: "3"},
 		config.KV{Key: loginlimit.KeyLockout, Value: "1h"},
+		config.KV{Key: config.Comment, Value: "SOC policy"}, // valid in every subsystem
 	)
 	got := lookup(t, s)
 	if got.MaxFailures != 3 || got.Lockout != time.Hour || got.Backoff != time.Second {

@@ -145,7 +145,13 @@ func authenticateSSHConnection(c ssh.ConnMetadata, key ssh.PublicKey, pass []byt
 		if !globalIAMSys.LDAPConfig.Enabled() {
 			return nil, errSFTPLDAPNotEnabled
 		}
-		return processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()))
+		perms, err := processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()))
+		if errors.Is(err, errSFTPServiceAccountRefused) {
+			// The same error as for every other refusal, in the server
+			// log too.
+			return nil, errAuthentication
+		}
+		return perms, err
 	}
 
 	user, found = strings.CutSuffix(c.User(), "=svc")
@@ -187,7 +193,7 @@ internalAuth:
 		if pass == nil {
 			return nil, errAuthentication
 		}
-		if !checkBuiltinSecret(context.Background(), ui.Credentials, pass, remoteHost(c.RemoteAddr())) {
+		if !checkBuiltinSecret(context.Background(), "SFTP", ui.Credentials, pass, remoteHost(c.RemoteAddr())) {
 			return nil, errAuthentication
 		}
 	}
@@ -217,7 +223,7 @@ func processLDAPAuthentication(key ssh.PublicKey, pass []byte, user, clientAddr 
 	if pass != nil {
 		sa, _, err := globalIAMSys.getServiceAccount(context.Background(), user)
 		if err == nil {
-			if !checkBuiltinSecret(context.Background(), sa.Credentials, pass, clientAddr) {
+			if !checkBuiltinSecret(context.Background(), "SFTP", sa.Credentials, pass, clientAddr) {
 				return nil, errSFTPServiceAccountRefused
 			}
 

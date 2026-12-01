@@ -70,18 +70,24 @@ const testLoginLimits = "login_backoff=0s login_max_failures=3 login_lockout=1h"
 
 // setBuiltinLoginLimits sets identity_builtin through the admin API. The
 // subsystem is dynamic, so no restart follows: the tests also prove that
-// the new limits apply at once. It returns a function that restores the
-// defaults.
-func (s *TestSuiteIAM) setBuiltinLoginLimits(c *check, kvs string) (restore func()) {
-	set := func(kvs string) {
+// the new limits apply at once. It returns a function that resets the
+// subsystem (mc admin config reset), and checks that the defaults apply.
+func (s *TestSuiteIAM) setBuiltinLoginLimits(c *check, kvs string) (reset func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), testDefaultTimeout)
+	defer cancel()
+	if _, err := s.adm.SetConfigKV(ctx, "identity_builtin "+kvs); err != nil {
+		c.Fatalf("unable to set the login limits: %v", err)
+	}
+	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), testDefaultTimeout)
 		defer cancel()
-		if _, err := s.adm.SetConfigKV(ctx, "identity_builtin "+kvs); err != nil {
-			c.Fatalf("unable to set the login limits: %v", err)
+		if _, err := s.adm.DelConfigKV(ctx, "identity_builtin"); err != nil {
+			c.Fatalf("unable to reset the login limits: %v", err)
+		}
+		if got, want := globalBuiltinLoginLimiter.current(), newBuiltinLoginLimiter().limits; got != want {
+			c.Fatalf("after the reset the limits are %+v, want the defaults %+v", got, want)
 		}
 	}
-	set(kvs)
-	return func() { set("login_backoff=1s login_max_failures=10 login_lockout=15m") }
 }
 
 // newBuiltinUser adds a built-in user with the readwrite policy.

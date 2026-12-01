@@ -83,8 +83,7 @@ All "Recommended, accepted".
 4. **`cmd/builtin-login-limits.go`:** `globalBuiltinLoginLimiter`, which
    starts with the defaults, so that no login is unlimited before the
    configuration applies; `checkBuiltinSecret`, the one place that compares
-   a built-in secret: `Attempt`, constant-time compare, `Failed` or
-   `Succeeded`.
+   a built-in secret, inside `Limiter.Check` (see "Second review").
 5. **SFTP and FTP** call `checkBuiltinSecret` on every path listed above.
    Two SFTP details:
    - **Public keys do not count.** Without a trusted CA, the internal path
@@ -112,6 +111,13 @@ All "Recommended, accepted".
   with the usual authentication failure.
 - **Turn it off** with `login_max_failures=0 login_max_accounts_per_address=0
   login_max_failures_per_account=0`.
+- **`identity_ldap` and `identity_builtin`:** `login_backoff_factor`
+  refuses NaN, and a very large factor caps the wait at `login_lockout`
+  instead of turning the lockout off.
+- **Known issue, LDAP:** parallel logins of one LDAP account from one
+  address (STS, SFTP, FTP) can be refused while another of them is being
+  checked, with the usual failure; retrying succeeds. Fixed in the next
+  release. Built-in accounts are not affected.
 
 ## Alternatives rejected
 
@@ -211,6 +217,43 @@ both affect `identity_ldap` too, since `aursu.2`:
 - Not taken: writing the SFTP public-key check as
   `key != nil || pass == nil`. It is equivalent, and the current form
   mirrors the trusted-CA check just above it.
+
+## Second review (2026-12-01)
+
+A second review, checked against the code:
+
+- **Parallel logins with the right password were refused.** `Attempt`
+  reserves the wait at once (note 30), so that a parallel burst cannot
+  reach the check before the first failure counts; it refuses the
+  parallel logins of an honest client just the same until `Succeeded`.
+  Measured with 8 simultaneous logins of one account from one address:
+  4.15 % refused with an in-memory compare (built-in accounts), 87.5 %
+  with a 2 ms bind (LDAP, so since `aursu.2`). SFTP clients such as
+  rclone, lftp and sshfs open several connections at once.
+  - **Built-in accounts (this PR):** `Limiter.Check(account, addr,
+    verify)` runs the limits, the comparison and its result as one step
+    under the limiter's lock; the comparison takes well under a
+    microsecond. `TestLoginLimiterCheckConcurrent`: 0 of 16000 parallel
+    right-password logins refused (723 with the old sequence), and a
+    parallel burst of 8 wrong passwords reaches the comparison once.
+  - **LDAP: known issue, next release.** A bind is a network call and
+    cannot run under the lock. The fix will queue the attempts of one
+    account and address: a waiting attempt gets the result of the one in
+    flight, so the limits of note 30 stay as they are.
+- `user=ldap` returned the new `errSFTPServiceAccountRefused` for a
+  refused service account; it returns `errAuthentication` again, as
+  before this change (the text reaches the server log).
+- The lockout log line names the protocol: `SFTP login limits: …` or
+  `FTP login limits: …`.
+- The tests reset the subsystem with `DelConfigKV` (`mc admin config
+  reset`) and check that the defaults apply again; `comment=` is tested as
+  a valid key.
+- Not taken: passing `DefaultKVS` to `CheckValidKeys` (the method's second
+  argument is the deprecated keys; it already allows `comment` and checks
+  the environment); an `enable` key (the three `login_max_*` keys turn the
+  limits off, as documented); the claimed FTP gaps (both secret
+  comparisons in `checkFTPPassword` go through the limiter, the root user
+  included via `GetUser`, which is `CheckKey`).
 
 ## Found, not changed
 
