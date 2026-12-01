@@ -19,6 +19,7 @@ on:
       - Dockerfile.release
       - Dockerfile.release.dockerignore
       - .github/workflows/release-image.yml
+      - .github/workflows/release-binaries.yml
       - buildscripts/gen-ldflags.go
       - buildscripts/install-mc.sh
       - dockerscripts/**
@@ -128,3 +129,15 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
       latest: true
+
+  # minio-linux-amd64 and minio-linux-arm64 on the Release page
+  # (release-binaries.yml).
+  binaries:
+    name: Release binaries
+    needs: github-release
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write # upload Release assets
+    uses: ./.github/workflows/release-binaries.yml
+    with:
+      tag: ${{ github.ref_name }}

@@ -1,0 +1,229 @@
+name: Release binaries
+
+# Builds minio-linux-amd64 and minio-linux-arm64 of a release tag with the
+# "dist" stage of Dockerfile.release (the same build as the image's minio),
+# checks each on its own architecture, and attaches them with .sha256sum
+# files to the tag's GitHub Release. Called by release-image.yml after the GitHub Release
+# is created; run by hand for an older tag (the recipe is taken from the
+# ref the run is on, the source from the tag; the amd64 binary must equal the
+# tag's published image's minio). fork/notes/76-release-binaries.md.
+#
+# Assets of an existing Release are left alone when they are identical, and
+# the run fails when they differ, unless "replace" is set.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, RELEASE.<UTC time>.aursu.N
+        required: true
+        type: string
+      replace:
+        description: Replace assets that differ
+        required: false
+        type: boolean
+        default: false
+
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, RELEASE.<UTC time>.aursu.N
+        required: true
+        type: string
+      replace:
+        description: Replace assets that differ
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      # The recipe comes from the ref the workflow runs on (the tag itself
+      # when release-image.yml calls it), the source from the tag: a tag made
+      # before Dockerfile.release had the "dist" stage still gets binaries.
+      # The check against the published image below proves they are the
+      # release's own build.
+      # Dockerfile.release.dockerignore must sit next to the Dockerfile:
+      # it keeps .git in the context for the version stamp.
+      - name: Check out the recipe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: recipe
+          sparse-checkout: |
+            Dockerfile.release
+            Dockerfile.release.dockerignore
+          sparse-checkout-cone-mode: false
+
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: src
+
+      - name: Tag
+        id: tag
+        shell: bash
+        working-directory: src
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^RELEASE\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z\.aursu\.[0-9]+$ ]] ||
+            { echo "::error::tag $TAG is not RELEASE.<YYYY-MM-DDTHH-MM-SSZ>.aursu.<N>"; exit 1; }
+          echo "commit=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: src
+          file: recipe/Dockerfile.release
+          target: dist
+          platforms: linux/amd64
+          build-args: RELEASE=${{ inputs.tag }}
+          outputs: type=local,dest=dist
+          cache-from: type=gha,scope=release-image
+
+      # The checksum file names the binary "minio", as upstream's did: the
+      # documented install saves the download as minio.
+      - name: Check and checksum
+        shell: bash
+        working-directory: dist
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ steps.tag.outputs.commit }}
+        run: |
+          set -euo pipefail
+          file minio-linux-amd64 | grep -q 'ELF 64-bit LSB executable, x86-64.*statically linked'
+          file minio-linux-arm64 | grep -q 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
+          # minio names itself after its file; users save it as minio.
+          install -D -m 0755 minio-linux-amd64 "$RUNNER_TEMP/run/minio"
+          version="$("$RUNNER_TEMP/run/minio" --version | head -n 1)"
+          echo "$version"
+          [[ $version == "minio version $TAG (commit-id=$COMMIT)" ]] ||
+            { echo "::error::expected minio version $TAG (commit-id=$COMMIT)"; exit 1; }
+          for bin in minio-linux-amd64 minio-linux-arm64; do
+            sha256sum "$bin" | awk '{ print $1 "  minio" }' >"$bin.sha256sum"
+            cat "$bin.sha256sum"
+          done
+
+      # The amd64 binary must be the minio the release image ships, byte for byte.
+      - name: Same as the release image
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          docker pull -q "ghcr.io/aursu/minio:$TAG" >/dev/null
+          id="$(docker create "ghcr.io/aursu/minio:$TAG")"
+          docker cp "$id:/usr/bin/minio" "$RUNNER_TEMP/image-minio"
+          docker rm "$id" >/dev/null
+          sha256sum "$RUNNER_TEMP/image-minio" dist/minio-linux-amd64
+          cmp "$RUNNER_TEMP/image-minio" dist/minio-linux-amd64 ||
+            { echo "::error::minio-linux-amd64 differs from /usr/bin/minio of ghcr.io/aursu/minio:$TAG"; exit 1; }
+
+      - name: Keep for the next jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+
+  check-arm64:
+    name: Check on arm64
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - name: Fetch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Version stamp
+        shell: bash
+        working-directory: dist
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          set -euo pipefail
+          # minio names itself after its file; users save it as minio.
+          install -D -m 0755 minio-linux-arm64 "$RUNNER_TEMP/run/minio"
+          version="$("$RUNNER_TEMP/run/minio" --version | head -n 1)"
+          echo "$version"
+          [[ $version == "minio version $TAG (commit-id=$COMMIT)" ]] ||
+            { echo "::error::expected minio version $TAG (commit-id=$COMMIT)"; exit 1; }
+
+  attach:
+    name: Attach to the GitHub Release
+    needs: [build, check-arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # upload Release assets
+    steps:
+      - name: Fetch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Upload
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPLACE: ${{ inputs.replace }}
+        run: |
+          set -euo pipefail
+          assets=(minio-linux-amd64 minio-linux-amd64.sha256sum minio-linux-arm64 minio-linux-arm64.sha256sum)
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null ||
+            { echo "::error::no GitHub Release $TAG"; exit 1; }
+          existing="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          upload=()
+          for asset in "${assets[@]}"; do
+            if grep -qxF "$asset" <<<"$existing"; then
+              gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$RUNNER_TEMP/$asset" --clobber
+              if cmp -s "$asset" "$RUNNER_TEMP/$asset"; then
+                echo "$asset: attached, identical"
+                continue
+              fi
+              [[ $REPLACE == true ]] ||
+                { echo "::error::$asset is attached and differs; run with replace to overwrite"; exit 1; }
+            fi
+            upload+=("$asset")
+          done
+          if ((${#upload[@]})); then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${upload[@]}"
+            echo "uploaded: ${upload[*]}"
+          fi
+
+      # What a user downloads, by the Release's own URL.
+      - name: Check the download
+        shell: bash
+        working-directory: dist
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/get"
+          for arch in amd64 arm64; do
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/minio-linux-$arch"
+            curl -fsSL -o "$RUNNER_TEMP/get/minio" "$url"
+            curl -fsSL -o "$RUNNER_TEMP/get/minio.sha256sum" "$url.sha256sum"
+            (cd "$RUNNER_TEMP/get" && sha256sum -c minio.sha256sum)
+            cmp "$RUNNER_TEMP/get/minio" "minio-linux-$arch"
+          done
