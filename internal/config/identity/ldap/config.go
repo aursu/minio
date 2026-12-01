@@ -21,16 +21,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"fmt"
-	"math"
 	"net"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/minio/madmin-go/v3"
 	"github.com/minio/minio/internal/config"
 	"github.com/minio/minio/internal/crypto"
+	"github.com/minio/minio/internal/loginlimit"
 	"github.com/minio/pkg/v3/ldap"
 )
 
@@ -52,7 +50,7 @@ type Config struct {
 
 	// limiter enforces the login limits. It is shared by clones, so that a
 	// clone counts the same failures.
-	limiter *loginLimiter
+	limiter *loginlimit.Limiter
 }
 
 // Enabled returns if LDAP is enabled.
@@ -89,15 +87,15 @@ const (
 	ServerInsecure     = "server_insecure"
 	ServerStartTLS     = "server_starttls"
 	LoginFailureDelay  = "login_failure_delay"
-	LoginBackoff       = "login_backoff"
-	LoginBackoffFactor = "login_backoff_factor"
-	LoginMaxFailures   = "login_max_failures"
-	LoginLockout       = "login_lockout"
+	LoginBackoff       = loginlimit.KeyBackoff
+	LoginBackoffFactor = loginlimit.KeyBackoffFactor
+	LoginMaxFailures   = loginlimit.KeyMaxFailures
+	LoginLockout       = loginlimit.KeyLockout
 
-	LoginMaxAccountsPerAddress = "login_max_accounts_per_address"
-	LoginAddressLockout        = "login_address_lockout"
-	LoginMaxFailuresPerAccount = "login_max_failures_per_account"
-	LoginAccountWindow         = "login_account_window"
+	LoginMaxAccountsPerAddress = loginlimit.KeyMaxAccountsPerAddress
+	LoginAddressLockout        = loginlimit.KeyAddressLockout
+	LoginMaxFailuresPerAccount = loginlimit.KeyMaxFailuresPerAccount
+	LoginAccountWindow         = loginlimit.KeyAccountWindow
 
 	EnvServerAddr         = "MINIO_IDENTITY_LDAP_SERVER_ADDR"
 	EnvSRVRecordName      = "MINIO_IDENTITY_LDAP_SRV_RECORD_NAME"
@@ -124,7 +122,7 @@ var removedKeys = []string{
 
 // DefaultKVS - default config for LDAP config
 var (
-	DefaultKVS = config.KVS{
+	DefaultKVS = append(config.KVS{
 		config.KV{
 			Key:   config.Enable,
 			Value: "",
@@ -181,39 +179,7 @@ var (
 			Key:   LoginFailureDelay,
 			Value: "1s",
 		},
-		config.KV{
-			Key:   LoginBackoff,
-			Value: "1s",
-		},
-		config.KV{
-			Key:   LoginBackoffFactor,
-			Value: "2",
-		},
-		config.KV{
-			Key:   LoginMaxFailures,
-			Value: "10",
-		},
-		config.KV{
-			Key:   LoginLockout,
-			Value: "15m",
-		},
-		config.KV{
-			Key:   LoginMaxAccountsPerAddress,
-			Value: "10",
-		},
-		config.KV{
-			Key:   LoginAddressLockout,
-			Value: "15m",
-		},
-		config.KV{
-			Key:   LoginMaxFailuresPerAccount,
-			Value: "100",
-		},
-		config.KV{
-			Key:   LoginAccountWindow,
-			Value: "15m",
-		},
-	}
+	}, loginlimit.DefaultKVS...)
 )
 
 // Enabled returns if LDAP config is enabled.
@@ -401,51 +367,15 @@ func (l *Config) lookupLoginLimits(getCfgVal func(string) string) error {
 		}
 		return DefaultKVS.Get(key)
 	}
-	duration := func(key string) (time.Duration, error) {
-		d, err := time.ParseDuration(value(key))
-		if err != nil || d < 0 {
-			return 0, fmt.Errorf("invalid %s %q: expecting a duration of zero or more, e.g. \"1s\"", key, value(key))
-		}
-		return d, nil
-	}
 
-	var limits LoginLimits
 	var err error
-	if l.loginFailureDelay, err = duration(LoginFailureDelay); err != nil {
+	if l.loginFailureDelay, err = loginlimit.ParseDuration(LoginFailureDelay, value(LoginFailureDelay)); err != nil {
 		return err
 	}
-	if limits.Backoff, err = duration(LoginBackoff); err != nil {
+	limits, err := loginlimit.Parse(value)
+	if err != nil {
 		return err
 	}
-	if limits.Lockout, err = duration(LoginLockout); err != nil {
-		return err
-	}
-	if limits.BackoffFactor, err = strconv.ParseFloat(value(LoginBackoffFactor), 64); err != nil ||
-		limits.BackoffFactor < 1 || math.IsInf(limits.BackoffFactor, 0) {
-		return fmt.Errorf("invalid %s %q: expecting a number of 1 or more", LoginBackoffFactor, value(LoginBackoffFactor))
-	}
-	count := func(key string) (int, error) {
-		n, err := strconv.Atoi(value(key))
-		if err != nil || n < 0 {
-			return 0, fmt.Errorf("invalid %s %q: expecting a whole number of 0 (no limit) or more", key, value(key))
-		}
-		return n, nil
-	}
-	if limits.MaxFailures, err = count(LoginMaxFailures); err != nil {
-		return err
-	}
-	if limits.MaxAccountsPerAddress, err = count(LoginMaxAccountsPerAddress); err != nil {
-		return err
-	}
-	if limits.AddressLockout, err = duration(LoginAddressLockout); err != nil {
-		return err
-	}
-	if limits.MaxFailuresPerAccount, err = count(LoginMaxFailuresPerAccount); err != nil {
-		return err
-	}
-	if limits.AccountWindow, err = duration(LoginAccountWindow); err != nil {
-		return err
-	}
-	l.limiter = newLoginLimiter(limits)
+	l.limiter = loginlimit.New(limits)
 	return nil
 }

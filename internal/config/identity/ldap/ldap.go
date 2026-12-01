@@ -305,7 +305,7 @@ func (l *Config) bind(username, password, clientAddr string) (*xldap.DNSearchRes
 	// Only a known account has a password to guess, so the limits count
 	// per account, after the lookup.
 	account := lookupResult.NormDN
-	if ok, wait := l.limiter.attempt(account, clientAddr); !ok {
+	if ok, wait := l.limiter.Attempt(account, clientAddr); !ok {
 		return nil, nil, &LoginError{fmt.Errorf("%w: %s from %s, retry in %v", errLoginRefused, account, clientAddr, wait.Round(time.Second))}
 	}
 
@@ -314,13 +314,13 @@ func (l *Config) bind(username, password, clientAddr string) (*xldap.DNSearchRes
 	if err != nil {
 		cause := fmt.Errorf("LDAP auth failed for DN %s: %w", lookupResult.ActualDN, err)
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
-			if lockout := l.limiter.failed(account, clientAddr); lockout != "" {
+			if lockout := l.limiter.Failed(account, clientAddr); lockout != "" {
 				cause = fmt.Errorf("%w: %s: %w", errLockoutStarted, lockout, cause)
 			}
 		}
 		return nil, nil, &LoginError{cause}
 	}
-	l.limiter.succeeded(account, clientAddr)
+	l.limiter.Succeeded(account, clientAddr)
 
 	// Bind to the lookup user account again to perform group search.
 	if err = l.LDAP.LookupBind(conn); err != nil {
