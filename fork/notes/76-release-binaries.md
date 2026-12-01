@@ -11,6 +11,7 @@ checksum files:
 |---|---|
 | `minio-linux-amd64`, `minio-linux-arm64` | static Linux builds (`CGO_ENABLED=0`, `-tags kqueue`, `-trimpath`, the image's ldflags and version stamp) |
 | `minio-linux-<arch>.sha256sum` | `<sha256>  minio`, the format of upstream's `dl.min.io` files: the documented install saves the download as `minio` |
+| `minio-linux-<arch>.minisig` | minisign signature with the fork's release key (ID `2E3AFDFB5DE980EF`), which `mc admin update` checks (note 78) |
 
 They are what `https://github.com/aursu/minio/releases/latest/download/<asset>`
 returns, which the download page (`https://aursu.github.io/downloads/minio/`)
@@ -32,10 +33,13 @@ and the installation documentation link to.
   - *Same as the release image*: `minio-linux-amd64` must be byte-identical
     to `/usr/bin/minio` of `ghcr.io/aursu/minio:<tag>`.
   - *Check on arm64* (`ubuntu-24.04-arm`): the arm64 binary's version line.
-  - *Attach*: uploads the four assets; an asset already attached is left
+  - *Sign*: after that comparison, both binaries are signed with minisign
+    (secret `MINISIGN_SECRET_KEY`; the caller passes `secrets: inherit`) and
+    each signature is checked against the public key in the workflow.
+  - *Attach*: uploads the six assets; an asset already attached is left
     alone when identical, and the run fails when it differs unless
     `replace` is set; then downloads each by its Release URL and checks it
-    with `sha256sum -c`.
+    with `sha256sum -c` and `minisign -V`.
 - **`release-image.yml`**: a tag push calls `release-binaries.yml` after the
   GitHub Release is created; a pull request that changes it runs the image
   build and checks.

@@ -38,6 +38,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # The release signing key's public half (minisign key ID 2E3AFDFB5DE980EF);
+  # the server verifies updates with it (cmd/update.go, defaultMinisignPubkey).
+  MINISIGN_PUBLIC_KEY: RWTvgOld+/06Lrk1N2l2Xl/dlFuXqfNFB94zvnrREww9vLNQix3OIt16
+
 jobs:
   build:
     name: Build
@@ -132,6 +137,27 @@ jobs:
           cmp "$RUNNER_TEMP/image-minio" dist/minio-linux-amd64 ||
             { echo "::error::minio-linux-amd64 differs from /usr/bin/minio of ghcr.io/aursu/minio:$TAG"; exit 1; }
 
+      # minio-linux-<arch>.minisig: the signature mc admin update checks
+      # (aursu/minio note 78). Signed only after the comparison above.
+      - name: Sign
+        shell: bash
+        working-directory: dist
+        env:
+          TAG: ${{ inputs.tag }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -n $MINISIGN_SECRET_KEY ]] ||
+            { echo "::error::secret MINISIGN_SECRET_KEY is not set"; exit 1; }
+          sudo apt-get install -y -q --no-install-recommends minisign >/dev/null
+          key="$RUNNER_TEMP/minisign.key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$MINISIGN_SECRET_KEY" >"$key")
+          for bin in minio-linux-amd64 minio-linux-arm64; do
+            minisign -S -s "$key" -m "$bin" -x "$bin.minisig" -t "$bin $TAG"
+            minisign -V -P "$MINISIGN_PUBLIC_KEY" -m "$bin" -x "$bin.minisig"
+          done
+
       - name: Keep for the next jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -189,7 +215,8 @@ jobs:
           REPLACE: ${{ inputs.replace }}
         run: |
           set -euo pipefail
-          assets=(minio-linux-amd64 minio-linux-amd64.sha256sum minio-linux-arm64 minio-linux-arm64.sha256sum)
+          assets=(minio-linux-amd64 minio-linux-amd64.sha256sum minio-linux-amd64.minisig
+                  minio-linux-arm64 minio-linux-arm64.sha256sum minio-linux-arm64.minisig)
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null ||
             { echo "::error::no GitHub Release $TAG"; exit 1; }
           existing="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
@@ -220,10 +247,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/get"
+          sudo apt-get install -y -q --no-install-recommends minisign >/dev/null
           for arch in amd64 arm64; do
             url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/minio-linux-$arch"
             curl -fsSL -o "$RUNNER_TEMP/get/minio" "$url"
             curl -fsSL -o "$RUNNER_TEMP/get/minio.sha256sum" "$url.sha256sum"
             (cd "$RUNNER_TEMP/get" && sha256sum -c minio.sha256sum)
+            curl -fsSL -o "$RUNNER_TEMP/get/minio.minisig" "$url.minisig"
+            minisign -V -P "$MINISIGN_PUBLIC_KEY" -m "$RUNNER_TEMP/get/minio" -x "$RUNNER_TEMP/get/minio.minisig"
             cmp "$RUNNER_TEMP/get/minio" "minio-linux-$arch"
           done

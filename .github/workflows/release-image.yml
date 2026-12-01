@@ -141,3 +141,4 @@ jobs:
     uses: ./.github/workflows/release-binaries.yml
     with:
       tag: ${{ github.ref_name }}
+    secrets: inherit # MINISIGN_SECRET_KEY
