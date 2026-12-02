@@ -247,10 +247,10 @@ A second review, checked against the code:
     microsecond. `TestLoginLimiterCheckConcurrent`: 0 of 16000 parallel
     right-password logins refused (723 with the old sequence), and a
     parallel burst of 8 wrong passwords reaches the comparison once.
-  - **LDAP: known issue, next release.** A bind is a network call and
-    cannot run under the lock. The fix will queue the attempts of one
-    account and address: a waiting attempt gets the result of the one in
-    flight, so the limits of note 30 stay as they are.
+  - **LDAP: fixed separately, in the same release (note 83).** A bind is
+    a network call and cannot run under the lock. Note 83 queues the
+    attempts of one account and address: a waiting attempt gets the result
+    of the one in flight, so the limits of note 30 stay as they are.
 - `user=ldap` returned the new `errSFTPServiceAccountRefused` for a
   refused service account; it returns `errAuthentication` again, as
   before this change (the text reaches the server log).

@@ -2,9 +2,11 @@
 
 Date: 2026-12-02.
 
-For aursu.9. The known issue of aursu.8 (note 82, "Second review"):
+For aursu.8, after #124 (note 82), whose second review found it:
 parallel logins of one LDAP account from one address were refused while
-another of them was being checked. Stacked on #124 (note 82).
+another of them was being checked. Planned for aursu.9 at first, moved
+into aursu.8 (Alexander, 2026-12-02) so that the release ships the login
+limits without this issue.
 
 ## Why
 
@@ -80,7 +82,7 @@ the guesses a day with the defaults.
 
 - **LDAP: parallel logins of one account from one address no longer fail.**
   They wait for the login in progress, up to `login_max_waiting` (16) for
-  at most `login_max_wait` (5s). The known issue of aursu.8 is fixed.
+  at most `login_max_wait` (5s). aursu.7 refused them.
 - New `identity_ldap` keys `login_max_waiting`, `login_max_wait`;
   `login_max_waiting=0` restores the old refusal.
 
