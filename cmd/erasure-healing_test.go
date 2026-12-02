@@ -1767,3 +1767,104 @@ func TestHealLastDataShard(t *testing.T) {
 		})
 	}
 }
+
+// A dangling object is purged only by a heal that may remove (opts.Remove)
+// and is not a dry run. Both places healObject purges from are covered: a
+// metadata quorum failure (xl.meta missing on more drives than parity) and
+// a part that lost its quorum (part.1 missing on more drives than parity).
+func TestHealObjectDanglingHonoursRemove(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		damage  string // "meta" or "part"
+		opts    madmin.HealOpts
+		removed bool
+	}{
+		{"meta, no remove", "meta", madmin.HealOpts{}, false},
+		{"meta, dry run with remove", "meta", madmin.HealOpts{Remove: true, DryRun: true}, false},
+		{"meta, remove", "meta", madmin.HealOpts{Remove: true}, true},
+		{"part, no remove", "part", madmin.HealOpts{}, false},
+		{"part, remove", "part", madmin.HealOpts{Remove: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testHealObjectDanglingHonoursRemove(t, tc.damage, tc.opts, tc.removed)
+		})
+	}
+}
+
+func testHealObjectDanglingHonoursRemove(t *testing.T, damage string, opts madmin.HealOpts, removed bool) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	resetGlobalHealState()
+	defer resetGlobalHealState()
+
+	saveSC := globalStorageClass
+	defer func() { globalStorageClass.Update(saveSC) }()
+	globalStorageClass.Update(storageclass.Config{Standard: storageclass.StorageClass{Parity: 4}})
+
+	fsDirs, err := getRandomDisks(16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer removeRoots(fsDirs)
+
+	objLayer, _, err := initObjectLayer(ctx, mustGetPoolEndpoints(0, fsDirs...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setObjectLayer(objLayer)
+
+	bucket := getRandomBucketName()
+	object := getRandomObjectName()
+	if err = objLayer.MakeBucket(ctx, bucket, MakeBucketOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// Large enough that the parts are files, not inline data.
+	data := bytes.Repeat([]byte("a"), 4*humanize.MiByte)
+	if _, err = objLayer.PutObject(ctx, bucket, object, mustGetPutObjReader(t, bytes.NewReader(data), int64(len(data)), "", ""), ObjectOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Damage 5 of 16 drives, one more than the parity.
+	for _, dir := range fsDirs[:5] {
+		objDir := path.Join(dir, bucket, object)
+		switch damage {
+		case "meta":
+			if err = os.Remove(path.Join(objDir, xlStorageFormatFile)); err != nil {
+				t.Fatal(err)
+			}
+		case "part":
+			entries, err := os.ReadDir(objDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if e.IsDir() {
+					if err = os.Remove(path.Join(objDir, e.Name(), "part.1")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+	}
+
+	opts.ScanMode = madmin.HealDeepScan
+	_, healErr := objLayer.HealObject(ctx, bucket, object, "", opts)
+
+	// The drives that were not damaged still hold xl.meta unless the heal
+	// purged the object.
+	left := 0
+	for _, dir := range fsDirs[5:] {
+		if _, err := os.Stat(path.Join(dir, bucket, object, xlStorageFormatFile)); err == nil {
+			left++
+		}
+	}
+	switch {
+	case removed && left != 0:
+		t.Fatalf("heal %+v: xl.meta left on %d drives, want the object purged (heal error %v)", opts, left, healErr)
+	case !removed && left != 11:
+		t.Fatalf("heal %+v: xl.meta left on %d of 11 drives, want the object kept (heal error %v)", opts, left, healErr)
+	case !removed && healErr == nil:
+		t.Fatalf("heal %+v: no error for an object it can neither heal nor purge", opts)
+	}
+}
