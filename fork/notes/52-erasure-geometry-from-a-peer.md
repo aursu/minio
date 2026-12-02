@@ -158,7 +158,7 @@ process with the divide by zero.
 
 - Allocations sized from peer-declared lengths in the storage RPC
   handlers (`AppendFile`, `DeleteVersions`, `ReadFile`; pgsty
-  `b6f70ab0`): a separate defect class.
+  `b6f70ab0`): a separate defect class. **Fixed in note 85 (2026-12-02).**
 - `recover` on unprotected goroutines (above).
 - Plan 04 phase 4 said "cherry-pick the best public fix"; corrected in
   this PR (since 2026-11-24 the forks are a checklist).
