@@ -21,8 +21,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
+	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/minio/madmin-go/v3"
@@ -87,6 +90,8 @@ const (
 	ServerInsecure     = "server_insecure"
 	ServerStartTLS     = "server_starttls"
 	LoginFailureDelay  = "login_failure_delay"
+	LoginMaxWaiting    = "login_max_waiting"
+	LoginMaxWait       = "login_max_wait"
 	LoginBackoff       = loginlimit.KeyBackoff
 	LoginBackoffFactor = loginlimit.KeyBackoffFactor
 	LoginMaxFailures   = loginlimit.KeyMaxFailures
@@ -122,7 +127,7 @@ var removedKeys = []string{
 
 // DefaultKVS - default config for LDAP config
 var (
-	DefaultKVS = append(config.KVS{
+	DefaultKVS = slices.Concat(config.KVS{
 		config.KV{
 			Key:   config.Enable,
 			Value: "",
@@ -179,7 +184,16 @@ var (
 			Key:   LoginFailureDelay,
 			Value: "1s",
 		},
-	}, loginlimit.DefaultKVS...)
+	}, loginlimit.DefaultKVS, config.KVS{
+		config.KV{
+			Key:   LoginMaxWaiting,
+			Value: "16",
+		},
+		config.KV{
+			Key:   LoginMaxWait,
+			Value: "5s",
+		},
+	})
 )
 
 // Enabled returns if LDAP config is enabled.
@@ -374,6 +388,12 @@ func (l *Config) lookupLoginLimits(getCfgVal func(string) string) error {
 	}
 	limits, err := loginlimit.Parse(value)
 	if err != nil {
+		return err
+	}
+	if limits.MaxWaiting, err = strconv.Atoi(value(LoginMaxWaiting)); err != nil || limits.MaxWaiting < 0 {
+		return fmt.Errorf("invalid %s %q: expecting a whole number of 0 (no waiting) or more", LoginMaxWaiting, value(LoginMaxWaiting))
+	}
+	if limits.MaxWait, err = loginlimit.ParseDuration(LoginMaxWait, value(LoginMaxWait)); err != nil {
 		return err
 	}
 	l.limiter = loginlimit.New(limits)

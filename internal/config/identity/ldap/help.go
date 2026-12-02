@@ -115,6 +115,18 @@ var (
 		},
 	}, loginlimit.Help, config.HelpKVS{
 		config.HelpKV{
+			Key:         LoginMaxWaiting,
+			Description: `attempts of one account from one client address that wait for the result of the attempt in progress, instead of being refused; parallel logins of one client then all go through. 0 refuses them at once` + defaultHelpPostfix(LoginMaxWaiting),
+			Optional:    true,
+			Type:        "number",
+		},
+		config.HelpKV{
+			Key:         LoginMaxWait,
+			Description: `how long such an attempt waits at most before it is refused` + defaultHelpPostfix(LoginMaxWait),
+			Optional:    true,
+			Type:        "duration",
+		},
+		config.HelpKV{
 			Key:         config.Comment,
 			Description: config.DefaultComment,
 			Optional:    true,
