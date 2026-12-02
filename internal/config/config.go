@@ -124,6 +124,10 @@ const (
 	BrowserSubSys        = madmin.BrowserSubSys
 	ILMSubSys            = madmin.ILMSubsys
 
+	// IdentityBuiltinSubSys limits password guessing against the accounts MinIO
+	// keeps itself. It is this fork's own, so madmin-go does not list it.
+	IdentityBuiltinSubSys = "identity_builtin"
+
 	// Add new constants here (similar to above) if you add new fields to config.
 )
 
@@ -174,8 +178,9 @@ var LoggerSubSystems = set.CreateStringSet(
 	AuditKafkaSubSys,
 )
 
-// SubSystems - all supported sub-systems
-var SubSystems = madmin.SubSystems
+// SubSystems - all supported sub-systems: madmin-go's, and this fork's own.
+// A new set, so that madmin-go's stays as it is.
+var SubSystems = madmin.SubSystems.Union(set.CreateStringSet(IdentityBuiltinSubSys))
 
 // SubSystemsDynamic - all sub-systems that have dynamic config.
 var SubSystemsDynamic = set.CreateStringSet(
@@ -193,6 +198,7 @@ var SubSystemsDynamic = set.CreateStringSet(
 	ILMSubSys,
 	BatchSubSys,
 	BrowserSubSys,
+	IdentityBuiltinSubSys,
 )
 
 // SubSystemsSingleTargets - subsystems which only support single target.
@@ -216,6 +222,7 @@ var SubSystemsSingleTargets = set.CreateStringSet(
 	ILMSubSys,
 	BatchSubSys,
 	BrowserSubSys,
+	IdentityBuiltinSubSys,
 )
 
 // Constant separators
@@ -1163,7 +1170,8 @@ func getEnvVarName(subSys, target, param string) string {
 		Default, target)
 }
 
-var resolvableSubsystems = set.CreateStringSet(IdentityOpenIDSubSys, IdentityLDAPSubSys, PolicyPluginSubSys)
+var resolvableSubsystems = set.CreateStringSet(IdentityOpenIDSubSys, IdentityLDAPSubSys, PolicyPluginSubSys,
+	IdentityBuiltinSubSys)
 
 // ValueSource represents the source of a config parameter value.
 type ValueSource uint8

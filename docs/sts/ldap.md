@@ -49,12 +49,12 @@ MINIO_IDENTITY_LDAP_SERVER_STARTTLS         (on|off)    use StartTLS connection 
 MINIO_IDENTITY_LDAP_LOGIN_FAILURE_DELAY     (duration)  least time a failed login takes, so that an unknown user and a wrong password cannot be told apart by timing; set it above the slowest normal LDAP lookup and bind (default: '1s')
 MINIO_IDENTITY_LDAP_LOGIN_BACKOFF           (duration)  wait after a failed login before the same account may try again from the same client address (default: '1s')
 MINIO_IDENTITY_LDAP_LOGIN_BACKOFF_FACTOR    (number)    factor the wait grows by after every further failure in a row; 1 keeps it at login_backoff (default: '2')
-MINIO_IDENTITY_LDAP_LOGIN_MAX_FAILURES      (number)    failed logins in a row that lock the account out for that client address; 0 turns the login limits off (default: '10')
-MINIO_IDENTITY_LDAP_LOGIN_LOCKOUT           (duration)  how long a lockout lasts; failures are also forgotten this long after the last wait ended (default: '15m')
+MINIO_IDENTITY_LDAP_LOGIN_MAX_FAILURES      (number)    failed logins in a row that lock the account out for that client address; 0 turns this limit off (default: '10')
+MINIO_IDENTITY_LDAP_LOGIN_LOCKOUT           (duration)  how long a lockout lasts; failures are also forgotten this long after the last wait ended; 0s forgets the failures at once, which turns this limit off in effect (default: '15m')
 MINIO_IDENTITY_LDAP_LOGIN_MAX_ACCOUNTS_PER_ADDRESS (number) different accounts that may fail from one client address within login_address_lockout before the address is locked out for every account; 0 turns this limit off (default: '10')
-MINIO_IDENTITY_LDAP_LOGIN_ADDRESS_LOCKOUT   (duration)  how long an address lockout lasts, and how long a failed account counts against its address (default: '15m')
+MINIO_IDENTITY_LDAP_LOGIN_ADDRESS_LOCKOUT   (duration)  how long an address lockout lasts, and how long a failed account counts against its address; 0s forgets the failures at once, which turns this limit off in effect (default: '15m')
 MINIO_IDENTITY_LDAP_LOGIN_MAX_FAILURES_PER_ACCOUNT (number) failed logins of one account, from any client addresses, within login_account_window that lock the account out for every address for login_account_window; 0 turns this limit off (default: '100')
-MINIO_IDENTITY_LDAP_LOGIN_ACCOUNT_WINDOW    (duration)  the window login_max_failures_per_account counts in, and how long the account lockout lasts (default: '15m')
+MINIO_IDENTITY_LDAP_LOGIN_ACCOUNT_WINDOW    (duration)  the window login_max_failures_per_account counts in, and how long the account lockout lasts; 0s forgets the failures at once, which turns this limit off in effect (default: '15m')
 MINIO_IDENTITY_LDAP_COMMENT                 (sentence)  optionally add a comment to this setting
 ```
 
@@ -280,6 +280,7 @@ Password guessing is limited per account and client address. After a failed logi
 - Only known accounts are counted; an unknown user has no password to guess.
 - Anyone who knows a user name can lock that user out for their own address only; other addresses are not affected.
 - The limits are kept in memory on each server: a restart or a change of the LDAP configuration forgets them, and each server of a cluster counts on its own.
+- Service accounts, LDAP users' included, have their own limits on SFTP and FTP, in `identity_builtin` (see [Login limits for built-in accounts](../ftp/README.md#login-limits-for-built-in-accounts)).
 
 A failed login gets one answer, whatever the cause (an unknown user, a wrong password, a refused bind): `InvalidParameterValue` with the message `LDAP authentication failed: user not found or invalid password`, after at least `login_failure_delay`. The server does not tell which users exist. Causes other than an unknown user or a wrong password, such as an ambiguous user or a lost connection to the LDAP server, are written to the server log as warnings.
 

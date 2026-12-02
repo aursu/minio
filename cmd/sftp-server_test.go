@@ -30,7 +30,8 @@ import (
 )
 
 type MockConnMeta struct {
-	username string
+	username   string
+	remoteAddr net.Addr // nil unless the test needs a client address
 }
 
 func (m *MockConnMeta) User() string {
@@ -50,7 +51,7 @@ func (m *MockConnMeta) ServerVersion() []byte {
 }
 
 func (m *MockConnMeta) RemoteAddr() net.Addr {
-	return nil
+	return m.remoteAddr
 }
 
 func (m *MockConnMeta) LocalAddr() net.Addr {
@@ -59,6 +60,11 @@ func (m *MockConnMeta) LocalAddr() net.Addr {
 
 func newSSHConnMock(username string) ssh.ConnMetadata {
 	return &MockConnMeta{username: username}
+}
+
+// newSSHConnMockFrom is a connection of username from the client address ip.
+func newSSHConnMockFrom(username, ip string) ssh.ConnMetadata {
+	return &MockConnMeta{username: username, remoteAddr: &net.TCPAddr{IP: net.ParseIP(ip), Port: 50022}}
 }
 
 func TestSFTPAuthentication(t *testing.T) {
@@ -70,6 +76,7 @@ func TestSFTPAuthentication(t *testing.T) {
 				suite := testCase
 
 				suite.SetUpSuite(c)
+				defer suite.TearDownSuite(c) // also when a test skips or fails
 
 				suite.SFTPServiceAccountLogin(c)
 				suite.SFTPInvalidServiceAccountPassword(c)
@@ -92,8 +99,6 @@ func TestSFTPAuthentication(t *testing.T) {
 				suite.SFTPPublicKeyAuthentication(c)
 				suite.SFTPFailedPublicKeyAuthenticationInvalidKey(c)
 				suite.SFTPPublicKeyAuthNoPubKey(c)
-
-				suite.TearDownSuite(c)
 			},
 		)
 	}

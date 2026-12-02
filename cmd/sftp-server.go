@@ -58,6 +58,11 @@ var (
 	errSFTPPublicKeyBadFormat = errors.New("the public key provided could not be parsed")
 	errSFTPUserHasNoPolicies  = errors.New("no policies present on this account")
 	errSFTPLDAPNotEnabled     = errors.New("ldap authentication is not enabled")
+
+	// errSFTPServiceAccountRefused is a service account's secret refused on
+	// the LDAP path; the internal path would only check the same secret
+	// again. It is still errAuthentication to callers.
+	errSFTPServiceAccountRefused = fmt.Errorf("service account login refused: %w", errAuthentication)
 )
 
 // if the sftp parameter --trusted-user-ca-key is set, then
@@ -140,7 +145,13 @@ func authenticateSSHConnection(c ssh.ConnMetadata, key ssh.PublicKey, pass []byt
 		if !globalIAMSys.LDAPConfig.Enabled() {
 			return nil, errSFTPLDAPNotEnabled
 		}
-		return processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()))
+		perms, err := processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()))
+		if errors.Is(err, errSFTPServiceAccountRefused) {
+			// The same error as for every other refusal, in the server
+			// log too.
+			return nil, errAuthentication
+		}
+		return perms, err
 	}
 
 	user, found = strings.CutSuffix(c.User(), "=svc")
@@ -149,9 +160,14 @@ func authenticateSSHConnection(c ssh.ConnMetadata, key ssh.PublicKey, pass []byt
 	}
 
 	if globalIAMSys.LDAPConfig.Enabled() {
-		perms, _ := processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()))
+		perms, err := processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()))
 		if perms != nil {
 			return perms, nil
+		}
+		// Checking the same secret on the internal path would count one
+		// wrong password twice against the login limits.
+		if errors.Is(err, errSFTPServiceAccountRefused) {
+			return nil, errAuthentication
 		}
 	}
 
@@ -171,7 +187,13 @@ internalAuth:
 		if ui.Credentials.IsTemp() {
 			return nil, errAuthentication
 		}
-		if subtle.ConstantTimeCompare([]byte(ui.Credentials.SecretKey), pass) != 1 {
+		// A public key without a trusted CA is not a password guess, so it
+		// does not count against the login limits: clients offer their keys
+		// before they ask for a password.
+		if pass == nil {
+			return nil, errAuthentication
+		}
+		if !checkBuiltinSecret(context.Background(), "SFTP", ui.Credentials, pass, remoteHost(c.RemoteAddr())) {
 			return nil, errAuthentication
 		}
 	}
@@ -201,8 +223,8 @@ func processLDAPAuthentication(key ssh.PublicKey, pass []byte, user, clientAddr 
 	if pass != nil {
 		sa, _, err := globalIAMSys.getServiceAccount(context.Background(), user)
 		if err == nil {
-			if subtle.ConstantTimeCompare([]byte(sa.Credentials.SecretKey), pass) != 1 {
-				return nil, errAuthentication
+			if !checkBuiltinSecret(context.Background(), "SFTP", sa.Credentials, pass, clientAddr) {
+				return nil, errSFTPServiceAccountRefused
 			}
 
 			return &ssh.Permissions{

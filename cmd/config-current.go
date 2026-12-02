@@ -37,6 +37,7 @@ import (
 	"github.com/minio/minio/internal/config/drive"
 	"github.com/minio/minio/internal/config/etcd"
 	"github.com/minio/minio/internal/config/heal"
+	"github.com/minio/minio/internal/config/identity/builtin"
 	xldap "github.com/minio/minio/internal/config/identity/ldap"
 	"github.com/minio/minio/internal/config/identity/openid"
 	idplugin "github.com/minio/minio/internal/config/identity/plugin"
@@ -57,27 +58,28 @@ import (
 
 func initHelp() {
 	kvs := map[string]config.KVS{
-		config.EtcdSubSys:           etcd.DefaultKVS,
-		config.CompressionSubSys:    compress.DefaultKVS,
-		config.IdentityLDAPSubSys:   xldap.DefaultKVS,
-		config.IdentityOpenIDSubSys: openid.DefaultKVS,
-		config.IdentityTLSSubSys:    xtls.DefaultKVS,
-		config.IdentityPluginSubSys: idplugin.DefaultKVS,
-		config.PolicyOPASubSys:      opa.DefaultKVS,
-		config.PolicyPluginSubSys:   polplugin.DefaultKVS,
-		config.SiteSubSys:           config.DefaultSiteKVS,
-		config.RegionSubSys:         config.DefaultRegionKVS,
-		config.APISubSys:            api.DefaultKVS,
-		config.LoggerWebhookSubSys:  logger.DefaultLoggerWebhookKVS,
-		config.AuditWebhookSubSys:   logger.DefaultAuditWebhookKVS,
-		config.AuditKafkaSubSys:     logger.DefaultAuditKafkaKVS,
-		config.ScannerSubSys:        scanner.DefaultKVS,
-		config.SubnetSubSys:         subnet.DefaultKVS,
-		config.CallhomeSubSys:       callhome.DefaultKVS,
-		config.DriveSubSys:          drive.DefaultKVS,
-		config.ILMSubSys:            ilm.DefaultKVS,
-		config.BatchSubSys:          batch.DefaultKVS,
-		config.BrowserSubSys:        browser.DefaultKVS,
+		config.EtcdSubSys:            etcd.DefaultKVS,
+		config.CompressionSubSys:     compress.DefaultKVS,
+		config.IdentityLDAPSubSys:    xldap.DefaultKVS,
+		config.IdentityOpenIDSubSys:  openid.DefaultKVS,
+		config.IdentityTLSSubSys:     xtls.DefaultKVS,
+		config.IdentityPluginSubSys:  idplugin.DefaultKVS,
+		config.IdentityBuiltinSubSys: builtin.DefaultKVS,
+		config.PolicyOPASubSys:       opa.DefaultKVS,
+		config.PolicyPluginSubSys:    polplugin.DefaultKVS,
+		config.SiteSubSys:            config.DefaultSiteKVS,
+		config.RegionSubSys:          config.DefaultRegionKVS,
+		config.APISubSys:             api.DefaultKVS,
+		config.LoggerWebhookSubSys:   logger.DefaultLoggerWebhookKVS,
+		config.AuditWebhookSubSys:    logger.DefaultAuditWebhookKVS,
+		config.AuditKafkaSubSys:      logger.DefaultAuditKafkaKVS,
+		config.ScannerSubSys:         scanner.DefaultKVS,
+		config.SubnetSubSys:          subnet.DefaultKVS,
+		config.CallhomeSubSys:        callhome.DefaultKVS,
+		config.DriveSubSys:           drive.DefaultKVS,
+		config.ILMSubSys:             ilm.DefaultKVS,
+		config.BatchSubSys:           batch.DefaultKVS,
+		config.BrowserSubSys:         browser.DefaultKVS,
 	}
 	maps.Copy(kvs, notify.DefaultNotificationKVS)
 	maps.Copy(kvs, lambda.DefaultLambdaKVS)
@@ -141,6 +143,10 @@ func initHelp() {
 		config.HelpKV{
 			Key:         config.IdentityPluginSubSys,
 			Description: "enable Identity Plugin via external hook",
+		},
+		config.HelpKV{
+			Key:         config.IdentityBuiltinSubSys,
+			Description: "limit password guessing against the built-in accounts on SFTP and FTP",
 		},
 		config.HelpKV{
 			Key:         config.PolicyPluginSubSys,
@@ -243,41 +249,42 @@ func initHelp() {
 	}
 
 	helpMap := map[string]config.HelpKVS{
-		"":                          helpSubSys, // Help for all sub-systems.
-		config.SiteSubSys:           config.SiteHelp,
-		config.RegionSubSys:         config.RegionHelp,
-		config.APISubSys:            api.Help,
-		config.StorageClassSubSys:   storageclass.Help,
-		config.EtcdSubSys:           etcd.Help,
-		config.CompressionSubSys:    compress.Help,
-		config.HealSubSys:           heal.Help,
-		config.BatchSubSys:          batch.Help,
-		config.ScannerSubSys:        scanner.Help,
-		config.IdentityOpenIDSubSys: openid.Help,
-		config.IdentityLDAPSubSys:   xldap.Help,
-		config.IdentityTLSSubSys:    xtls.Help,
-		config.IdentityPluginSubSys: idplugin.Help,
-		config.PolicyOPASubSys:      opa.Help,
-		config.PolicyPluginSubSys:   polplugin.Help,
-		config.LoggerWebhookSubSys:  logger.Help,
-		config.AuditWebhookSubSys:   logger.HelpWebhook,
-		config.AuditKafkaSubSys:     logger.HelpKafka,
-		config.NotifyAMQPSubSys:     notify.HelpAMQP,
-		config.NotifyKafkaSubSys:    notify.HelpKafka,
-		config.NotifyMQTTSubSys:     notify.HelpMQTT,
-		config.NotifyNATSSubSys:     notify.HelpNATS,
-		config.NotifyNSQSubSys:      notify.HelpNSQ,
-		config.NotifyMySQLSubSys:    notify.HelpMySQL,
-		config.NotifyPostgresSubSys: notify.HelpPostgres,
-		config.NotifyRedisSubSys:    notify.HelpRedis,
-		config.NotifyWebhookSubSys:  notify.HelpWebhook,
-		config.NotifyESSubSys:       notify.HelpES,
-		config.LambdaWebhookSubSys:  lambda.HelpWebhook,
-		config.SubnetSubSys:         subnet.HelpSubnet,
-		config.CallhomeSubSys:       callhome.HelpCallhome,
-		config.DriveSubSys:          drive.HelpDrive,
-		config.BrowserSubSys:        browser.Help,
-		config.ILMSubSys:            ilm.Help,
+		"":                           helpSubSys, // Help for all sub-systems.
+		config.SiteSubSys:            config.SiteHelp,
+		config.RegionSubSys:          config.RegionHelp,
+		config.APISubSys:             api.Help,
+		config.StorageClassSubSys:    storageclass.Help,
+		config.EtcdSubSys:            etcd.Help,
+		config.CompressionSubSys:     compress.Help,
+		config.HealSubSys:            heal.Help,
+		config.BatchSubSys:           batch.Help,
+		config.ScannerSubSys:         scanner.Help,
+		config.IdentityOpenIDSubSys:  openid.Help,
+		config.IdentityLDAPSubSys:    xldap.Help,
+		config.IdentityTLSSubSys:     xtls.Help,
+		config.IdentityPluginSubSys:  idplugin.Help,
+		config.IdentityBuiltinSubSys: builtin.Help,
+		config.PolicyOPASubSys:       opa.Help,
+		config.PolicyPluginSubSys:    polplugin.Help,
+		config.LoggerWebhookSubSys:   logger.Help,
+		config.AuditWebhookSubSys:    logger.HelpWebhook,
+		config.AuditKafkaSubSys:      logger.HelpKafka,
+		config.NotifyAMQPSubSys:      notify.HelpAMQP,
+		config.NotifyKafkaSubSys:     notify.HelpKafka,
+		config.NotifyMQTTSubSys:      notify.HelpMQTT,
+		config.NotifyNATSSubSys:      notify.HelpNATS,
+		config.NotifyNSQSubSys:       notify.HelpNSQ,
+		config.NotifyMySQLSubSys:     notify.HelpMySQL,
+		config.NotifyPostgresSubSys:  notify.HelpPostgres,
+		config.NotifyRedisSubSys:     notify.HelpRedis,
+		config.NotifyWebhookSubSys:   notify.HelpWebhook,
+		config.NotifyESSubSys:        notify.HelpES,
+		config.LambdaWebhookSubSys:   lambda.HelpWebhook,
+		config.SubnetSubSys:          subnet.HelpSubnet,
+		config.CallhomeSubSys:        callhome.HelpCallhome,
+		config.DriveSubSys:           drive.HelpDrive,
+		config.BrowserSubSys:         browser.Help,
+		config.ILMSubSys:             ilm.Help,
 	}
 
 	config.RegisterHelpSubSys(helpMap)
@@ -371,6 +378,10 @@ func validateSubSysConfig(ctx context.Context, s config.Config, subSys string, o
 		}
 	case config.IdentityTLSSubSys:
 		if _, err := xtls.Lookup(s[config.IdentityTLSSubSys][config.Default]); err != nil {
+			return err
+		}
+	case config.IdentityBuiltinSubSys:
+		if _, err := builtin.Lookup(s); err != nil {
 			return err
 		}
 	case config.IdentityPluginSubSys:
@@ -711,6 +722,18 @@ func applyDynamicConfigForSubSys(ctx context.Context, objAPI ObjectLayer, s conf
 			}
 			globalILMConfig.update(ilmCfg)
 		}
+	case config.IdentityBuiltinSubSys:
+		limits, err := builtin.Lookup(s)
+		if err != nil {
+			// Only an invalid MINIO_IDENTITY_BUILTIN_* value gets here:
+			// validateConfig, run with the environment off, refuses an
+			// invalid stored one. The limits in force stay, the defaults
+			// at first; the error reaches the caller (startup log,
+			// mc admin config set, a peer's reload).
+			errs = append(errs, fmt.Errorf("Unable to apply identity_builtin config, the login limits stay as they were: %w", err))
+		} else {
+			globalBuiltinLoginLimiter.set(limits)
+		}
 	}
 	globalServerConfigMu.Lock()
 	defer globalServerConfigMu.Unlock()
@@ -725,14 +748,18 @@ func applyDynamicConfigForSubSys(ctx context.Context, objAPI ObjectLayer, s conf
 
 // applyDynamicConfig will apply dynamic config values.
 // Dynamic systems should be in config.SubSystemsDynamic as well.
+//
+// Every subsystem is applied, and the errors are returned together: the
+// set is walked in map order, so stopping at the first error left a random
+// choice of the others (api among them) unapplied at startup.
 func applyDynamicConfig(ctx context.Context, objAPI ObjectLayer, s config.Config) error {
+	var errs []error
 	for subSys := range config.SubSystemsDynamic {
-		err := applyDynamicConfigForSubSys(ctx, objAPI, s, subSys)
-		if err != nil {
-			return err
+		if err := applyDynamicConfigForSubSys(ctx, objAPI, s, subSys); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Help - return sub-system level help

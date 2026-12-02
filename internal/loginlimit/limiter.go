@@ -15,17 +15,21 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-package ldap
+// Package loginlimit limits password guessing: per account and client
+// address, per address across accounts, and per account across addresses.
+// LDAP logins and the SFTP and FTP logins of internal accounts use it.
+package loginlimit
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"sync"
 	"time"
 )
 
-// LoginLimits are the limits on password guessing (CVE-2026-33419).
-type LoginLimits struct {
+// Limits are the limits on password guessing (CVE-2026-33419).
+type Limits struct {
 	// Backoff is the wait after the first failure of an account at an
 	// address before the next try.
 	Backoff time.Duration
@@ -56,7 +60,8 @@ type LoginLimits struct {
 	AccountWindow         time.Duration
 }
 
-// loginKey is one account, by its normalized DN, at one client address.
+// loginKey is one account, by the name its password check uses, at one
+// client address.
 type loginKey struct {
 	account string
 	addr    string
@@ -77,11 +82,11 @@ type accountState struct {
 	lockedUntil time.Time
 }
 
-// loginLimiter enforces LoginLimits. It is safe for concurrent use. Its
-// state is in memory and per server: a restart, or a change of the LDAP
-// configuration, forgets it.
-type loginLimiter struct {
-	limits LoginLimits
+// Limiter enforces Limits. It is safe for concurrent use. Its state is in
+// memory and per server: a restart, or a change of the configuration that
+// holds its limits, forgets it.
+type Limiter struct {
+	limits Limits
 	now    func() time.Time
 
 	mu        sync.Mutex
@@ -93,8 +98,9 @@ type loginLimiter struct {
 
 const minSweep = 1024
 
-func newLoginLimiter(limits LoginLimits) *loginLimiter {
-	return &loginLimiter{
+// New returns a Limiter that enforces limits, with no state yet.
+func New(limits Limits) *Limiter {
+	return &Limiter{
 		limits:    limits,
 		now:       time.Now,
 		state:     make(map[loginKey]*loginState),
@@ -107,7 +113,7 @@ func newLoginLimiter(limits LoginLimits) *loginLimiter {
 // key returns the key for account at addr. IPv6 addresses count per /64,
 // the smallest network a client is usually given, so that a client cannot
 // start afresh by changing its address within its own network.
-func (l *loginLimiter) key(account, addr string) loginKey {
+func (l *Limiter) key(account, addr string) loginKey {
 	if a, err := netip.ParseAddr(addr); err == nil {
 		if a = a.Unmap(); a.Is6() {
 			addr = netip.PrefixFrom(a, 64).Masked().String()
@@ -118,29 +124,66 @@ func (l *loginLimiter) key(account, addr string) loginKey {
 	return loginKey{account: account, addr: addr}
 }
 
-func (l *loginLimiter) pairLimit() bool    { return l != nil && l.limits.MaxFailures > 0 }
-func (l *loginLimiter) addressLimit() bool { return l != nil && l.limits.MaxAccountsPerAddress > 0 }
-func (l *loginLimiter) accountLimit() bool { return l != nil && l.limits.MaxFailuresPerAccount > 0 }
-func (l *loginLimiter) anyLimit() bool     { return l.pairLimit() || l.addressLimit() || l.accountLimit() }
+func (l *Limiter) pairLimit() bool    { return l != nil && l.limits.MaxFailures > 0 }
+func (l *Limiter) addressLimit() bool { return l != nil && l.limits.MaxAccountsPerAddress > 0 }
+func (l *Limiter) accountLimit() bool { return l != nil && l.limits.MaxFailuresPerAccount > 0 }
+func (l *Limiter) anyLimit() bool     { return l.pairLimit() || l.addressLimit() || l.accountLimit() }
 
-// attempt asks whether account may try a password from addr now. If so,
+// Attempt asks whether account may try a password from addr now. If so,
 // the wait that would follow a failure is reserved at once, so that
-// concurrent attempts are refused instead of all reaching the LDAP server
-// before the first failure is counted. Otherwise it returns how long to
-// wait.
-func (l *loginLimiter) attempt(account, addr string) (ok bool, wait time.Duration) {
+// concurrent attempts are refused instead of all reaching the password
+// check before the first failure is counted. Otherwise it returns how long
+// to wait.
+func (l *Limiter) Attempt(account, addr string) (ok bool, wait time.Duration) {
 	if !l.anyLimit() {
 		return true, 0
 	}
 	k := l.key(account, addr)
-	now := l.now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// Read under the lock, so that time never runs backwards between
+	// the states that concurrent callers record.
+	now := l.now()
+	return l.attemptLocked(k, now)
+}
+
+// Check runs verify, a password check, and the limits as one step: whether
+// account may try from addr now, the check, and its result. It holds the
+// limiter's lock throughout, so concurrent checks see each other's results:
+// the right password is never refused only because another check of the
+// same account is in progress, as it can be between Attempt and Succeeded.
+// verify must therefore be quick and local, such as a comparison in
+// memory, never a network call, and must not use the limiter. Check returns
+// whether the attempt was allowed and verify passed, and, when a failure
+// starts a lockout, its description for the server log.
+func (l *Limiter) Check(account, addr string, verify func() bool) (ok bool, lockout string) {
+	if !l.anyLimit() {
+		return verify(), ""
+	}
+	k := l.key(account, addr)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// Read under the lock, so that time never runs backwards between
+	// the states that concurrent callers record.
+	now := l.now()
+	if allowed, _ := l.attemptLocked(k, now); !allowed {
+		return false, ""
+	}
+	if !verify() {
+		return false, l.failedLocked(k, now)
+	}
+	l.succeededLocked(k)
+	return true, ""
+}
+
+// attemptLocked is Attempt, with l.mu held.
+func (l *Limiter) attemptLocked(k loginKey, now time.Time) (ok bool, wait time.Duration) {
 	if as := l.addresses[k.addr]; as != nil && now.Before(as.lockedUntil) {
 		return false, as.lockedUntil.Sub(now)
 	}
-	if ac := l.accounts[account]; ac != nil && now.Before(ac.lockedUntil) {
+	if ac := l.accounts[k.account]; ac != nil && now.Before(ac.lockedUntil) {
 		return false, ac.lockedUntil.Sub(now)
 	}
 	if !l.pairLimit() {
@@ -164,17 +207,25 @@ func (l *loginLimiter) attempt(account, addr string) (ok bool, wait time.Duratio
 	return true, 0
 }
 
-// failed records a failed attempt. When the failure starts a lockout, it
+// Failed records a failed attempt. When the failure starts a lockout, it
 // returns a description of it, for the server log.
-func (l *loginLimiter) failed(account, addr string) (lockout string) {
+func (l *Limiter) Failed(account, addr string) (lockout string) {
 	if !l.anyLimit() {
 		return ""
 	}
 	k := l.key(account, addr)
-	now := l.now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// Read under the lock, so that time never runs backwards between
+	// the states that concurrent callers record.
+	now := l.now()
+	return l.failedLocked(k, now)
+}
+
+// failedLocked is Failed, with l.mu held.
+func (l *Limiter) failedLocked(k loginKey, now time.Time) (lockout string) {
+	account := k.account
 	if l.pairLimit() {
 		st := l.state[k]
 		if st == nil {
@@ -232,48 +283,60 @@ func (l *loginLimiter) failed(account, addr string) (lockout string) {
 	return lockout
 }
 
-// succeeded forgets the failures of account at addr. The account no longer
+// Succeeded forgets the failures of account at addr. The account no longer
 // counts against the address either; the other accounts that failed there
 // still do, so that a guesser cannot clear them with an account of its own.
 // The failures of the account from other addresses still count too: a
 // success of the owner during an attack would otherwise give the attackers
 // a fresh count.
-func (l *loginLimiter) succeeded(account, addr string) {
+func (l *Limiter) Succeeded(account, addr string) {
 	if !l.anyLimit() {
 		return
 	}
 	k := l.key(account, addr)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.succeededLocked(k)
+}
+
+// succeededLocked is Succeeded, with l.mu held.
+func (l *Limiter) succeededLocked(k loginKey) {
 	delete(l.state, k)
 	if as := l.addresses[k.addr]; as != nil {
-		delete(as.failed, account)
+		delete(as.failed, k.account)
 	}
 }
 
 // waitAfter returns the wait after failure number n of a row: Backoff,
 // multiplied by BackoffFactor for each failure after the first, never more
 // than Lockout. The failure that reaches MaxFailures waits Lockout.
-func (l *loginLimiter) waitAfter(n int) time.Duration {
+func (l *Limiter) waitAfter(n int) time.Duration {
 	if n >= l.limits.MaxFailures {
 		return l.limits.Lockout
 	}
+	lockout := float64(l.limits.Lockout)
 	wait := float64(l.limits.Backoff)
-	for i := 1; i < n && wait < float64(l.limits.Lockout); i++ {
+	for i := 1; i < n && wait < lockout; i++ {
 		wait *= l.limits.BackoffFactor
 	}
-	return min(time.Duration(wait), l.limits.Lockout)
+	// Cap before the conversion: a float64 beyond the int64 range, or NaN,
+	// converts to an implementation-defined Duration (math.MinInt64 on
+	// amd64), which would end the wait at once and forget the failures.
+	if math.IsNaN(wait) || wait >= lockout {
+		return l.limits.Lockout
+	}
+	return time.Duration(wait)
 }
 
 // expired reports whether st can be forgotten: its wait ended at least
 // Lockout ago.
-func (l *loginLimiter) expired(st *loginState, now time.Time) bool {
+func (l *Limiter) expired(st *loginState, now time.Time) bool {
 	return !now.Before(st.next.Add(l.limits.Lockout))
 }
 
 // forgetOldFailures drops the accounts that failed at an address longer
 // than AddressLockout ago.
-func (l *loginLimiter) forgetOldFailures(as *addressState, now time.Time) {
+func (l *Limiter) forgetOldFailures(as *addressState, now time.Time) {
 	for account, at := range as.failed {
 		if !now.Before(at.Add(l.limits.AddressLockout)) {
 			delete(as.failed, account)
@@ -283,7 +346,7 @@ func (l *loginLimiter) forgetOldFailures(as *addressState, now time.Time) {
 
 // forgetOldAccountFailures drops the failures of an account older than
 // AccountWindow.
-func (l *loginLimiter) forgetOldAccountFailures(ac *accountState, now time.Time) {
+func (l *Limiter) forgetOldAccountFailures(ac *accountState, now time.Time) {
 	i := 0
 	for i < len(ac.failures) && !now.Before(ac.failures[i].Add(l.limits.AccountWindow)) {
 		i++
@@ -291,12 +354,12 @@ func (l *loginLimiter) forgetOldAccountFailures(ac *accountState, now time.Time)
 	ac.failures = ac.failures[i:]
 }
 
-func (l *loginLimiter) size() int { return len(l.state) + len(l.addresses) + len(l.accounts) }
+func (l *Limiter) size() int { return len(l.state) + len(l.addresses) + len(l.accounts) }
 
 // sweepLocked drops expired states once the maps have doubled since the
 // last sweep, so that memory follows the number of live states. It is
 // called before a new state is added.
-func (l *loginLimiter) sweepLocked(now time.Time) {
+func (l *Limiter) sweepLocked(now time.Time) {
 	if l.size() < l.nextSweep {
 		return
 	}

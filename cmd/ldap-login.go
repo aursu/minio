@@ -38,8 +38,9 @@ func logLDAPLoginFailure(ctx context.Context, err error) {
 	}
 }
 
-// remoteHost returns the IP address of a connection peer, for the LDAP
-// login limits of the SFTP and FTP servers, which have no proxy in front.
+// remoteHost returns the IP address of a connection peer, for the login
+// limits (LDAP and built-in accounts) of the SFTP and FTP servers, which
+// have no proxy in front.
 func remoteHost(addr net.Addr) string {
 	if addr == nil {
 		return ""

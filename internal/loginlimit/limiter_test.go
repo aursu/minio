@@ -15,10 +15,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-package ldap
+package loginlimit
 
 import (
 	"fmt"
+	"math"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -29,32 +32,32 @@ type clock struct{ t time.Time }
 func (c *clock) now() time.Time          { return c.t }
 func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
 
-func testLimiter(limits LoginLimits) (*loginLimiter, *clock) {
+func testLimiter(limits Limits) (*Limiter, *clock) {
 	c := &clock{t: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
-	l := newLoginLimiter(limits)
+	l := New(limits)
 	l.now = c.now
 	return l, c
 }
 
 // defaultLimits are the defaults, without the address limit, which has
 // tests of its own.
-var defaultLimits = LoginLimits{Backoff: time.Second, BackoffFactor: 2, MaxFailures: 10, Lockout: 15 * time.Minute}
+var defaultLimits = Limits{Backoff: time.Second, BackoffFactor: 2, MaxFailures: 10, Lockout: 15 * time.Minute}
 
 const dn, addr = "uid=dillon,ou=people,dc=min,dc=io", "192.0.2.1"
 
 // fail makes one failed attempt that must be allowed, and returns whether
 // it started a lockout.
-func fail(t *testing.T, l *loginLimiter, account, addr string) bool {
+func fail(t *testing.T, l *Limiter, account, addr string) bool {
 	t.Helper()
-	if ok, wait := l.attempt(account, addr); !ok {
+	if ok, wait := l.Attempt(account, addr); !ok {
 		t.Fatalf("attempt refused, wait %v", wait)
 	}
-	return l.failed(account, addr) != ""
+	return l.Failed(account, addr) != ""
 }
 
-func wantWait(t *testing.T, l *loginLimiter, account, addr string, want time.Duration) {
+func wantWait(t *testing.T, l *Limiter, account, addr string, want time.Duration) {
 	t.Helper()
-	ok, wait := l.attempt(account, addr)
+	ok, wait := l.Attempt(account, addr)
 	if want == 0 {
 		if !ok {
 			t.Fatalf("attempt refused, wait %v; want allowed", wait)
@@ -114,6 +117,31 @@ func TestLoginLimiterWaitCapped(t *testing.T) {
 	wantWait(t, l, dn, addr, 15*time.Minute) // 1e6 s, capped
 }
 
+// A wait beyond the Duration range, or NaN (Parse refuses a NaN factor, a
+// Limits value can still hold one), is capped at Lockout too, instead of
+// converting to a negative Duration that ends the wait and forgets the
+// failures.
+func TestLoginLimiterWaitOverflow(t *testing.T) {
+	for _, factor := range []float64{1e10, 1e308, math.NaN()} {
+		limits := defaultLimits
+		limits.BackoffFactor = factor
+		limits.MaxFailures = 3
+		l, c := testLimiter(limits)
+		if got := l.waitAfter(2); got != limits.Lockout {
+			t.Fatalf("factor %v: wait after failure 2 is %v, want %v", factor, got, limits.Lockout)
+		}
+		// Three failures, each after its wait, still lock the account out.
+		fail(t, l, dn, addr)
+		c.advance(time.Second)
+		fail(t, l, dn, addr)
+		c.advance(limits.Lockout)
+		if !fail(t, l, dn, addr) {
+			t.Fatalf("factor %v: failure 3 did not start a lockout", factor)
+		}
+		wantWait(t, l, dn, addr, limits.Lockout)
+	}
+}
+
 // An attempt reserves the wait at once: a concurrent attempt is refused
 // before the first one has a result.
 func TestLoginLimiterConcurrentAttempts(t *testing.T) {
@@ -131,6 +159,47 @@ func TestLoginLimiterConcurrentAttempts(t *testing.T) {
 	wantWait(t, l, dn, addr, 15*time.Minute)
 }
 
+// simultaneously runs check in n goroutines released at once.
+func simultaneously(n int, check func()) {
+	var start, done sync.WaitGroup
+	start.Add(1)
+	for range n {
+		done.Go(func() {
+			start.Wait()
+			check()
+		})
+	}
+	start.Done()
+	done.Wait()
+}
+
+// Check is one step: the parallel logins of one client with the right
+// password are never refused, which Attempt and Succeeded allow between
+// them; a parallel burst of wrong passwords still reaches the check once.
+func TestLoginLimiterCheckConcurrent(t *testing.T) {
+	l := New(defaultLimits)
+	var refused atomic.Int64
+	for range 2000 {
+		simultaneously(8, func() {
+			if ok, _ := l.Check(dn, addr, func() bool { return true }); !ok {
+				refused.Add(1)
+			}
+		})
+	}
+	if n := refused.Load(); n != 0 {
+		t.Fatalf("%d of 16000 parallel right-password logins refused", n)
+	}
+
+	l, _ = testLimiter(defaultLimits) // a clock that stands still
+	var verified atomic.Int64
+	simultaneously(8, func() {
+		l.Check(dn, addr, func() bool { verified.Add(1); return false })
+	})
+	if n := verified.Load(); n != 1 {
+		t.Fatalf("a parallel burst of 8 wrong passwords reached the check %d times, want 1", n)
+	}
+}
+
 func TestLoginLimiterSuccessForgets(t *testing.T) {
 	l, c := testLimiter(defaultLimits)
 	for n := 1; n <= 5; n++ {
@@ -138,7 +207,7 @@ func TestLoginLimiterSuccessForgets(t *testing.T) {
 		c.advance(time.Second << (n - 1))
 	}
 	wantWait(t, l, dn, addr, 0)
-	l.succeeded(dn, addr)
+	l.Succeeded(dn, addr)
 	fail(t, l, dn, addr)
 	wantWait(t, l, dn, addr, time.Second)
 }
@@ -189,11 +258,21 @@ func TestLoginLimiterDisabled(t *testing.T) {
 		t.Fatalf("disabled limiter keeps %d states", l.size())
 	}
 
-	var none *loginLimiter
-	if ok, _ := none.attempt(dn, addr); !ok || none.failed(dn, addr) != "" {
+	var none *Limiter
+	if ok, _ := none.Attempt(dn, addr); !ok || none.Failed(dn, addr) != "" {
 		t.Fatal("a nil limiter must allow everything")
 	}
-	none.succeeded(dn, addr)
+	none.Succeeded(dn, addr)
+
+	// Check on a disabled or nil limiter only runs the check.
+	for _, lim := range []*Limiter{l, none} {
+		if ok, lockout := lim.Check(dn, addr, func() bool { return true }); !ok || lockout != "" {
+			t.Fatal("Check refused the right password without limits")
+		}
+		if ok, _ := lim.Check(dn, addr, func() bool { return false }); ok {
+			t.Fatal("Check accepted a wrong password without limits")
+		}
+	}
 }
 
 func TestLoginLimiterSweep(t *testing.T) {
@@ -223,7 +302,7 @@ func TestLoginLimiterSweepKeepsNewState(t *testing.T) {
 	wantWait(t, l, dn, addr, time.Second)
 }
 
-var addressLimits = LoginLimits{
+var addressLimits = Limits{
 	Backoff: time.Second, BackoffFactor: 2, MaxFailures: 10, Lockout: 15 * time.Minute,
 	MaxAccountsPerAddress: 3, AddressLockout: 15 * time.Minute,
 }
@@ -239,7 +318,7 @@ func TestLoginLimiterAddressLockout(t *testing.T) {
 	c.advance(time.Second)
 	fail(t, l, account(1), addr) // the same account twice counts once
 	fail(t, l, account(2), addr)
-	if lockout := func() string { l.attempt(account(3), addr); return l.failed(account(3), addr) }(); lockout == "" {
+	if lockout := func() string { l.Attempt(account(3), addr); return l.Failed(account(3), addr) }(); lockout == "" {
 		t.Fatal("failures on 3 accounts did not lock the address out")
 	}
 	wantWait(t, l, account(4), addr, 15*time.Minute)
@@ -274,8 +353,8 @@ func TestLoginLimiterAddressSuccess(t *testing.T) {
 	l, _ := testLimiter(addressLimits)
 	fail(t, l, account(1), addr)
 	fail(t, l, account(2), addr)
-	l.succeeded(account(1), addr)
-	l.succeeded(dn, addr)
+	l.Succeeded(account(1), addr)
+	l.Succeeded(dn, addr)
 	if fail(t, l, account(3), addr) {
 		t.Fatal("account 1 still counted after its success")
 	}
@@ -321,7 +400,7 @@ func TestLoginLimiterAddressSweep(t *testing.T) {
 	}
 }
 
-var accountLimits = LoginLimits{
+var accountLimits = Limits{
 	Backoff: time.Second, BackoffFactor: 2, MaxFailures: 10, Lockout: 15 * time.Minute,
 	MaxFailuresPerAccount: 3, AccountWindow: 15 * time.Minute,
 }
@@ -355,14 +434,14 @@ func TestLoginLimiterAccountWindowAndSuccess(t *testing.T) {
 	if fail(t, l, dn, address(3)) {
 		t.Fatal("a failure older than the window still counted")
 	}
-	l.succeeded(dn, address(9))
+	l.Succeeded(dn, address(9))
 	if !fail(t, l, dn, address(4)) {
 		t.Fatal("a success cleared the failures from other addresses")
 	}
 }
 
 func TestLoginLimiterAccountOnly(t *testing.T) {
-	onlyAccount := LoginLimits{MaxFailuresPerAccount: 3, AccountWindow: 15 * time.Minute}
+	onlyAccount := Limits{MaxFailuresPerAccount: 3, AccountWindow: 15 * time.Minute}
 	l, _ := testLimiter(onlyAccount)
 	fail(t, l, dn, addr) // no wait between failures from one address
 	fail(t, l, dn, addr)
@@ -375,7 +454,7 @@ func TestLoginLimiterAccountOnly(t *testing.T) {
 }
 
 func TestLoginLimiterAccountSweep(t *testing.T) {
-	l, c := testLimiter(LoginLimits{MaxFailuresPerAccount: 3, AccountWindow: 15 * time.Minute})
+	l, c := testLimiter(Limits{MaxFailuresPerAccount: 3, AccountWindow: 15 * time.Minute})
 	for i := range minSweep {
 		fail(t, l, account(i), addr)
 	}
