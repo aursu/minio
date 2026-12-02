@@ -165,7 +165,8 @@ here.
   always empty.
 - **`healObject` purges dangling objects whatever `opts.Remove` says**:
   the probe's heal ran with `Remove: false` and removed the object. pgsty
-  closed the dry-run case only.
+  closed the dry-run case only. **Fixed in note 84 (2026-12-02)**, dry run
+  included.
 - **The harness** looks for an object's set on `minio1` only
   (`find_erasure_set_for_file`); without a copy there it removes from
   `/data-1`, i.e. nothing, and keeps going.
