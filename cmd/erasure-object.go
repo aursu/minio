@@ -292,7 +292,12 @@ func (er erasureObjects) GetObjectNInfo(ctx context.Context, bucket, object stri
 
 	pr, pw := xioutil.WaitPipe()
 	go func() {
-		pw.CloseWithError(er.getObjectWithFileInfo(ctx, bucket, object, off, length, pw, fi, metaArr, onlineDisks))
+		// This goroutine is ours: no recover of net/http reaches it, and a
+		// panic in the read would end the process.
+		var err error
+		defer func() { pw.CloseWithError(err) }()
+		defer recoverInto(ctx, "read of "+bucket+"/"+object, &err)
+		err = er.getObjectWithFileInfo(ctx, bucket, object, off, length, pw, fi, metaArr, onlineDisks)
 	}()
 
 	// Cleanup function to cause the go routine above to exit, in

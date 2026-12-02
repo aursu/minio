@@ -22,6 +22,7 @@ package ioutil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"runtime/debug"
@@ -115,6 +116,14 @@ type ioret[V any] struct {
 	err error
 }
 
+// ErrRecoveredPanic wraps a panic that was recovered and returned as an
+// error, so that callers can tell it from an I/O error.
+var ErrRecoveredPanic = errors.New("recovered panic")
+
+// OnPanic is called, when set, with each panic WithDeadline recovers and
+// its stack, so that the panic is logged and not only turned into an error.
+var OnPanic func(rec any, stack []byte)
+
 // WithDeadline will execute a function with a deadline and return a value of a given type.
 // If the deadline/context passes before the function finishes executing,
 // the zero value and the context error is returned.
@@ -124,6 +133,16 @@ func WithDeadline[V any](ctx context.Context, timeout time.Duration, work func(c
 
 	c := make(chan ioret[V], 1)
 	go func() {
+		// work runs on this goroutine, where no caller's recover reaches:
+		// a panic would end the process. Turn it into an error instead.
+		defer func() {
+			if rec := recover(); rec != nil {
+				if OnPanic != nil {
+					OnPanic(rec, debug.Stack())
+				}
+				c <- ioret[V]{err: fmt.Errorf("%w: %v", ErrRecoveredPanic, rec)}
+			}
+		}()
 		v, err := work(ctx)
 		c <- ioret[V]{val: v, err: err}
 	}()
