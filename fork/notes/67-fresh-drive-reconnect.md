@@ -162,7 +162,7 @@ here.
 
 - **`joinErrs`** (`cmd/erasure-object.go`) loops over an empty string, so
   it always returns "": the `merrs` tag of the dangling-delete audit is
-  always empty.
+  always empty. **Fixed in note 86 (2026-12-02).**
 - **`healObject` purges dangling objects whatever `opts.Remove` says**:
   the probe's heal ran with `Remove: false` and removed the object. pgsty
   closed the dry-run case only.
