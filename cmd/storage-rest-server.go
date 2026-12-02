@@ -19,6 +19,7 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -317,13 +318,24 @@ func (s *storageRESTServer) AppendFileHandler(w http.ResponseWriter, r *http.Req
 	volume := r.Form.Get(storageRESTVolume)
 	filePath := r.Form.Get(storageRESTFilePath)
 
-	buf := make([]byte, r.ContentLength)
-	_, err := io.ReadFull(r.Body, buf)
+	// Content-Length is the peer's claim. Reserve at most one erasure block
+	// up front and grow as the body arrives, so that a request cannot
+	// reserve memory it does not send; an unknown length is refused.
+	if r.ContentLength < 0 {
+		s.writeErrorResponse(w, errInvalidArgument)
+		return
+	}
+	var body bytes.Buffer
+	body.Grow(int(min(r.ContentLength, blockSizeV2)))
+	n, err := io.CopyN(&body, r.Body, r.ContentLength)
 	if err != nil {
+		if n < r.ContentLength {
+			err = io.ErrUnexpectedEOF
+		}
 		s.writeErrorResponse(w, err)
 		return
 	}
-	err = s.getStorage().AppendFile(r.Context(), volume, filePath, buf)
+	err = s.getStorage().AppendFile(r.Context(), volume, filePath, body.Bytes())
 	if err != nil {
 		s.writeErrorResponse(w, err)
 	}
@@ -574,6 +586,18 @@ func (s *storageRESTServer) ReadFileHandler(w http.ResponseWriter, r *http.Reque
 		s.writeErrorResponse(w, errInvalidArgument)
 		return
 	}
+	// length is the peer's claim. Refuse more than the file holds before
+	// allocating the buffer, so that a request cannot reserve memory beyond
+	// the data on the drive.
+	st, err := s.getStorage().StatInfoFile(r.Context(), volume, filePath, false)
+	if err != nil {
+		s.writeErrorResponse(w, err)
+		return
+	}
+	if len(st) != 1 || int64(offset) > st[0].Size || int64(length) > st[0].Size-int64(offset) {
+		s.writeErrorResponse(w, errLessData)
+		return
+	}
 	var verifier *BitrotVerifier
 	if r.Form.Get(storageRESTBitrotAlgo) != "" {
 		hashStr := r.Form.Get(storageRESTBitrotHash)
@@ -669,15 +693,22 @@ func (s *storageRESTServer) DeleteVersionsHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	versions := make([]FileInfoVersions, totalVersions)
+	// totalVersions is the peer's claim: refuse a negative count, and grow
+	// the slice as entries decode instead of allocating it up front.
+	if totalVersions < 0 {
+		s.writeErrorResponse(w, errInvalidArgument)
+		return
+	}
+	versions := make([]FileInfoVersions, 0, min(totalVersions, maxDeleteList))
 	decoder := msgpNewReader(r.Body)
 	defer readMsgpReaderPoolPut(decoder)
-	for i := range totalVersions {
-		dst := &versions[i]
-		if err := dst.DecodeMsg(decoder); err != nil {
+	for range totalVersions {
+		var v FileInfoVersions
+		if err := v.DecodeMsg(decoder); err != nil {
 			s.writeErrorResponse(w, err)
 			return
 		}
+		versions = append(versions, v)
 	}
 
 	done := keepHTTPResponseAlive(w)
@@ -685,7 +716,7 @@ func (s *storageRESTServer) DeleteVersionsHandler(w http.ResponseWriter, r *http
 	errs := s.getStorage().DeleteVersions(r.Context(), volume, versions, opts)
 	done(nil)
 
-	dErrsResp := &DeleteVersionsErrsResp{Errs: make([]string, totalVersions)}
+	dErrsResp := &DeleteVersionsErrsResp{Errs: make([]string, len(versions))}
 	for idx := range versions {
 		if errs[idx] != nil {
 			dErrsResp.Errs[idx] = errs[idx].Error()
