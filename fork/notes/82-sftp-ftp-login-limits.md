@@ -114,10 +114,10 @@ All "Recommended, accepted".
 - **`identity_ldap` and `identity_builtin`:** `login_backoff_factor`
   refuses NaN, and a very large factor caps the wait at `login_lockout`
   instead of turning the lockout off.
-- **Known issue, LDAP:** parallel logins of one LDAP account from one
-  address (STS, SFTP, FTP) can be refused while another of them is being
-  checked, with the usual failure; retrying succeeds. Fixed in the next
-  release. Built-in accounts are not affected.
+- **LDAP parallel logins** of one account from one address could be
+  refused while another was being checked; fixed in the same release by
+  note 83 (the LDAP login queue). Built-in accounts were never affected
+  (`Limiter.Check`).
 
 ## Alternatives rejected
 
@@ -255,8 +255,46 @@ A second review, checked against the code:
   comparisons in `checkFTPPassword` go through the limiter, the root user
   included via `GetUser`, which is `CheckKey`).
 
+## Third and fourth reviews (2026-12-02)
+
+Checked against the code; two points were real.
+
+- **An invalid `MINIO_IDENTITY_BUILTIN_*` value stopped the other dynamic
+  subsystems at startup.** `applyDynamicConfig` walks
+  `SubSystemsDynamic` in map order and returns at the first error, and
+  `globalAPIConfig.init` runs only inside that walk: an error of
+  `identity_builtin` could leave `api` (request limits, CORS,
+  `trusted_proxies`) and others unapplied. `identity_builtin` now logs
+  the error and keeps the limits in force (the defaults at first); a
+  stored value cannot be invalid, since `validateConfig` refuses it
+  before it is saved. `TestApplyBuiltinLoginLimitsInvalidEnv` fails on
+  the old code with the error that stopped the walk.
+- **`TearDownSuite` was skipped** when a test skipped or failed: without
+  an LDAP server (every plain `go test ./cmd`) `c.Skipf` left the test
+  servers running until the process ended. `defer suite.TearDownSuite(c)`
+  right after `SetUpSuite`, in `TestIAMBuiltinLoginLimits` and in
+  `TestSFTPAuthentication`, whose pattern it copied (the etcd variants
+  skip inside `SetUpSuite` before a server starts).
+- Verified, no change: `mc admin config export` and `import` carry
+  `identity_builtin` (with `comment`) and apply it after the restart a
+  full import asks for, like any subsystem; SFTP and FTP listen on TCP
+  only (`minio/pkg/sftp`, `goftp`), so the client address is always an
+  IP.
+- Not taken: building no state in `Check` for a successful login (well
+  under a microsecond, against milliseconds of SSH handshake); the reset
+  check depending on `MINIO_IDENTITY_BUILTIN_*` in a developer's shell
+  (the limit tests themselves would fail with such variables too).
+
 ## Found, not changed
 
-FTP with LDAP off does not refuse temporary (STS) credentials; SFTP does
-(`ui.Credentials.IsTemp()`), and `docs/ftp/README.md` says rotating
-credentials may not log in. Outside this change; for a separate one.
+- **Any dynamic subsystem with an error stops the others at startup**
+  (`heal`, `batch`, `scanner`, `ilm`, … as `identity_builtin` did):
+  `applyDynamicConfig` returns at the first error, in map order. Outside
+  this change; for a separate one.
+- **With LDAP on, built-in users cannot log in over FTP:** `CheckPasswd`
+  then tries a service account and LDAP only, where SFTP falls back to
+  built-in users. As before this change.
+- **FTP with LDAP off does not refuse temporary (STS) credentials;** SFTP
+  does (`ui.Credentials.IsTemp()`), and `docs/ftp/README.md` says
+  rotating credentials may not log in. Outside this change; for a
+  separate one.

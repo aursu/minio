@@ -76,6 +76,7 @@ func TestSFTPAuthentication(t *testing.T) {
 				suite := testCase
 
 				suite.SetUpSuite(c)
+				defer suite.TearDownSuite(c) // also when a test skips or fails
 
 				suite.SFTPServiceAccountLogin(c)
 				suite.SFTPInvalidServiceAccountPassword(c)
@@ -98,8 +99,6 @@ func TestSFTPAuthentication(t *testing.T) {
 				suite.SFTPPublicKeyAuthentication(c)
 				suite.SFTPFailedPublicKeyAuthenticationInvalidKey(c)
 				suite.SFTPPublicKeyAuthNoPubKey(c)
-
-				suite.TearDownSuite(c)
 			},
 		)
 	}

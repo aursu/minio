@@ -725,7 +725,13 @@ func applyDynamicConfigForSubSys(ctx context.Context, objAPI ObjectLayer, s conf
 	case config.IdentityBuiltinSubSys:
 		limits, err := builtin.Lookup(s)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("Unable to apply identity_builtin config: %w", err))
+			// Logged, not returned: applyDynamicConfig stops at the
+			// first error, so an invalid MINIO_IDENTITY_BUILTIN_* value
+			// would leave the other dynamic subsystems (api among them)
+			// unapplied at startup. The limits in force stay, the
+			// defaults at first. A stored value cannot be invalid:
+			// validateConfig refuses it before it is saved.
+			configLogIf(ctx, fmt.Errorf("Invalid identity_builtin configuration, the login limits stay as they were: %w", err))
 		} else {
 			globalBuiltinLoginLimiter.set(limits)
 		}

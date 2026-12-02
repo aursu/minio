@@ -18,10 +18,13 @@
 package cmd
 
 import (
+	"context"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/minio/minio/internal/auth"
+	"github.com/minio/minio/internal/config"
 	"github.com/minio/minio/internal/config/identity/builtin"
 	"github.com/minio/minio/internal/loginlimit"
 )
@@ -77,5 +80,35 @@ func TestCheckBuiltinSecret(t *testing.T) {
 	other := auth.Credentials{AccessKey: "otheruser", SecretKey: "other-secret"}
 	if !checkBuiltinSecret(ctx, "SFTP", other, []byte("other-secret"), a) {
 		t.Fatal("another account from the locked address was refused")
+	}
+}
+
+// An invalid MINIO_IDENTITY_BUILTIN_* value is logged, not returned:
+// applyDynamicConfig stops at the first error, and the other dynamic
+// subsystems (api among them) must still apply at startup. The limits in
+// force stay.
+func TestApplyBuiltinLoginLimitsInvalidEnv(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	objLayer, fsDir, err := prepareFS(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(fsDir)
+	if err = newTestConfig(globalMinioDefaultRegion, objLayer); err != nil {
+		t.Fatalf("Init Test config failed: %v", err)
+	}
+
+	saved := globalBuiltinLoginLimiter
+	defer func() { globalBuiltinLoginLimiter = saved }()
+	globalBuiltinLoginLimiter = newBuiltinLoginLimiter()
+	before := globalBuiltinLoginLimiter.get()
+
+	t.Setenv("MINIO_IDENTITY_BUILTIN_LOGIN_LOCKOUT", "soon")
+	if err := applyDynamicConfigForSubSys(ctx, objLayer, globalServerConfig, config.IdentityBuiltinSubSys); err != nil {
+		t.Fatalf("an invalid identity_builtin value stops the dynamic config: %v", err)
+	}
+	if globalBuiltinLoginLimiter.get() != before {
+		t.Fatal("an invalid identity_builtin value replaced the limits in force")
 	}
 }
