@@ -119,6 +119,20 @@ func (s *TestSuiteIAM) newLDAPServiceAccount(c *check) (accessKey, secretKey str
 	return accessKey, secretKey
 }
 
+// testPublicKey returns a new public key that no trusted CA signed.
+func testPublicKey(c *check) ssh.PublicKey {
+	c.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		c.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		c.Fatal(err)
+	}
+	return key
+}
+
 // sftpPassword makes one SFTP password login of user from ip.
 func sftpPassword(user, ip, password string) error {
 	_, err := sshPasswordAuth(newSSHConnMockFrom(user, ip), []byte(password))
@@ -158,14 +172,7 @@ func (s *TestSuiteIAM) SFTPBuiltinLoginLimits(c *check) {
 	// Clients offer their keys before a password: more key attempts than
 	// login_max_failures leave the password login open.
 	user, secret = s.newBuiltinUser(c)
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		c.Fatal(err)
-	}
-	key, err := ssh.NewPublicKey(pub)
-	if err != nil {
-		c.Fatal(err)
-	}
+	key := testPublicKey(c)
 	for i := 1; i <= 5; i++ {
 		if _, err := sshPubKeyAuth(newSSHConnMockFrom(user+"=svc", attackerAddr), key); err == nil {
 			c.Fatalf("public key %d accepted without a trusted CA", i)
@@ -201,12 +208,21 @@ func (s *TestSuiteIAM) SFTPServiceAccountLoginLimitsWithLDAP(c *check) {
 	defer s.setBuiltinLoginLimits(c, testLoginLimits)()
 
 	accessKey, secretKey := s.newLDAPServiceAccount(c)
+	// Public keys, offered first by clients, pass the LDAP path and fall
+	// back to the internal one: they count nowhere.
+	key := testPublicKey(c)
+	for i := 1; i <= 5; i++ {
+		if _, err := sshPubKeyAuth(newSSHConnMockFrom(accessKey, attackerAddr), key); err == nil {
+			c.Fatalf("public key %d accepted without a trusted CA", i)
+		}
+	}
 	for i := 1; i <= 2; i++ {
 		if err := sftpPassword(accessKey, attackerAddr, "wrong-password"); !errors.Is(err, errAuthentication) {
 			c.Fatalf("wrong password %d: %v", i, err)
 		}
 	}
-	// Two failures of three: counted twice, they would be four.
+	// Two failures of three: counted twice, or with the public keys, they
+	// would lock the account out.
 	if err := sftpPassword(accessKey, attackerAddr, secretKey); err != nil {
 		c.Fatalf("right password after two failures was refused: %v", err)
 	}

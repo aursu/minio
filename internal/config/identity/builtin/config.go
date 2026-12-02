@@ -58,3 +58,17 @@ func Lookup(s config.Config) (loginlimit.Limits, error) {
 	}
 	return loginlimit.Parse(value)
 }
+
+// CheckStored checks the values stored in kvs, the subsystem's
+// configuration, without the environment. Lookup lets a
+// MINIO_IDENTITY_BUILTIN_<KEY> variable win, so an unparsable value of that
+// key would pass it, be saved, and fail only once the variable is gone.
+func CheckStored(kvs config.KVS) error {
+	_, err := loginlimit.Parse(func(key string) string {
+		if v := kvs.Get(key); v != "" {
+			return v
+		}
+		return DefaultKVS.Get(key)
+	})
+	return err
+}

@@ -79,7 +79,7 @@ var Help = config.HelpKVS{
 	},
 	config.HelpKV{
 		Key:         KeyLockout,
-		Description: `how long a lockout lasts; failures are also forgotten this long after the last wait ended` + defaultHelpPostfix(KeyLockout),
+		Description: `how long a lockout lasts; failures are also forgotten this long after the last wait ended; 0s forgets the failures at once, which turns this limit off in effect` + defaultHelpPostfix(KeyLockout),
 		Optional:    true,
 		Type:        "duration",
 	},
@@ -91,7 +91,7 @@ var Help = config.HelpKVS{
 	},
 	config.HelpKV{
 		Key:         KeyAddressLockout,
-		Description: `how long an address lockout lasts, and how long a failed account counts against its address` + defaultHelpPostfix(KeyAddressLockout),
+		Description: `how long an address lockout lasts, and how long a failed account counts against its address; 0s forgets the failures at once, which turns this limit off in effect` + defaultHelpPostfix(KeyAddressLockout),
 		Optional:    true,
 		Type:        "duration",
 	},
@@ -103,7 +103,7 @@ var Help = config.HelpKVS{
 	},
 	config.HelpKV{
 		Key:         KeyAccountWindow,
-		Description: `the window login_max_failures_per_account counts in, and how long the account lockout lasts` + defaultHelpPostfix(KeyAccountWindow),
+		Description: `the window login_max_failures_per_account counts in, and how long the account lockout lasts; 0s forgets the failures at once, which turns this limit off in effect` + defaultHelpPostfix(KeyAccountWindow),
 		Optional:    true,
 		Type:        "duration",
 	},

@@ -326,6 +326,10 @@ type TestServer struct {
 // initializes the endpoints and configures the test server.
 // The server should be started using the Start() method.
 func UnstartedTestServer(t TestErrHandler, instanceType string) TestServer {
+	// Each test server starts with no login failures. Applying the same
+	// identity_builtin limits again keeps them, as it must in production,
+	// so they would otherwise pile up across the servers of a test run.
+	globalBuiltinLoginLimiter = newBuiltinLoginLimiter()
 	ctx, cancel := context.WithCancel(context.Background())
 	// create an instance of TestServer.
 	testServer := TestServer{cancel: cancel}

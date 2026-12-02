@@ -263,6 +263,16 @@ func TestLoginLimiterDisabled(t *testing.T) {
 		t.Fatal("a nil limiter must allow everything")
 	}
 	none.Succeeded(dn, addr)
+
+	// Check on a disabled or nil limiter only runs the check.
+	for _, lim := range []*Limiter{l, none} {
+		if ok, lockout := lim.Check(dn, addr, func() bool { return true }); !ok || lockout != "" {
+			t.Fatal("Check refused the right password without limits")
+		}
+		if ok, _ := lim.Check(dn, addr, func() bool { return false }); ok {
+			t.Fatal("Check accepted a wrong password without limits")
+		}
+	}
 }
 
 func TestLoginLimiterSweep(t *testing.T) {

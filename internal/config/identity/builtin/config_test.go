@@ -18,6 +18,7 @@
 package builtin
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -83,5 +84,23 @@ func TestLookupInvalid(t *testing.T) {
 	}
 	if _, err := Lookup(withKVS(config.KV{Key: loginlimit.KeyBackoff, Value: "soon"})); err == nil {
 		t.Error("an invalid value was accepted")
+	}
+}
+
+// An environment variable that overrides a key hides an unparsable stored
+// value from Lookup; CheckStored still refuses it, so that it is never
+// saved.
+func TestCheckStoredUnderEnv(t *testing.T) {
+	t.Setenv("MINIO_IDENTITY_BUILTIN_LOGIN_LOCKOUT", "15m")
+	s := withKVS(config.KV{Key: loginlimit.KeyLockout, Value: "soon"})
+	if _, err := Lookup(s); err != nil {
+		t.Fatalf("Lookup with the environment: %v", err)
+	}
+	err := CheckStored(s[config.IdentityBuiltinSubSys][config.Default])
+	if err == nil || !strings.Contains(err.Error(), loginlimit.KeyLockout) {
+		t.Fatalf("CheckStored: error %v, want one naming %s", err, loginlimit.KeyLockout)
+	}
+	if err := CheckStored(config.New()[config.IdentityBuiltinSubSys][config.Default]); err != nil {
+		t.Fatalf("CheckStored of the defaults: %v", err)
 	}
 }

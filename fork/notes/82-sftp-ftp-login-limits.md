@@ -118,6 +118,13 @@ All "Recommended, accepted".
   refused while another was being checked; fixed in the same release by
   note 83 (the LDAP login queue). Built-in accounts were never affected
   (`Limiter.Check`).
+- **Upgrade note: SFTP and FTP behind a load balancer or NAT.** The
+  client address is the TCP peer (no PROXY protocol). Behind source NAT
+  all clients share one address, and failures on 10 accounts lock out
+  every account, root included, for 15 minutes. Keep the client address
+  (`externalTrafficPolicy: Local`, transparent proxying) or set
+  `login_max_accounts_per_address=0`. LDAP logins over SFTP and FTP have
+  behaved so since aursu.2.
 
 ## Alternatives rejected
 
@@ -285,6 +292,50 @@ Checked against the code; two points were real.
   check depending on `MINIO_IDENTITY_BUILTIN_*` in a developer's shell
   (the limit tests themselves would fail with such variables too).
 
+## Fifth and sixth reviews (2026-12-02)
+
+- **Fifth: building no state in `Check` because a sweep would run on
+  honest logins.** Not taken. `sweepLocked` returns at once unless the
+  maps have doubled since the last sweep. Measured with an attack and an
+  honest `Check` every 10 attacker attempts: 32 768 attempts, 7 sweeps
+  (longest 7 ms); about 1 million, 10 sweeps (longest 89 ms, 155 ms in
+  all); none triggered by an honest login. Not building the state moves
+  the same sweeps to other callers. `failedLocked` without a sweep is a
+  gap only for that refactor: today it always follows `attemptLocked`.
+  The fifth review's other points: `validateConfig` runs in admin
+  handlers only, so an invalid variable never blocks startup, and a full
+  import refuses it loudly; `api` with an invalid variable logs and goes
+  on as well.
+- **Sixth: the time was read before the lock** (`Attempt`, `Check`,
+  `Failed`): a caller could record an earlier time after a later one,
+  so with `login_backoff=0s` an attempt beside a failure could be
+  refused, and account failures could be stored out of order. Read under
+  the lock now.
+- **Sixth: SFTP and FTP behind a load balancer or NAT** share one client
+  address: documented in `docs/ftp/README.md` and in the release notes.
+- **Sixth: the limiter kept its state across the test servers of one
+  run** (`set` keeps it for the same limits, as it must): `-count=3` of
+  `TestSFTPAuthentication` failed, 10 accounts having failed from the
+  mock's empty address. `UnstartedTestServer` now starts each server with
+  a fresh limiter; the review's place, `resetTestGlobals`, runs once per
+  process. `-count=3` passes.
+- **Sixth: an environment override hid an unparsable stored value.**
+  `config set` does not refuse a key the environment overrides (only the
+  `idp` handlers do), and `Lookup` resolves the environment first, so
+  `login_lockout=soon` could be saved and fail once the variable was gone
+  (in the log at startup, and in a full import or restore; not in `config
+  set` of other subsystems, which validates only that one).
+  `builtin.CheckStored` now checks the stored values in validation
+  (`TestCheckStoredUnderEnv`).
+- **Sixth: `0s` in a lockout window turns that limit off in effect.**
+  The help and the docs say so now. Not refused: `identity_ldap` has
+  accepted `0s` since note 30, and refusing it would stop an LDAP
+  configuration with it from loading after an upgrade.
+- Also from the sixth: `Check` on a disabled and a nil limiter is tested;
+  the LDAP service-account test offers 5 public keys first (they pass
+  the LDAP path and count nowhere). Not taken: reading `value(key)` once
+  in `Parse` (cosmetic).
+
 ## Found, not changed
 
 - **Any dynamic subsystem with an error stops the others at startup**
@@ -297,4 +348,5 @@ Checked against the code; two points were real.
 - **FTP with LDAP off does not refuse temporary (STS) credentials;** SFTP
   does (`ui.Credentials.IsTemp()`), and `docs/ftp/README.md` says
   rotating credentials may not log in. Outside this change; for a
-  separate one.
+  separate one. Refuse them there before `checkBuiltinSecret`, as
+  SFTP does, so that they never count against the limits.

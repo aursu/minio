@@ -139,10 +139,12 @@ func (l *Limiter) Attempt(account, addr string) (ok bool, wait time.Duration) {
 		return true, 0
 	}
 	k := l.key(account, addr)
-	now := l.now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// Read under the lock, so that time never runs backwards between
+	// the states that concurrent callers record.
+	now := l.now()
 	return l.attemptLocked(k, now)
 }
 
@@ -160,10 +162,12 @@ func (l *Limiter) Check(account, addr string, verify func() bool) (ok bool, lock
 		return verify(), ""
 	}
 	k := l.key(account, addr)
-	now := l.now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// Read under the lock, so that time never runs backwards between
+	// the states that concurrent callers record.
+	now := l.now()
 	if allowed, _ := l.attemptLocked(k, now); !allowed {
 		return false, ""
 	}
@@ -210,10 +214,12 @@ func (l *Limiter) Failed(account, addr string) (lockout string) {
 		return ""
 	}
 	k := l.key(account, addr)
-	now := l.now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// Read under the lock, so that time never runs backwards between
+	// the states that concurrent callers record.
+	now := l.now()
 	return l.failedLocked(k, now)
 }
 

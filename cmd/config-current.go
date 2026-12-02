@@ -384,6 +384,9 @@ func validateSubSysConfig(ctx context.Context, s config.Config, subSys string, o
 		if _, err := builtin.Lookup(s); err != nil {
 			return err
 		}
+		if err := builtin.CheckStored(s[config.IdentityBuiltinSubSys][config.Default]); err != nil {
+			return err
+		}
 	case config.IdentityPluginSubSys:
 		if _, err := idplugin.LookupConfig(s[config.IdentityPluginSubSys][config.Default],
 			NewHTTPTransport(), xhttp.DrainBody, globalSite.Region()); err != nil {
@@ -730,7 +733,8 @@ func applyDynamicConfigForSubSys(ctx context.Context, objAPI ObjectLayer, s conf
 			// would leave the other dynamic subsystems (api among them)
 			// unapplied at startup. The limits in force stay, the
 			// defaults at first. A stored value cannot be invalid:
-			// validateConfig refuses it before it is saved.
+			// validateConfig refuses it before it is saved, also
+			// when the environment overrides it (builtin.CheckStored).
 			configLogIf(ctx, fmt.Errorf("Invalid identity_builtin configuration, the login limits stay as they were: %w", err))
 		} else {
 			globalBuiltinLoginLimiter.set(limits)
