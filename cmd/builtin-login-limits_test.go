@@ -20,6 +20,7 @@ package cmd
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,10 +84,11 @@ func TestCheckBuiltinSecret(t *testing.T) {
 	}
 }
 
-// An invalid MINIO_IDENTITY_BUILTIN_* value is logged, not returned:
-// applyDynamicConfig stops at the first error, and the other dynamic
-// subsystems (api among them) must still apply at startup. The limits in
-// force stay.
+// An invalid MINIO_IDENTITY_BUILTIN_* value is an error the caller sees (the
+// startup log, mc admin config set, a peer's reload), and the limits in force
+// stay; applyDynamicConfig still applies every other dynamic subsystem: it
+// walks them in map order, and stopping at the first error left a random
+// choice of them, api among them, unapplied at startup.
 func TestApplyBuiltinLoginLimitsInvalidEnv(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -105,10 +107,26 @@ func TestApplyBuiltinLoginLimitsInvalidEnv(t *testing.T) {
 	before := globalBuiltinLoginLimiter.get()
 
 	t.Setenv("MINIO_IDENTITY_BUILTIN_LOGIN_LOCKOUT", "soon")
-	if err := applyDynamicConfigForSubSys(ctx, objLayer, globalServerConfig, config.IdentityBuiltinSubSys); err != nil {
-		t.Fatalf("an invalid identity_builtin value stops the dynamic config: %v", err)
+	err = applyDynamicConfigForSubSys(ctx, objLayer, globalServerConfig, config.IdentityBuiltinSubSys)
+	if err == nil || !strings.Contains(err.Error(), "login_lockout") {
+		t.Fatalf("an invalid identity_builtin value: error %v, want one naming login_lockout", err)
 	}
 	if globalBuiltinLoginLimiter.get() != before {
 		t.Fatal("an invalid identity_builtin value replaced the limits in force")
+	}
+
+	// The whole walk applies api whatever the map order puts first.
+	t.Setenv("MINIO_API_CLUSTER_DEADLINE", "17s")
+	for range 20 {
+		globalAPIConfig.mu.Lock()
+		globalAPIConfig.clusterDeadline = 0
+		globalAPIConfig.mu.Unlock()
+		err := applyDynamicConfig(ctx, objLayer, globalServerConfig)
+		if err == nil || !strings.Contains(err.Error(), "identity_builtin") {
+			t.Fatalf("applyDynamicConfig: error %v, want the identity_builtin one", err)
+		}
+		if got := globalAPIConfig.getClusterDeadline(); got != 17*time.Second {
+			t.Fatalf("api was not applied after the identity_builtin error: cluster deadline %v", got)
+		}
 	}
 }

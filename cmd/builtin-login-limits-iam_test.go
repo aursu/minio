@@ -46,6 +46,7 @@ func TestIAMBuiltinLoginLimits(t *testing.T) {
 
 				suite.SFTPBuiltinLoginLimits(c)
 				suite.FTPBuiltinLoginLimits(c)
+				suite.SFTPRootAndPlainUserLoginLimits(c)
 
 				ldapServer := os.Getenv(EnvTestLDAPServer)
 				if ldapServer == "" {
@@ -55,6 +56,7 @@ func TestIAMBuiltinLoginLimits(t *testing.T) {
 
 				suite.SFTPServiceAccountLoginLimitsWithLDAP(c)
 				suite.FTPServiceAccountLoginLimitsWithLDAP(c)
+				suite.SFTPServiceAccountLDAPSuffixLoginLimits(c)
 			},
 		)
 	}
@@ -244,4 +246,45 @@ func (s *TestSuiteIAM) FTPServiceAccountLoginLimitsWithLDAP(c *check) {
 	if !ftpPassword(c, accessKey, otherAddr, secretKey) {
 		c.Fatal("right password from another address was refused")
 	}
+}
+
+// lockedOut makes three wrong SFTP passwords of login from attackerAddr and
+// checks that the right one is then refused there with exactly
+// errAuthentication, the answer to a wrong password, and accepted from
+// otherAddr.
+func lockedOut(c *check, login, secret string) {
+	c.Helper()
+	for i := 1; i <= 3; i++ {
+		if err := sftpPassword(login, attackerAddr, "wrong-password"); err != errAuthentication {
+			c.Fatalf("%s: wrong password %d: %v, want exactly errAuthentication", login, i, err)
+		}
+	}
+	if err := sftpPassword(login, attackerAddr, secret); err != errAuthentication {
+		c.Fatalf("%s: right password during the lockout: %v, want exactly errAuthentication", login, err)
+	}
+	if err := sftpPassword(login, otherAddr, secret); err != nil {
+		c.Fatalf("%s: right password from another address was refused: %v", login, err)
+	}
+}
+
+// The root user and a built-in user without the =svc suffix are limited
+// too (LDAP off): root comes through CheckKey's own branch, the plain user
+// through the internal path without the suffix.
+func (s *TestSuiteIAM) SFTPRootAndPlainUserLoginLimits(c *check) {
+	defer s.setBuiltinLoginLimits(c, testLoginLimits)()
+
+	lockedOut(c, s.accessKey, s.secretKey)
+	user, secret := s.newBuiltinUser(c)
+	lockedOut(c, user, secret)
+}
+
+// user=ldap has no fallback to the internal path: only the check on the
+// LDAP path can lock a service account out there, and the refusal must be
+// exactly errAuthentication, not the internal errSFTPServiceAccountRefused
+// (which wraps it, so errors.Is would not tell them apart).
+func (s *TestSuiteIAM) SFTPServiceAccountLDAPSuffixLoginLimits(c *check) {
+	defer s.setBuiltinLoginLimits(c, testLoginLimits)()
+
+	accessKey, secretKey := s.newLDAPServiceAccount(c)
+	lockedOut(c, accessKey+"=ldap", secretKey)
 }

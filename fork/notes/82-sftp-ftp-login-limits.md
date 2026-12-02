@@ -43,9 +43,9 @@ All "Recommended, accepted".
   - Dynamic: `mc admin config set` applies at once. Changed limits start
     afresh, as a change of `identity_ldap` does; the same limits applied
     again keep the state.
-  - `login_failure_delay` stays LDAP-only. It hides by timing whether an
-    LDAP user exists; a built-in account is looked up in memory, and its
-    time does not tell.
+  - `login_failure_delay` stays LDAP-only: it hides by timing whether an
+    LDAP user exists. Built-in accounts are not given such a floor here;
+    their lookup can tell by timing too, see "Found, not changed".
 - **Every built-in account counts,** the root user included. The lockout
   is on SFTP and FTP only; S3 and the Console are untouched.
 - **All three limits** (account + address, address across accounts,
@@ -69,9 +69,8 @@ All "Recommended, accepted".
      `SubSystems` is the set of valid names, and does not have it, so
      `config.SubSystems` becomes a new set, madmin-go's plus this one;
      madmin-go's set stays as it is. Also added to `SubSystemsDynamic`,
-     `SubSystemsSingleTargets` and `resolvableSubsystems` (environment
-     `MINIO_IDENTITY_BUILTIN_<KEY>`, and the value source in
-     `mc admin config get`). mc does not check subsystem names, so it
+     `SubSystemsSingleTargets` and `resolvableSubsystems` (so that
+     `ResolveConfigParam` reads `MINIO_IDENTITY_BUILTIN_<KEY>`). mc does not check subsystem names, so it
      needs no change.
    - `internal/config/identity/builtin`: `DefaultKVS`, `Help`, `Lookup`
      (environment, then the stored value, then the default; an empty
@@ -118,6 +117,11 @@ All "Recommended, accepted".
   refused while another was being checked; fixed in the same release by
   note 83 (the LDAP login queue). Built-in accounts were never affected
   (`Limiter.Check`).
+- **Downgrade note:** a configuration exported from this release
+  (`mc admin config export`) has an `identity_builtin` line; aursu.7 and
+  upstream refuse to import it ("unknown sub-system") until that line is
+  removed. A stored configuration downgrades without this: the server
+  skips subsystems it does not know.
 - **Upgrade note: SFTP and FTP behind a load balancer or NAT.** The
   client address is the TCP peer (no PROXY protocol). Behind source NAT
   all clients share one address, and failures on 10 accounts lock out
@@ -271,11 +275,9 @@ Checked against the code; two points were real.
   `SubSystemsDynamic` in map order and returns at the first error, and
   `globalAPIConfig.init` runs only inside that walk: an error of
   `identity_builtin` could leave `api` (request limits, CORS,
-  `trusted_proxies`) and others unapplied. `identity_builtin` now logs
-  the error and keeps the limits in force (the defaults at first); a
-  stored value cannot be invalid, since `validateConfig` refuses it
-  before it is saved. `TestApplyBuiltinLoginLimitsInvalidEnv` fails on
-  the old code with the error that stopped the walk.
+  `trusted_proxies`) and others unapplied. `identity_builtin` then logged
+  the error and kept the limits in force; the seventh review showed the
+  cost of that (below), and the walk itself is fixed there.
 - **`TearDownSuite` was skipped** when a test skipped or failed: without
   an LDAP server (every plain `go test ./cmd`) `c.Skipf` left the test
   servers running until the process ended. `defer suite.TearDownSuite(c)`
@@ -319,14 +321,13 @@ Checked against the code; two points were real.
   mock's empty address. `UnstartedTestServer` now starts each server with
   a fresh limiter; the review's place, `resetTestGlobals`, runs once per
   process. `-count=3` passes.
-- **Sixth: an environment override hid an unparsable stored value.**
-  `config set` does not refuse a key the environment overrides (only the
-  `idp` handlers do), and `Lookup` resolves the environment first, so
-  `login_lockout=soon` could be saved and fail once the variable was gone
-  (in the log at startup, and in a full import or restore; not in `config
-  set` of other subsystems, which validates only that one).
-  `builtin.CheckStored` now checks the stored values in validation
-  (`TestCheckStoredUnderEnv`).
+- **Sixth: "an environment override hid an unparsable stored value": not
+  real.** Taken at first (`builtin.CheckStored`, `6032059c8`) on the
+  evidence that `Lookup` with the environment on resolves the variable
+  first. But `validateConfig` turns the environment off
+  (`env.SetEnvOff`; `env.Get` then returns the default), so validation
+  always sees the stored values and refuses an unparsable one. The check
+  was redundant and was removed with the seventh review's commit.
 - **Sixth: `0s` in a lockout window turns that limit off in effect.**
   The help and the docs say so now. Not refused: `identity_ldap` has
   accepted `0s` since note 30, and refusing it would stop an LDAP
@@ -336,12 +337,49 @@ Checked against the code; two points were real.
   the LDAP path and count nowhere). Not taken: reading `value(key)` once
   in `Parse` (cosmetic).
 
+## Seventh review (2026-12-02)
+
+It read `13d330050`; three of its points were already fixed in
+`6032059c8` (the test state across servers, the time under the lock,
+`Check` on a nil limiter).
+
+- **`config set` answered "applied" while the limits stayed.**
+  Validation runs with the environment off, applying with it on: with an
+  invalid `MINIO_IDENTITY_BUILTIN_*` value, `13d330050` logged the error,
+  kept the old limits, and still let `mc admin config set` answer
+  `ConfigAppliedTrue`; a peer's reload reported nothing either, so
+  servers could differ silently. Fixed at the root:
+  `applyDynamicConfig` applies every dynamic subsystem and returns the
+  errors joined (`errors.Join`), and `identity_builtin` returns its error
+  again. Startup no longer depends on the map order (it logs the joined
+  error), and the admin call and the peer reload report it.
+  `TestApplyBuiltinLoginLimitsInvalidEnv`: the error is returned, the
+  limits stay, and `api` (`MINIO_API_CLUSTER_DEADLINE`) is applied in 20
+  walks; with the old stop-at-first-error loop it fails ("api was not
+  applied after the identity_builtin error"). This also fixes, for every
+  dynamic subsystem, what the third review found.
+- **The LDAP-path check was not covered by a test:** without a suffix
+  the internal fallback counts the failures anyway.
+  `SFTPServiceAccountLDAPSuffixLoginLimits` logs in as `<key>=ldap`, which
+  has no fallback, and requires exactly `errAuthentication` (the internal
+  `errSFTPServiceAccountRefused` wraps it, so `errors.Is` cannot tell).
+  Two mutations fail it: the LDAP path without the limiter (no lockout),
+  and `=ldap` returning the internal error.
+- **Root and a built-in user without `=svc`** are tested
+  (`SFTPRootAndPlainUserLoginLimits`).
+- **Note fixes:** a built-in lookup can tell by timing (see below); the
+  `resolvableSubsystems` wording; a downgrade note for exported
+  configurations (release notes).
+- Not taken: refusing `0s` windows (see the sixth review); reading
+  `value(key)` once in `Parse` (cosmetic).
+
 ## Found, not changed
 
-- **Any dynamic subsystem with an error stops the others at startup**
-  (`heal`, `batch`, `scanner`, `ilm`, … as `identity_builtin` did):
-  `applyDynamicConfig` returns at the first error, in map order. Outside
-  this change; for a separate one.
+- **Built-in account lookups can tell unknown accounts by timing:**
+  `IAMSys.CheckKey` reads the storage (`LoadUser`) when an access key is
+  not in memory, so a miss takes longer than a cached hit. As before this
+  change; the limits do not count unknown accounts, so they neither add
+  nor hide this.
 - **With LDAP on, built-in users cannot log in over FTP:** `CheckPasswd`
   then tries a service account and LDAP only, where SFTP falls back to
   built-in users. As before this change.

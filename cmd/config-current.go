@@ -384,9 +384,6 @@ func validateSubSysConfig(ctx context.Context, s config.Config, subSys string, o
 		if _, err := builtin.Lookup(s); err != nil {
 			return err
 		}
-		if err := builtin.CheckStored(s[config.IdentityBuiltinSubSys][config.Default]); err != nil {
-			return err
-		}
 	case config.IdentityPluginSubSys:
 		if _, err := idplugin.LookupConfig(s[config.IdentityPluginSubSys][config.Default],
 			NewHTTPTransport(), xhttp.DrainBody, globalSite.Region()); err != nil {
@@ -728,14 +725,12 @@ func applyDynamicConfigForSubSys(ctx context.Context, objAPI ObjectLayer, s conf
 	case config.IdentityBuiltinSubSys:
 		limits, err := builtin.Lookup(s)
 		if err != nil {
-			// Logged, not returned: applyDynamicConfig stops at the
-			// first error, so an invalid MINIO_IDENTITY_BUILTIN_* value
-			// would leave the other dynamic subsystems (api among them)
-			// unapplied at startup. The limits in force stay, the
-			// defaults at first. A stored value cannot be invalid:
-			// validateConfig refuses it before it is saved, also
-			// when the environment overrides it (builtin.CheckStored).
-			configLogIf(ctx, fmt.Errorf("Invalid identity_builtin configuration, the login limits stay as they were: %w", err))
+			// Only an invalid MINIO_IDENTITY_BUILTIN_* value gets here:
+			// validateConfig, run with the environment off, refuses an
+			// invalid stored one. The limits in force stay, the defaults
+			// at first; the error reaches the caller (startup log,
+			// mc admin config set, a peer's reload).
+			errs = append(errs, fmt.Errorf("Unable to apply identity_builtin config, the login limits stay as they were: %w", err))
 		} else {
 			globalBuiltinLoginLimiter.set(limits)
 		}
@@ -753,14 +748,18 @@ func applyDynamicConfigForSubSys(ctx context.Context, objAPI ObjectLayer, s conf
 
 // applyDynamicConfig will apply dynamic config values.
 // Dynamic systems should be in config.SubSystemsDynamic as well.
+//
+// Every subsystem is applied, and the errors are returned together: the
+// set is walked in map order, so stopping at the first error left a random
+// choice of the others (api among them) unapplied at startup.
 func applyDynamicConfig(ctx context.Context, objAPI ObjectLayer, s config.Config) error {
+	var errs []error
 	for subSys := range config.SubSystemsDynamic {
-		err := applyDynamicConfigForSubSys(ctx, objAPI, s, subSys)
-		if err != nil {
-			return err
+		if err := applyDynamicConfigForSubSys(ctx, objAPI, s, subSys); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Help - return sub-system level help
