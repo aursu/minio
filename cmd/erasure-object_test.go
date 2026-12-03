@@ -1281,3 +1281,20 @@ func TestGetObjectWithOutdatedDisks(t *testing.T) {
 		}
 	}
 }
+
+// joinErrs feeds the merrs tag of the audit record of a dangling object's
+// deletion: every drive's error, in drive order.
+func TestJoinErrs(t *testing.T) {
+	for _, tc := range []struct {
+		errs []error
+		want string
+	}{
+		{nil, ""},
+		{[]error{nil}, "<nil>"},
+		{[]error{nil, errDiskNotFound, errFileNotFound}, "<nil>," + errDiskNotFound.Error() + "," + errFileNotFound.Error()},
+	} {
+		if got := joinErrs(tc.errs); got != tc.want {
+			t.Errorf("joinErrs(%v) = %q, want %q", tc.errs, got, tc.want)
+		}
+	}
+}
