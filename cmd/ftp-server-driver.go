@@ -293,6 +293,11 @@ func checkFTPPassword(username, password, clientAddr string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
+	// Temporary credentials are not allowed, as over SFTP; getMinIOClient
+	// refuses them too, so a login with them could do nothing.
+	if ui.Credentials.IsTemp() {
+		return false, nil
+	}
 	return checkBuiltinSecret(context.Background(), "FTP", ui.Credentials, []byte(password), clientAddr), nil
 }
 

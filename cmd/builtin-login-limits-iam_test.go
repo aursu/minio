@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/minio/madmin-go/v3"
+	cr "github.com/minio/minio-go/v7/pkg/credentials"
 	xldap "github.com/minio/minio/internal/config/identity/ldap"
 	"golang.org/x/crypto/ssh"
 )
@@ -50,6 +51,7 @@ func TestIAMBuiltinLoginLimits(t *testing.T) {
 				suite.FTPBuiltinLoginLimits(c)
 				suite.SFTPRootAndPlainUserLoginLimits(c)
 				suite.BuiltinLoginLimitsInvalidValue(c)
+				suite.FTPRefusesTemporaryCredentials(c)
 
 				ldapServer := os.Getenv(EnvTestLDAPServer)
 				if ldapServer == "" {
@@ -346,5 +348,28 @@ func (s *TestSuiteIAM) FTPLDAPUserLogin(c *check) {
 	ok, err := checkFTPPassword("dillon", "wrong-password", client)
 	if ok || !errors.Is(err, xldap.ErrLoginFailed) {
 		c.Fatalf("LDAP user over FTP with a wrong password: %v, %v; want the LDAP login failure", ok, err)
+	}
+}
+
+// Temporary (STS) credentials of a built-in user cannot log in over FTP,
+// as over SFTP: they are refused before the secret is compared.
+func (s *TestSuiteIAM) FTPRefusesTemporaryCredentials(c *check) {
+	const client = "203.0.113.31" // not shared with the other tests
+	user, secret := s.newBuiltinUser(c)
+	assumeRole := cr.STSAssumeRole{
+		Client:      s.TestSuiteCommon.client,
+		STSEndpoint: s.endPoint,
+		Options:     cr.STSAssumeRoleOptions{AccessKey: user, SecretKey: secret},
+	}
+	value, err := assumeRole.Retrieve()
+	if err != nil {
+		c.Fatalf("Unable to get STS credentials: %v", err)
+	}
+
+	if err := sftpPassword(value.AccessKeyID, client, value.SecretAccessKey); !errors.Is(err, errAuthentication) {
+		c.Fatalf("SFTP with temporary credentials: %v, want errAuthentication", err)
+	}
+	if ok, err := checkFTPPassword(value.AccessKeyID, value.SecretAccessKey, client); ok || err != nil {
+		c.Fatalf("FTP with temporary credentials: %v, %v; want refused", ok, err)
 	}
 }
