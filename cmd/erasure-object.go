@@ -1597,7 +1597,14 @@ func (er erasureObjects) putObject(ctx context.Context, bucket string, object st
 			// part.1's - in such a scenario we must return as if client
 			// disconnected. This means that erasure.Encode() CreateFile()
 			// did not do anything.
-			return ObjectInfo{}, IncompleteBody{Bucket: bucket, Object: object}
+			//
+			// It also happens when the temporary files were written and
+			// then removed: a server that starts moves its drives'
+			// .minio.sys/tmp away (bgFormatErasureCleanupTmp), so a peer
+			// saving pool.bin at the same time finds nothing to rename.
+			// The cause lets the startup retries tell this from a short
+			// client body (configRetriableErrors).
+			return ObjectInfo{}, IncompleteBody{Bucket: bucket, Object: object, Err: errFileNotFound}
 		}
 		return ObjectInfo{}, toObjectErr(err, bucket, object)
 	}

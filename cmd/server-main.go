@@ -521,6 +521,16 @@ func configRetriableErrors(err error) bool {
 	rquorum := InsufficientReadQuorum{}
 	wquorum := InsufficientWriteQuorum{}
 
+	// toObjectErr turns io.ErrUnexpectedEOF, io.ErrShortWrite and
+	// deadlines into IncompleteBody, so that a write to a peer that is
+	// still starting (pool.bin saved to every pool at startup) was fatal,
+	// although io.ErrUnexpectedEOF is retried below. A cancellation is not
+	// retried: the server is stopping. The cause is compared by its text,
+	// as toObjectErr does: errors from peers arrive as text.
+	var incomplete IncompleteBody
+	incompleteBody := errors.As(err, &incomplete) &&
+		incomplete.Err != nil && incomplete.Err.Error() != context.Canceled.Error()
+
 	// One of these retriable errors shall be retried.
 	return errors.Is(err, errDiskNotFound) ||
 		errors.Is(err, errConfigNotFound) ||
@@ -533,6 +543,7 @@ func configRetriableErrors(err error) bool {
 		isErrObjectNotFound(err) ||
 		isErrBucketNotFound(err) ||
 		errors.Is(err, os.ErrDeadlineExceeded) ||
+		incompleteBody ||
 		notInitialized
 }
 
