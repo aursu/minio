@@ -128,3 +128,48 @@ peers.
   password after three wrong ones on nodes 1–3 is accepted on all four
   nodes; with this change it is refused on all four, accepted from
   another address, and node 3 logs the one lockout.
+
+## Reviews (2026-12-03)
+
+Two reviews of #137 (the second read it together with #138). Each point
+was checked against the code.
+
+**Changed:**
+
+- **A server that only receives others' failures did not sweep the pair
+  table.** `countFailureLocked` created pair states without
+  `sweepLocked`; with the address and account limits on (the defaults)
+  their creation swept anyway, but with only the pair limit, a server
+  that takes no logins itself (all SFTP behind one node) kept every
+  shared failure. It sweeps before a new pair state now.
+  `TestApplySweeps`: 5000 shared failures that expire keep at most
+  2 × `minSweep` states; without the sweep, 5000.
+- **The counts in log-once lines.** `peersLogOnceIf` deduplicates by the
+  text, so "N events not shared" with a different N each 100 ms would
+  have written a line each time during a flood. `countLog` logs at once,
+  then at most once a minute with the total since its last line.
+  `TestCountLog`.
+- **Pool reuse guard:** `TestLoginLimitBatchPoolReuse`, two batches in
+  turn through `loginLimitBatchPool`, the second with only built-in
+  events: no LDAP event of the first leaks in. (`JSONPool.new` zeroes the
+  value; the test keeps it that way.)
+
+**Not changed:**
+
+- **"The LDAP publisher is lost when `identity_ldap` is reloaded at run
+  time":** it is not dynamic (not in `config.SubSystemsDynamic`; a change
+  takes a restart), and `sys.LDAPConfig` is assigned in one place, where
+  the publisher is set; copies (`Clone`) share the limiter.
+- **"One batch shared by parallel `Call`s races with the pool":**
+  neither `SingleHandler.Call` nor `JSON.MarshalMsg` puts the value back;
+  the goroutines only read it.
+- **`globalIAMSys.Lock` → `RLock`:** `IAMSys` embeds a `sync.Mutex`; the
+  lock is taken once per received batch to read a pointer.
+- **`context.Background()` in the handler:** the other peer handlers do
+  the same (32 against 2).
+- **A race on `globalNotificationSys` at startup:** `initAllSubsystems`
+  runs synchronously in `bootstrapTrace`, before `startLoginLimitShare`.
+- **A spurious success event after an old lockout, two servers logging
+  one lockout near the threshold, one queue for both limiters:**
+  harmless (applying a success twice changes nothing), the 100 ms race
+  the design accepts, and a full queue is already best-effort and logged.

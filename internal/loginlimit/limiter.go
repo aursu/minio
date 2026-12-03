@@ -421,6 +421,9 @@ func (l *Limiter) countFailureLocked(k loginKey, now time.Time) (lockout string)
 	if l.pairLimit() {
 		st := l.state[k]
 		if st == nil {
+			// A server that only receives the failures of others (Apply)
+			// adds states here, never in attemptLocked: sweep here too.
+			l.sweepLocked(now)
 			st = &loginState{}
 			l.state[k] = st
 		}

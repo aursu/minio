@@ -68,6 +68,38 @@ type loginLimitShare struct {
 	mu      sync.Mutex
 	pending loginLimitBatch
 	dropped int
+
+	// droppedLog and invalidLog report the events dropped from a full
+	// queue and the invalid events received.
+	droppedLog, invalidLog countLog
+}
+
+// countLogInterval is how often a countLog writes a line at most.
+const countLogInterval = time.Minute
+
+// countLog logs a count at most once per countLogInterval, with the total
+// since its last line. A count in the text of a log-once message would
+// make every different count a new line.
+type countLog struct {
+	mu       sync.Mutex
+	total    int
+	loggedAt time.Time
+}
+
+// add counts n and, when the interval has passed, logs the total with
+// format, which takes the total.
+func (c *countLog) add(ctx context.Context, n int, format string) {
+	c.mu.Lock()
+	c.total += n
+	now := time.Now()
+	if now.Sub(c.loggedAt) < countLogInterval {
+		c.mu.Unlock()
+		return
+	}
+	total := c.total
+	c.total, c.loggedAt = 0, now
+	c.mu.Unlock()
+	peersLogIf(ctx, fmt.Errorf(format, total))
 }
 
 var globalLoginLimitShare = &loginLimitShare{}
@@ -112,7 +144,7 @@ func (s *loginLimitShare) run(ctx context.Context) {
 		}
 		batch, dropped := s.take()
 		if dropped > 0 {
-			peersLogOnceIf(ctx, fmt.Errorf("login limits: %d events not shared, the queue was full", dropped), "login-limit-share-dropped")
+			s.droppedLog.add(ctx, dropped, "login limits: %d events not shared, the queue was full")
 		}
 		if batch.len() > 0 {
 			s.send(ctx, &batch)
@@ -170,7 +202,7 @@ func applyLoginLimitBatch(ctx context.Context, batch *loginLimitBatch) error {
 		}
 	}
 	if invalid > 0 {
-		peersLogOnceIf(ctx, fmt.Errorf("login limits: %d invalid events received", invalid), "login-limit-share-invalid")
+		globalLoginLimitShare.invalidLog.add(ctx, invalid, "login limits: %d invalid events received")
 	}
 	return nil
 }

@@ -110,3 +110,50 @@ func TestBuiltinLoginLimiterPublisherKept(t *testing.T) {
 		t.Fatalf("the new limiter published %d events, want 1", len(events))
 	}
 }
+
+// A count is logged at once, then only collected until the interval has
+// passed, so that a different count does not make a new line each time.
+func TestCountLog(t *testing.T) {
+	var c countLog
+	ctx := context.Background()
+	c.add(ctx, 5, "test: %d")
+	if c.total != 0 || c.loggedAt.IsZero() {
+		t.Fatalf("first count: total %d, logged at %v; want logged at once", c.total, c.loggedAt)
+	}
+	c.add(ctx, 7, "test: %d")
+	c.add(ctx, 9, "test: %d")
+	if c.total != 16 {
+		t.Fatalf("within the interval: total %d, want 16 collected", c.total)
+	}
+	c.loggedAt = c.loggedAt.Add(-countLogInterval)
+	c.add(ctx, 1, "test: %d")
+	if c.total != 0 {
+		t.Fatalf("after the interval: total %d, want logged", c.total)
+	}
+}
+
+// A batch taken from the pool after another holds none of its events,
+// although its JSON leaves an empty field out.
+func TestLoginLimitBatchPoolReuse(t *testing.T) {
+	first := loginLimitBatch{
+		LDAP:    []loginlimit.Event{{Kind: loginlimit.EventFailed, Account: "uid=a,dc=min,dc=io", Addr: "192.0.2.1"}},
+		Builtin: []loginlimit.Event{{Kind: loginlimit.EventFailed, Account: "user", Addr: "192.0.2.1"}},
+	}
+	second := loginLimitBatch{Builtin: []loginlimit.Event{{Kind: loginlimit.EventFailed, Account: "other", Addr: "192.0.2.2"}}}
+	for range 100 { // sync.Pool may or may not hand the same value back
+		for i, in := range []*loginLimitBatch{&first, &second} {
+			b, err := loginLimitBatchPool.NewJSONWith(in).MarshalMsg(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := loginLimitBatchPool.NewJSON()
+			if _, err = out.UnmarshalMsg(b); err != nil {
+				t.Fatal(err)
+			}
+			if got := out.Value(); i == 1 && (len(got.LDAP) != 0 || len(got.Builtin) != 1) {
+				t.Fatalf("second batch: %+v; want only its own event", *got)
+			}
+			out.Recycle()
+		}
+	}
+}

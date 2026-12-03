@@ -19,6 +19,7 @@ package loginlimit
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -197,5 +198,23 @@ func TestApplyInvalid(t *testing.T) {
 	none.SetPublisher(func(Event) {})
 	if err := none.Apply(Event{Kind: EventFailed, Account: dn, Addr: addr}); err != nil {
 		t.Fatalf("nil limiter: %v", err)
+	}
+}
+
+// A server that only receives the failures of others still sweeps them:
+// with the address and account limits off, Apply alone adds states.
+func TestApplySweeps(t *testing.T) {
+	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 10, Lockout: time.Minute}
+	l, c := testLimiter(limits)
+	for i := range 5000 {
+		if err := l.Apply(Event{Kind: EventFailed, Account: dn, Addr: fmt.Sprintf("2001:db8:%x::1", i)}); err != nil {
+			t.Fatal(err)
+		}
+		if i%100 == 99 {
+			c.advance(2 * time.Minute) // the failures so far expire
+		}
+	}
+	if n := len(l.state); n > 2*minSweep {
+		t.Fatalf("%d states kept from expired shared failures, want at most %d", n, 2*minSweep)
 	}
 }
