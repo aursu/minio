@@ -387,7 +387,8 @@ It read `13d330050`; three of its points were already fixed in
   does (`ui.Credentials.IsTemp()`), and `docs/ftp/README.md` says
   rotating credentials may not log in. Outside this change; for a
   separate one. Refuse them there before `checkBuiltinSecret`, as
-  SFTP does, so that they never count against the limits.
+  SFTP does, so that they never count against the limits. **Fixed in
+  note 88.**
 
 ## Coverage (2026-12-03)
 
