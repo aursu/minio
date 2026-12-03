@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/minio/minio/internal/grid"
+	"github.com/minio/minio/internal/logger"
 	"github.com/minio/minio/internal/loginlimit"
 )
 
@@ -205,6 +206,15 @@ func applyLoginLimitBatch(ctx context.Context, batch *loginLimitBatch) error {
 		globalLoginLimitShare.invalidLog.add(ctx, invalid, "login limits: %d invalid events received")
 	}
 	return nil
+}
+
+// initLoginLimitLogging logs a login limiter's table that is full of waits
+// and lockouts (internal/loginlimit/bound.go); the limiter logs it at most
+// once a minute.
+func initLoginLimitLogging(ctx context.Context) {
+	loginlimit.SetOverflowLogger(func(err error) {
+		logger.LogIf(ctx, "login-limits", err)
+	})
 }
 
 // startLoginLimitShare makes the limiters share their results with the

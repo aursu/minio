@@ -128,6 +128,14 @@ type Limiter struct {
 	// success of an account and address with failures, for the other
 	// servers (SetPublisher).
 	publish func(Event)
+	// maxEntries bounds each table (bound.go); overflowLoggedAt is when a
+	// full table was last logged.
+	maxEntries       int
+	overflowLoggedAt time.Time
+	// fullUntil is, per table, when an entry of a table found full of
+	// waits and lockouts can go at the earliest (bound.go).
+	fullUntil map[string]time.Time
+	fullScans int // scans of full tables, for the tests
 }
 
 const minSweep = 1024
@@ -205,6 +213,8 @@ func New(limits Limits) *Limiter {
 		accounts:        make(map[string]*accountState),
 		nextSweep:       minSweep,
 		waiting:         make(map[loginKey]int),
+		maxEntries:      maxEntries,
+		fullUntil:       make(map[string]time.Time),
 	}
 }
 
@@ -376,6 +386,9 @@ func (l *Limiter) attemptLocked(k loginKey, now time.Time, hold bool) (ok bool, 
 		// Sweep before the new state is in the map: until it is in
 		// flight, it would look expired and be swept.
 		l.sweepLocked(now)
+		if !l.roomForPairLocked(now) {
+			return true, 0, nil // not tracked (bound.go)
+		}
 		st = &loginState{}
 		l.state[k] = st
 	}
@@ -418,8 +431,7 @@ func (l *Limiter) failedLocked(k loginKey, now time.Time) (lockout string) {
 // with l.mu held, and describes the lockout it starts, if any.
 func (l *Limiter) countFailureLocked(k loginKey, now time.Time) (lockout string) {
 	account := k.account
-	if l.pairLimit() {
-		st := l.state[k]
+	if st := l.state[k]; l.pairLimit() && (st != nil || l.roomForPairLocked(now)) {
 		if st == nil {
 			// A server that only receives the failures of others (Apply)
 			// adds states here, never in attemptLocked: sweep here too.
@@ -437,8 +449,7 @@ func (l *Limiter) countFailureLocked(k loginKey, now time.Time) (lockout string)
 			st.next = now.Add(l.waitAfter(st.failures))
 		}
 	}
-	if l.addressLimit() {
-		as := l.addresses[k.addr]
+	if as := l.addresses[k.addr]; l.addressLimit() && (as != nil || l.roomForAddressLocked(now)) {
 		if as == nil {
 			l.sweepLocked(now) // before the new, still empty state is in the map
 			as = &addressState{failed: make(map[string]time.Time)}
@@ -456,8 +467,7 @@ func (l *Limiter) countFailureLocked(k loginKey, now time.Time) (lockout string)
 				k.addr, l.limits.AddressLockout, l.limits.MaxAccountsPerAddress)
 		}
 	}
-	if l.accountLimit() {
-		ac := l.accounts[account]
+	if ac := l.accounts[account]; l.accountLimit() && (ac != nil || l.roomForAccountLocked(now)) {
 		if ac == nil {
 			l.sweepLocked(now) // before the new, still empty state is in the map
 			ac = &accountState{}
