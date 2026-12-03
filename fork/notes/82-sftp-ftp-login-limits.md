@@ -388,3 +388,25 @@ It read `13d330050`; three of its points were already fixed in
   rotating credentials may not log in. Outside this change; for a
   separate one. Refuse them there before `checkBuiltinSecret`, as
   SFTP does, so that they never count against the limits.
+
+## Coverage (2026-12-03)
+
+Measured on `master` `23f87f19e` with `-coverpkg` over `cmd`,
+`internal/loginlimit`, `internal/config` and the identity packages,
+OpenLDAP present, against every non-test line this change added: 209 of
+214 statement lines covered. Two tests close three of the five:
+
+- `BuiltinLoginLimitsInvalidValue`: `mc admin config set` refuses invalid
+  `identity_builtin` values (not a number, not a duration, NaN, an unknown
+  key), the limits in force stay, and the value is not stored. Without the
+  `identity_builtin` case in `validateSubSysConfig` the request still
+  fails, at apply time, but `login_max_failures=abc` is stored: the test
+  checks the stored configuration for that reason.
+- `FTPLDAPUserLogin`: an LDAP user logs in over FTP with the right
+  password and gets the LDAP login failure with a wrong one (the
+  `LDAPConfig.Bind` call this change gave the client address).
+
+Now 212 of 214. Left: the `CheckPasswd` wrapper (two lines), which only a
+live FTP server reaches; its body is `checkFTPPassword`, covered.
+`internal/loginlimit` is at 97.6 %: `Failed` without `Attempt` and two
+lockouts starting in one failure are not reached.
