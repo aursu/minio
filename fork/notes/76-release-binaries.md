@@ -10,7 +10,7 @@ checksum files:
 | Asset | Content |
 |---|---|
 | `minio-linux-amd64`, `minio-linux-arm64` | static Linux builds (`CGO_ENABLED=0`, `-tags kqueue`, `-trimpath`, the image's ldflags and version stamp) |
-| `minio-linux-<arch>.sha256sum` | `<sha256>  minio`, the format of upstream's `dl.min.io` files: the documented install saves the download as `minio` |
+| `minio-linux-<arch>.sha256sum` | `<sha256>  minio`, the format of upstream's `dl.min.io` files: the documented install saves the download as `minio` (aursu.7 and aursu.8; from aursu.9 `<sha256>  minio-linux-<arch>`, and the premise is corrected: note 90) |
 | `minio-linux-<arch>.minisig` | minisign signature with the fork's release key (ID `2E3AFDFB5DE980EF`), which `mc admin update` checks (note 78) |
 
 They are what `https://github.com/aursu/minio/releases/latest/download/<asset>`

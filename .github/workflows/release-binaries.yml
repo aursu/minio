@@ -99,8 +99,8 @@ jobs:
           outputs: type=local,dest=dist
           cache-from: type=gha,scope=release-image
 
-      # The checksum file names the binary "minio", as upstream's did: the
-      # documented install saves the download as minio.
+      # The checksum file names the asset, so that sha256sum -c works on the
+      # files as downloaded (note 90).
       - name: Check and checksum
         shell: bash
         working-directory: dist
@@ -118,7 +118,7 @@ jobs:
           [[ $version == "minio version $TAG (commit-id=$COMMIT)" ]] ||
             { echo "::error::expected minio version $TAG (commit-id=$COMMIT)"; exit 1; }
           for bin in minio-linux-amd64 minio-linux-arm64; do
-            sha256sum "$bin" | awk '{ print $1 "  minio" }' >"$bin.sha256sum"
+            sha256sum "$bin" >"$bin.sha256sum"
             cat "$bin.sha256sum"
           done
 
@@ -251,10 +251,11 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends minisign >/dev/null
           for arch in amd64 arm64; do
             url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/minio-linux-$arch"
-            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/get/minio" "$url"
-            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/get/minio.sha256sum" "$url.sha256sum"
-            (cd "$RUNNER_TEMP/get" && sha256sum -c minio.sha256sum)
-            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/get/minio.minisig" "$url.minisig"
-            minisign -V -P "$MINISIGN_PUBLIC_KEY" -m "$RUNNER_TEMP/get/minio" -x "$RUNNER_TEMP/get/minio.minisig"
-            cmp "$RUNNER_TEMP/get/minio" "minio-linux-$arch"
+            bin="$RUNNER_TEMP/get/minio-linux-$arch"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$bin" "$url"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$bin.sha256sum" "$url.sha256sum"
+            (cd "$RUNNER_TEMP/get" && sha256sum -c "minio-linux-$arch.sha256sum")
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$bin.minisig" "$url.minisig"
+            minisign -V -P "$MINISIGN_PUBLIC_KEY" -m "$bin" -x "$bin.minisig"
+            cmp "$bin" "minio-linux-$arch"
           done
