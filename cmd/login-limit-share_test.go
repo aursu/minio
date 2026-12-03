@@ -1,0 +1,112 @@
+// Copyright (c) 2015-2026 MinIO, Inc.
+//
+// This file is part of MinIO Object Storage stack
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+package cmd
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/minio/minio/internal/loginlimit"
+)
+
+// The queue keeps at most loginLimitShareMaxEvents events, counts the
+// ones it drops, and take empties it.
+func TestLoginLimitShareQueue(t *testing.T) {
+	var s loginLimitShare
+	e := loginlimit.Event{Kind: loginlimit.EventFailed, Account: "user", Addr: "192.0.2.1"}
+	for range loginLimitShareMaxEvents {
+		s.publishBuiltin(e)
+	}
+	s.publishLDAP(e)
+	s.publishBuiltin(e)
+	batch, dropped := s.take()
+	if batch.len() != loginLimitShareMaxEvents || len(batch.LDAP) != 0 || dropped != 2 {
+		t.Fatalf("queued %d (LDAP %d), dropped %d; want %d, 0, 2", batch.len(), len(batch.LDAP), dropped, loginLimitShareMaxEvents)
+	}
+	if batch, dropped = s.take(); batch.len() != 0 || dropped != 0 {
+		t.Fatalf("after take: %d queued, %d dropped", batch.len(), dropped)
+	}
+}
+
+// A batch survives the trip through grid's JSON payload.
+func TestLoginLimitBatchPayload(t *testing.T) {
+	in := loginLimitBatch{
+		LDAP:    []loginlimit.Event{{Kind: loginlimit.EventFailed, Account: "uid=dillon,ou=people,dc=min,dc=io", Addr: "2001:db8::/64"}},
+		Builtin: []loginlimit.Event{{Kind: loginlimit.EventSucceeded, Account: "user", Addr: "192.0.2.1"}},
+	}
+	b, err := loginLimitBatchPool.NewJSONWith(&in).MarshalMsg(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := loginLimitBatchPool.NewJSON()
+	if _, err = out.UnmarshalMsg(b); err != nil {
+		t.Fatal(err)
+	}
+	got := out.Value()
+	if len(got.LDAP) != 1 || got.LDAP[0] != in.LDAP[0] || len(got.Builtin) != 1 || got.Builtin[0] != in.Builtin[0] {
+		t.Fatalf("got %+v, want %+v", *got, in)
+	}
+}
+
+// A received batch is applied to the limiters; one larger than any server
+// sends is refused whole, and an invalid event is skipped.
+func TestApplyLoginLimitBatch(t *testing.T) {
+	saved := globalBuiltinLoginLimiter
+	defer func() { globalBuiltinLoginLimiter = saved }()
+	globalBuiltinLoginLimiter = newBuiltinLoginLimiter()
+	ctx := context.Background()
+
+	if err := applyLoginLimitBatch(ctx, nil); !errors.Is(err, errLoginLimitBatch) {
+		t.Fatalf("nil batch: %v", err)
+	}
+	huge := loginLimitBatch{Builtin: make([]loginlimit.Event, loginLimitShareMaxEvents+1)}
+	if err := applyLoginLimitBatch(ctx, &huge); !errors.Is(err, errLoginLimitBatch) {
+		t.Fatalf("oversized batch: %v", err)
+	}
+
+	batch := loginLimitBatch{Builtin: []loginlimit.Event{
+		{Kind: loginlimit.EventFailed, Account: "user", Addr: "192.0.2.1"},
+		{Kind: 0, Account: "user", Addr: "192.0.2.1"}, // invalid, skipped
+	}}
+	if err := applyLoginLimitBatch(ctx, &batch); err != nil {
+		t.Fatal(err)
+	}
+	ok, wait := globalBuiltinLoginLimiter.get().Attempt("user", "192.0.2.1")
+	if ok || wait <= 0 || wait > time.Second {
+		t.Fatalf("after a shared failure: ok %v, wait %v; want the first wait", ok, wait)
+	}
+}
+
+// A limiter that replaces the one in force keeps sharing its results.
+func TestBuiltinLoginLimiterPublisherKept(t *testing.T) {
+	b := newBuiltinLoginLimiter()
+	var events []loginlimit.Event
+	b.setPublisher(func(e loginlimit.Event) { events = append(events, e) })
+	limits := b.current()
+	limits.MaxFailures = 3
+	b.set(limits)
+	if ok, _ := b.get().Attempt("user", "192.0.2.1"); !ok {
+		t.Fatal("attempt refused")
+	}
+	b.get().Failed("user", "192.0.2.1")
+	if len(events) != 1 {
+		t.Fatalf("the new limiter published %d events, want 1", len(events))
+	}
+}

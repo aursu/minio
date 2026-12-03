@@ -37,6 +37,9 @@ type builtinLoginLimiter struct {
 	mu      sync.RWMutex
 	limits  loginlimit.Limits
 	limiter *loginlimit.Limiter
+	// publish shares the limiter's results with the other servers of a
+	// cluster; nil on a single server.
+	publish func(loginlimit.Event)
 }
 
 // globalBuiltinLoginLimiter starts with the defaults, so that no login is
@@ -59,6 +62,18 @@ func (b *builtinLoginLimiter) set(limits loginlimit.Limits) {
 		return
 	}
 	b.limits, b.limiter = limits, loginlimit.New(limits)
+	if b.publish != nil {
+		b.limiter.SetPublisher(b.publish)
+	}
+}
+
+// setPublisher makes the limiter in force, and every one that replaces it,
+// share its results through publish.
+func (b *builtinLoginLimiter) setPublisher(publish func(loginlimit.Event)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.publish = publish
+	b.limiter.SetPublisher(publish)
 }
 
 // current returns the limits in force.

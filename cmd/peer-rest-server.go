@@ -249,6 +249,15 @@ func (s *peerRESTServer) DeleteUserHandler(mss *grid.MSS) (np grid.NoPayload, ne
 	return np, nerr
 }
 
+// LoginLimitEventsHandler applies the login results another server of the
+// cluster shares (login-limit-share.go).
+func (s *peerRESTServer) LoginLimitEventsHandler(batch *grid.JSON[loginLimitBatch]) (np grid.NoPayload, nerr *grid.RemoteErr) {
+	if err := applyLoginLimitBatch(context.Background(), batch.Value()); err != nil {
+		return np, grid.NewRemoteErr(err)
+	}
+	return np, nil
+}
+
 // LoadUserHandler - reloads a user on the server.
 func (s *peerRESTServer) LoadUserHandler(mss *grid.MSS) (np grid.NoPayload, nerr *grid.RemoteErr) {
 	objAPI := newObjectLayerFn()
@@ -1405,6 +1414,7 @@ func registerPeerRESTHandlers(router *mux.Router, gm *grid.Manager) {
 	logger.FatalIf(loadSvcActRPC.Register(gm, server.LoadServiceAccountHandler), "unable to register handler")
 	logger.FatalIf(loadTransitionTierConfigRPC.Register(gm, server.LoadTransitionTierConfigHandler), "unable to register handler")
 	logger.FatalIf(loadUserRPC.Register(gm, server.LoadUserHandler), "unable to register handler")
+	logger.FatalIf(loginLimitEventsRPC.Register(gm, server.LoginLimitEventsHandler), "unable to register handler")
 	logger.FatalIf(localStorageInfoRPC.Register(gm, server.LocalStorageInfoHandler), "unable to register handler")
 	logger.FatalIf(makeBucketRPC.Register(gm, server.MakeBucketHandler), "unable to register handler")
 	logger.FatalIf(reloadPoolMetaRPC.Register(gm, server.ReloadPoolMetaHandler), "unable to register handler")
