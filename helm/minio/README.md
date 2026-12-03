@@ -6,7 +6,7 @@ MinIO is a High Performance Object Storage released under GNU Affero General Pub
 
 | IMPORTANT |
 | -------------------------- |
-| This Helm chart is community built and maintained. In the [`aursu/minio`](https://github.com/aursu/minio) fork, [`values.yaml`](./values.yaml) defaults to the fork's release image `ghcr.io/aursu/minio:RELEASE.2026-12-01T11-12-05Z.aursu.7` for both the server and `mc` (the upstream `quay.io/minio` images are no longer available). Set `image.tag` and `mcImage.tag` to pin another `RELEASE.*.aursu.*` release. <br/><br/> Upstream MinIO also published a separate [MinIO Kubernetes Operator and Tenant Helm Chart](https://github.com/minio/operator/tree/master/helm); see [Deploy Operator With Helm](https://github.com/aursu/docs/blob/main/source/operations/deployments/k8s-deploy-operator-helm-on-kubernetes.rst) for historical Operator docs. |
+| This Helm chart is community built and maintained. In the [`aursu/minio`](https://github.com/aursu/minio) fork, [`values.yaml`](./values.yaml) defaults to the fork's release image `ghcr.io/aursu/minio:RELEASE.2026-12-03T07-45-06Z.aursu.8` for both the server and `mc` (the upstream `quay.io/minio` images are no longer available). Set `image.tag` and `mcImage.tag` to pin another `RELEASE.*.aursu.*` release. <br/><br/> Upstream MinIO also published a separate [MinIO Kubernetes Operator and Tenant Helm Chart](https://github.com/minio/operator/tree/master/helm); see [Deploy Operator With Helm](https://github.com/aursu/docs/blob/main/source/operations/deployments/k8s-deploy-operator-helm-on-kubernetes.rst) for historical Operator docs. |
 
 ## Introduction
 
