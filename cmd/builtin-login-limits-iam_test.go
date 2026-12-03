@@ -24,9 +24,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/minio/madmin-go/v3"
+	xldap "github.com/minio/minio/internal/config/identity/ldap"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -47,6 +49,7 @@ func TestIAMBuiltinLoginLimits(t *testing.T) {
 				suite.SFTPBuiltinLoginLimits(c)
 				suite.FTPBuiltinLoginLimits(c)
 				suite.SFTPRootAndPlainUserLoginLimits(c)
+				suite.BuiltinLoginLimitsInvalidValue(c)
 
 				ldapServer := os.Getenv(EnvTestLDAPServer)
 				if ldapServer == "" {
@@ -57,6 +60,7 @@ func TestIAMBuiltinLoginLimits(t *testing.T) {
 				suite.SFTPServiceAccountLoginLimitsWithLDAP(c)
 				suite.FTPServiceAccountLoginLimitsWithLDAP(c)
 				suite.SFTPServiceAccountLDAPSuffixLoginLimits(c)
+				suite.FTPLDAPUserLogin(c)
 			},
 		)
 	}
@@ -287,4 +291,60 @@ func (s *TestSuiteIAM) SFTPServiceAccountLDAPSuffixLoginLimits(c *check) {
 
 	accessKey, secretKey := s.newLDAPServiceAccount(c)
 	lockedOut(c, accessKey+"=ldap", secretKey)
+}
+
+// An invalid identity_builtin value is refused by mc admin config set, and
+// the limits in force stay as they were.
+func (s *TestSuiteIAM) BuiltinLoginLimitsInvalidValue(c *check) {
+	ctx, cancel := context.WithTimeout(context.Background(), testDefaultTimeout)
+	defer cancel()
+	before := globalBuiltinLoginLimiter.current()
+	for _, kvs := range []string{
+		"login_max_failures=abc",
+		"login_backoff=soon",
+		"login_backoff_factor=NaN",
+		"login_max_failure=3", // not a key
+	} {
+		if _, err := s.adm.SetConfigKV(ctx, "identity_builtin "+kvs); err == nil {
+			c.Fatalf("identity_builtin %s was accepted", kvs)
+		}
+		if got := globalBuiltinLoginLimiter.current(); got != before {
+			c.Fatalf("after identity_builtin %s the limits are %+v, want %+v", kvs, got, before)
+		}
+		stored, err := s.adm.GetConfigKV(ctx, "identity_builtin")
+		if err != nil {
+			c.Fatalf("Unable to get identity_builtin: %v", err)
+		}
+		if strings.Contains(string(stored), kvs) {
+			c.Fatalf("identity_builtin %s was stored: %s", kvs, stored)
+		}
+	}
+}
+
+// An LDAP user logs in over FTP with the right password and is refused
+// with a wrong one.
+func (s *TestSuiteIAM) FTPLDAPUserLogin(c *check) {
+	const client = "203.0.113.30" // not shared with the other tests
+	ctx, cancel := context.WithTimeout(context.Background(), testDefaultTimeout)
+	defer cancel()
+	policyReq := madmin.PolicyAssociationReq{
+		Policies: []string{"readonly"},
+		User:     "uid=dillon,ou=people,ou=swengg,dc=min,dc=io",
+	}
+	if _, err := s.adm.AttachPolicyLDAP(ctx, policyReq); err != nil {
+		c.Fatalf("Unable to attach a policy to dillon: %v", err)
+	}
+	defer func() {
+		if _, err := s.adm.DetachPolicyLDAP(ctx, policyReq); err != nil {
+			c.Fatalf("Unable to detach the policy from dillon: %v", err)
+		}
+	}()
+
+	if ok, err := checkFTPPassword("dillon", "dillon", client); !ok || err != nil {
+		c.Fatalf("LDAP user over FTP with the right password: %v, %v", ok, err)
+	}
+	ok, err := checkFTPPassword("dillon", "wrong-password", client)
+	if ok || !errors.Is(err, xldap.ErrLoginFailed) {
+		c.Fatalf("LDAP user over FTP with a wrong password: %v, %v; want the LDAP login failure", ok, err)
+	}
 }
