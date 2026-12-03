@@ -128,14 +128,12 @@ type Limiter struct {
 	// success of an account and address with failures, for the other
 	// servers (SetPublisher).
 	publish func(Event)
-	// maxEntries bounds each table (bound.go); overflowLoggedAt is when a
-	// full table was last logged.
-	maxEntries       int
-	overflowLoggedAt time.Time
-	// fullUntil is, per table, when an entry of a table found full of
-	// waits and lockouts can go at the earliest (bound.go).
-	fullUntil map[string]time.Time
-	fullScans int // scans of full tables, for the tests
+	// maxEntries bounds each table; bounds holds each table's bound
+	// state; overflowLog reports a full table (bound.go).
+	maxEntries  int
+	bounds      [tableCount]tableBound
+	overflowLog func(error)
+	fullScans   int // scans of full tables, for the tests
 }
 
 const minSweep = 1024
@@ -214,7 +212,6 @@ func New(limits Limits) *Limiter {
 		nextSweep:       minSweep,
 		waiting:         make(map[loginKey]int),
 		maxEntries:      maxEntries,
-		fullUntil:       make(map[string]time.Time),
 	}
 }
 

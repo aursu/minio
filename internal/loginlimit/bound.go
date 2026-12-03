@@ -20,7 +20,6 @@ package loginlimit
 import (
 	"fmt"
 	"slices"
-	"sync/atomic"
 	"time"
 )
 
@@ -28,45 +27,68 @@ import (
 // the addresses and the accounts. Guesses from many addresses (IPv6 counts
 // per /64) would otherwise grow them without bound, on every server of a
 // cluster, since the servers share their failures. Measured: 50000
-// addresses with one account each take about 33 MiB.
+// addresses with one account each take about 39 MiB.
 const maxEntries = 50000
 
 // evictBatch is the share of a full table evicted at once, so that a
 // guesser filling it does not cost a scan of the table per attempt.
 const evictBatch = 10
 
+// maxFullWait is how long a full table is left unscanned at most. Its
+// entries can stop holding before the earliest end of what they hold: an
+// attempt in flight reports, a shared success clears a wait.
+const maxFullWait = time.Second
+
 // overflowLogInterval is how often a full table is logged at most.
 const overflowLogInterval = time.Minute
 
-var overflowLogger atomic.Pointer[func(error)]
+// table names a bounded table of a limiter.
+type table int
 
-// SetOverflowLogger makes the limiters report a table that is full of
-// waits and lockouts, at most once per overflowLogInterval and limiter;
-// nil reports nothing. log is called with a limiter's lock held: it must
-// not block.
-func SetOverflowLogger(log func(error)) {
-	if log == nil {
-		overflowLogger.Store(nil)
-		return
-	}
-	overflowLogger.Store(&log)
+const (
+	tablePairs table = iota
+	tableAddresses
+	tableAccounts
+	tableCount
+)
+
+var tableNames = [tableCount]string{"account and address", "address", "account"}
+
+// tableBound is the state of one table's bound.
+type tableBound struct {
+	fullUntil time.Time // a table found full is not scanned again before
+	loggedAt  time.Time // when the table was last logged full
 }
 
-// roomLocked reports whether a table of n entries, named name, can take a
-// new one, with l.mu held. A full table is first swept; then evict drops
-// its oldest entries that hold no wait or lockout, a tenth of the table at
-// most, and returns when the first of those that hold one ends. When
-// nothing can go, the new key is not tracked: its attempt is allowed and
-// counted nowhere (fail open, as when sharing fails), and the table is
-// logged. Until that first end no entry can go, so the table is not
-// scanned again before it: a guesser filling it does not cost a scan per
-// attempt.
-func (l *Limiter) roomLocked(name string, n func() int, now time.Time, evict func(now time.Time, count int) (nextFree time.Time)) bool {
+// SetOverflowLogger makes the limiter report a table full of waits and
+// lockouts, at most once per overflowLogInterval and table; nil reports
+// nothing. log runs in a goroutine of its own, never under the limiter's
+// lock, so it may block.
+func (l *Limiter) SetOverflowLogger(log func(error)) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.overflowLog = log
+}
+
+// roomLocked reports whether table t, of n entries, can take a new one,
+// with l.mu held. A full table is first swept; then evict drops its oldest
+// entries that hold no wait or lockout, a tenth of the table at most, and
+// returns when the first of those that hold one ends. When nothing can go,
+// the key is not added to this table: its attempt is allowed, and the
+// other tables still count it if they have room (fail open, as when
+// sharing fails); the table is logged. It is not scanned again before the
+// first end or maxFullWait, whichever comes first: a guesser filling it
+// does not cost a scan per attempt.
+func (l *Limiter) roomLocked(t table, n func() int, now time.Time, evict func(now time.Time, count int) (nextFree time.Time)) bool {
 	if n() < l.maxEntries {
 		return true
 	}
-	if now.Before(l.fullUntil[name]) {
-		l.logOverflowLocked(name, now)
+	b := &l.bounds[t]
+	if now.Before(b.fullUntil) {
+		l.logOverflowLocked(t, now)
 		return false
 	}
 	l.fullScans++
@@ -79,18 +101,25 @@ func (l *Limiter) roomLocked(name string, n func() int, now time.Time, evict fun
 	if n() < l.maxEntries {
 		return true
 	}
-	l.fullUntil[name] = nextFree
-	l.logOverflowLocked(name, now)
+	b.fullUntil = now.Add(maxFullWait)
+	if !nextFree.IsZero() && nextFree.Before(b.fullUntil) {
+		b.fullUntil = nextFree
+	}
+	l.logOverflowLocked(t, now)
 	return false
 }
 
-// logOverflowLocked logs the full table name, at most once per
-// overflowLogInterval, with l.mu held.
-func (l *Limiter) logOverflowLocked(name string, now time.Time) {
-	if log := overflowLogger.Load(); log != nil && !now.Before(l.overflowLoggedAt.Add(overflowLogInterval)) {
-		l.overflowLoggedAt = now
-		(*log)(fmt.Errorf("login limits: the %s table is full of %d waits and lockouts; new keys are not tracked", name, l.maxEntries))
+// logOverflowLocked logs table t full, at most once per
+// overflowLogInterval, with l.mu held; the logger runs outside the lock.
+func (l *Limiter) logOverflowLocked(t table, now time.Time) {
+	b := &l.bounds[t]
+	if l.overflowLog == nil || now.Before(b.loggedAt.Add(overflowLogInterval)) {
+		return
 	}
+	b.loggedAt = now
+	log := l.overflowLog
+	err := fmt.Errorf("login limits: the %s table is full of %d waits and lockouts; new keys are not tracked in it", tableNames[t], l.maxEntries)
+	go log(err)
 }
 
 // evictOldest deletes from m at most count of its entries that hold no
@@ -101,7 +130,7 @@ func evictOldest[K comparable, V any](m map[K]V, now time.Time, count int, age f
 		key K
 		at  time.Time
 	}
-	var candidates []candidate
+	candidates := make([]candidate, 0, len(m))
 	for k, v := range m {
 		at, holdsUntil := age(v)
 		if !now.Before(holdsUntil) {
@@ -118,7 +147,7 @@ func evictOldest[K comparable, V any](m map[K]V, now time.Time, count int, age f
 }
 
 func (l *Limiter) roomForPairLocked(now time.Time) bool {
-	return l.roomLocked("account and address", func() int { return len(l.state) }, now, func(now time.Time, count int) time.Time {
+	return l.roomLocked(tablePairs, func() int { return len(l.state) }, now, func(now time.Time, count int) time.Time {
 		return evictOldest(l.state, now, count, func(st *loginState) (time.Time, time.Time) {
 			holds := st.next
 			if st.inFlight && st.busyUntil.After(holds) {
@@ -130,7 +159,7 @@ func (l *Limiter) roomForPairLocked(now time.Time) bool {
 }
 
 func (l *Limiter) roomForAddressLocked(now time.Time) bool {
-	return l.roomLocked("address", func() int { return len(l.addresses) }, now, func(now time.Time, count int) time.Time {
+	return l.roomLocked(tableAddresses, func() int { return len(l.addresses) }, now, func(now time.Time, count int) time.Time {
 		return evictOldest(l.addresses, now, count, func(as *addressState) (time.Time, time.Time) {
 			var last time.Time
 			for _, at := range as.failed {
@@ -144,7 +173,7 @@ func (l *Limiter) roomForAddressLocked(now time.Time) bool {
 }
 
 func (l *Limiter) roomForAccountLocked(now time.Time) bool {
-	return l.roomLocked("account", func() int { return len(l.accounts) }, now, func(now time.Time, count int) time.Time {
+	return l.roomLocked(tableAccounts, func() int { return len(l.accounts) }, now, func(now time.Time, count int) time.Time {
 		return evictOldest(l.accounts, now, count, func(ac *accountState) (time.Time, time.Time) {
 			var last time.Time
 			if n := len(ac.failures); n > 0 {

@@ -13,13 +13,18 @@ addresses, addresses, accounts) holds at most `maxEntries` (50000) keys.
   scan per attempt.
 - Entries with a wait or lockout in force, and attempts in flight, are
   never evicted.
-- When nothing can go, the new key is **not tracked**: its attempt is
-  allowed and counted nowhere, as when sharing fails (fail open), and the
-  table is logged, at most once a minute per limiter
-  (`SetOverflowLogger`, wired at startup to the server log,
-  `initLoginLimitLogging`).
-- Until the first of the held entries ends (`fullUntil`), a full table is
-  not scanned again: a new key is refused tracking at once.
+- When nothing can go, the new key is **not added to that table**: its
+  attempt is allowed (fail open, as when sharing fails); the other tables
+  still count it if they have room, and the failure is still shared. The
+  table is logged at most once a minute per table, naming the limiter
+  (`identity_ldap` / `identity_builtin`), by a logger set per limiter
+  (`Limiter.SetOverflowLogger`) that runs in a goroutine of its own,
+  never under the limiter's lock.
+- A full table is not scanned again before the first of its held entries
+  ends or `maxFullWait` (1 s), whichever comes first (`fullUntil`): a
+  guesser filling it does not cost a scan per attempt, and an entry that
+  stops holding early (an attempt in flight reports, a shared success
+  clears a wait) makes room within a second.
 
 Agreed with Alexander on 2026-12-03 ("the intermediate option"), after a
 comparison with Keycloak, Vault, GitLab, SFTPGo and the granary fork.
@@ -74,7 +79,33 @@ in 10 minutes.
 `internal/loginlimit/bound_test.go`: the oldest free entry is evicted;
 lockouts are kept and a new key is untracked but allowed, logged once per
 interval; a spray over 20000 addresses stays within the bound; shared
-failures (`Apply`) are bounded too; a full table is not rescanned before
-its first lockout ends, and is after. Mutations caught: no bound on the
+failures (`Apply`) are bounded too; a full table is not rescanned within
+`maxFullWait`, is after it, and makes room once a lockout ends; an
+attempt in flight that reports makes room within `maxFullWait`; a logger
+that blocks does not hold the limiter. Mutations caught: no bound on the
 pair table, lockouts evicted, log not throttled, no `fullUntil` guard
-(200 extra scans). The package passes under `-race`; lint 0 issues.
+(200 extra scans), no 1 s cap, logger called under the lock. The package
+passes under `-race`; lint 0 issues.
+
+## Review (2026-12-03)
+
+A review of the #137 + #138 series. Changed here:
+
+- **`fullUntil` could outlive the hold** (an attempt in flight held its
+  slot for the in-flight timeout, a minute, even after it reported): now
+  at most `maxFullWait` (1 s) ahead. `TestBoundFullRecheckedSoon`.
+- **One log time for all tables** hid a second table filling within the
+  minute: per table now (`tableBound`, an array instead of a map).
+- **The logger ran under the limiter's lock** (`logger.LogIf` may write
+  to the network): it runs in a goroutine now.
+  `TestBoundLoggerOutsideLock`.
+- **A package-wide logger** could not say which limiter overflowed: a
+  method per limiter, wired to `identity_builtin` at startup and to
+  `identity_ldap` where IAM loads it.
+- The comment said an untracked key is "counted nowhere": the other
+  tables still count it. `candidates` is preallocated.
+
+Not changed: a second forced sweep when two tables are full in one call
+(it runs only while a batch is evicted; then 5000 inserts pass without
+one — 1.8 million attempts took 2.5 s), and the test-only `fullScans`
+field. The #137 points of that review are in note 92.

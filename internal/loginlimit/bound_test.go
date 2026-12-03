@@ -50,9 +50,8 @@ func TestBoundKeepsLockouts(t *testing.T) {
 	limits := Limits{BackoffFactor: 1, MaxFailures: 1, Lockout: time.Hour}
 	l, c := testLimiter(limits)
 	l.maxEntries = 10
-	var logged []error
-	SetOverflowLogger(func(err error) { logged = append(logged, err) })
-	defer SetOverflowLogger(nil)
+	logged := make(chan error, 10)
+	l.SetOverflowLogger(func(err error) { logged <- err })
 
 	for i := range 10 {
 		fail(t, l, dn, fmt.Sprintf("192.0.2.%d", i)) // locked out at once
@@ -72,13 +71,13 @@ func TestBoundKeepsLockouts(t *testing.T) {
 	if ok, _ := l.Attempt(dn, "192.0.2.200"); !ok {
 		t.Fatal("an untracked key was refused")
 	}
-	if len(logged) != 1 {
-		t.Fatalf("logged %d times, want once per interval", len(logged))
+	if n := receivedLogs(logged); n != 1 {
+		t.Fatalf("logged %d times, want once per interval", n)
 	}
 	c.advance(overflowLogInterval)
 	fail(t, l, dn, "192.0.2.201")
-	if len(logged) != 2 {
-		t.Fatalf("logged %d times after the interval, want 2", len(logged))
+	if n := receivedLogs(logged); n != 1 {
+		t.Fatalf("logged %d more times after the interval, want 1", n)
 	}
 }
 
@@ -114,9 +113,22 @@ func TestBoundApply(t *testing.T) {
 	}
 }
 
-// A table full of lockouts is not scanned again before the first of them
-// ends: until then a new key is refused at once; after it, the ended
-// lockout makes room.
+// receivedLogs counts the lines the logger, which runs in goroutines of
+// its own, sends within a short wait.
+func receivedLogs(logged <-chan error) (n int) {
+	for {
+		select {
+		case <-logged:
+			n++
+		case <-time.After(100 * time.Millisecond):
+			return n
+		}
+	}
+}
+
+// A table full of lockouts is not scanned again for maxFullWait: until
+// then a new key is not tracked, without a scan; after it the table is
+// scanned again, and once the first lockout has ended it makes room.
 func TestBoundFullNotRescanned(t *testing.T) {
 	limits := Limits{BackoffFactor: 1, MaxFailures: 1, Lockout: time.Hour}
 	l, c := testLimiter(limits)
@@ -127,8 +139,8 @@ func TestBoundFullNotRescanned(t *testing.T) {
 	}
 	firstEnd := c.now().Add(-10 * time.Minute).Add(time.Hour)
 	fail(t, l, dn, "192.0.2.200")
-	if got := l.fullUntil["account and address"]; !got.Equal(firstEnd) {
-		t.Fatalf("full until %v, want the end of the first lockout %v", got, firstEnd)
+	if got, want := l.bounds[tablePairs].fullUntil, c.now().Add(maxFullWait); !got.Equal(want) {
+		t.Fatalf("full until %v, want %v", got, want)
 	}
 	scans := l.fullScans
 	for i := range 100 {
@@ -140,6 +152,11 @@ func TestBoundFullNotRescanned(t *testing.T) {
 	if _, tracked := l.state[l.key(dn, "198.51.100.0")]; tracked {
 		t.Fatal("a key was tracked while the table was full")
 	}
+	c.advance(maxFullWait)
+	fail(t, l, dn, "198.51.100.200")
+	if l.fullScans != scans+1 { // one scan of the pair table, the only one on
+		t.Fatalf("%d scans after maxFullWait, want 1", l.fullScans-scans)
+	}
 	c.advance(firstEnd.Sub(c.now()))
 	fail(t, l, dn, "192.0.2.202")
 	if _, tracked := l.state[l.key(dn, "192.0.2.202")]; !tracked {
@@ -147,5 +164,56 @@ func TestBoundFullNotRescanned(t *testing.T) {
 	}
 	if _, kept := l.state[l.key(dn, "192.0.2.0")]; kept {
 		t.Fatal("the ended lockout was kept")
+	}
+}
+
+// An entry that stops holding before the earliest end the table recorded,
+// such as an attempt in flight that reports, makes room within
+// maxFullWait, not when the attempt would have timed out.
+func TestBoundFullRecheckedSoon(t *testing.T) {
+	limits := Limits{BackoffFactor: 1, MaxFailures: 10, Lockout: time.Hour} // no wait after a failure
+	l, c := testLimiter(limits)
+	l.maxEntries = 10
+	for i := range 10 {
+		if ok, _ := l.Attempt(dn, fmt.Sprintf("192.0.2.%d", i)); !ok { // in flight, held a minute
+			t.Fatal("attempt refused")
+		}
+	}
+	if ok, _ := l.Attempt(dn, "192.0.2.200"); !ok {
+		t.Fatal("an untracked attempt was refused")
+	}
+	l.Failed(dn, "192.0.2.0") // reports: holds nothing now, still in the table
+	c.advance(maxFullWait)
+	if ok, _ := l.Attempt(dn, "192.0.2.201"); !ok {
+		t.Fatal("attempt refused")
+	}
+	if _, tracked := l.state[l.key(dn, "192.0.2.201")]; !tracked {
+		t.Fatal("no room within maxFullWait after an entry stopped holding")
+	}
+}
+
+// A logger that blocks does not hold the limiter: it runs outside the
+// lock.
+func TestBoundLoggerOutsideLock(t *testing.T) {
+	limits := Limits{BackoffFactor: 1, MaxFailures: 1, Lockout: time.Hour}
+	l, _ := testLimiter(limits)
+	l.maxEntries = 10
+	release := make(chan struct{})
+	defer close(release)
+	l.SetOverflowLogger(func(error) { <-release })
+	for i := range 10 {
+		fail(t, l, dn, fmt.Sprintf("192.0.2.%d", i))
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 100 {
+			l.Attempt(dn, fmt.Sprintf("198.51.100.%d", i)) // logs the full table
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the limiter waited for a blocked logger")
 	}
 }

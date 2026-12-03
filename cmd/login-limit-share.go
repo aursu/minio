@@ -208,13 +208,20 @@ func applyLoginLimitBatch(ctx context.Context, batch *loginLimitBatch) error {
 	return nil
 }
 
-// initLoginLimitLogging logs a login limiter's table that is full of waits
-// and lockouts (internal/loginlimit/bound.go); the limiter logs it at most
+// initLoginLimitLogging logs a full table of the identity_builtin limiter
+// (internal/loginlimit/bound.go); the identity_ldap limiter gets its
+// logger when IAM loads its configuration. A limiter logs a table at most
 // once a minute.
 func initLoginLimitLogging(ctx context.Context) {
-	loginlimit.SetOverflowLogger(func(err error) {
-		logger.LogIf(ctx, "login-limits", err)
-	})
+	globalBuiltinLoginLimiter.setOverflowLogger(loginLimitOverflowLogger(ctx, "identity_builtin"))
+}
+
+// loginLimitOverflowLogger logs a full table of the limiter of subsystem
+// to the server log.
+func loginLimitOverflowLogger(ctx context.Context, subsystem string) func(error) {
+	return func(err error) {
+		logger.LogIf(ctx, "login-limits", fmt.Errorf("%s: %w", subsystem, err))
+	}
 }
 
 // startLoginLimitShare makes the limiters share their results with the
