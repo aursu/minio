@@ -80,6 +80,43 @@ failures). A guesser's rate per account and address is bounded by the
 shared waits. Up to 100 ms of tries can pass before a failure reaches the
 peers.
 
+## Prior art (checked 2026-12-03)
+
+How others count login failures across nodes (source code and documentation,
+read 2026-12-03):
+
+| Project | Where the count lives | Shared by the cluster | When the store fails |
+|---|---|---|---|
+| Keycloak 26.8+ (`login-failures:v2`) | database row, `SELECT … FOR UPDATE` inside the login's transaction; per user | yes, synchronously | the login fails with an error; a request to fail open was declined ("might not be a good thing for a security feature", issue #47873) |
+| Keycloak ≤ 26.7 (`v1`) | Infinispan distributed cache (`DIST_SYNC`) | yes, synchronously | as above |
+| HashiCorp Vault (user lockout) | memory of the active node; standbys forward; only locked users are written to storage | yes, through the active node | fails closed if the lock record cannot be read |
+| GitLab | Redis (Rack::Attack, per IP) and the database (Devise, per user) | yes, synchronously | **fails open on purpose** ("so we do not take the site down") |
+| SFTPGo (defender) | memory, or the SQL provider | only with SQL, synchronously | fails open, with no local count meanwhile |
+| granary (MinIO fork) | memory of each node; LDAP only | **no** | — |
+| upstream MinIO, pgsty/silo, Ceph RGW, SeaweedFS, Garage | no failure limiting (RGW's rate limit is per gateway and after authentication) | — | — |
+
+What it means here:
+
+- **Nobody broadcasts asynchronously;** everyone who shares keeps one
+  synchronous counter in a shared store. MinIO has no shared transactional
+  store or Redis to consult on every login without making logins depend on
+  the peers; the broadcast is the mechanism that keeps a login independent.
+- **The race window is of the same kind as Keycloak's:** its code states
+  that up to one extra attempt per node may pass a race
+  (`DefaultLockingBruteForceProtector`). Here it is up to one extra attempt
+  per server within the 100 ms before a failure reaches the peers.
+- **Serial attempts per user on a node** are Keycloak's answer too, after
+  refusing a second concurrent login gave false lockouts (#33527) — the
+  queue of note 83.
+- **Fail open** is GitLab's deliberate choice and SFTPGo's; Keycloak and
+  Vault fail closed. Kept here (Alexander, 2026-12-03): a peer that is down
+  must not refuse logins; each server still counts what it sees.
+- Lessons already covered: the key is the canonical name after the lookup
+  (`AccessKey`, the normalized DN), against Vault's case bypass
+  (CVE-2025-6004); directory outages do not count as failures (GitLab;
+  `Abandon`, note 83); a success clears only its own account and address.
+- Taken from it: the bound on the tables (granary, SFTPGo) — note 96.
+
 ## Alternatives rejected
 
 - **Broadcast the start of a lockout only** (the 2026-12-01 plan): see
