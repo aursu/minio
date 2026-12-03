@@ -317,6 +317,11 @@ func (l *Config) bind(username, password, clientAddr string) (*xldap.DNSearchRes
 			if lockout := l.limiter.Failed(account, clientAddr); lockout != "" {
 				cause = fmt.Errorf("%w: %s: %w", errLockoutStarted, lockout, cause)
 			}
+		} else {
+			// No verdict on the password (a lost connection, a server
+			// error): nothing counts, and the attempts waiting for this
+			// one go ahead.
+			l.limiter.Abandon(account, clientAddr)
 		}
 		return nil, nil, &LoginError{cause}
 	}

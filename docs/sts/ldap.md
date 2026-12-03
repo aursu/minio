@@ -55,6 +55,8 @@ MINIO_IDENTITY_LDAP_LOGIN_MAX_ACCOUNTS_PER_ADDRESS (number) different accounts t
 MINIO_IDENTITY_LDAP_LOGIN_ADDRESS_LOCKOUT   (duration)  how long an address lockout lasts, and how long a failed account counts against its address; 0s forgets the failures at once, which turns this limit off in effect (default: '15m')
 MINIO_IDENTITY_LDAP_LOGIN_MAX_FAILURES_PER_ACCOUNT (number) failed logins of one account, from any client addresses, within login_account_window that lock the account out for every address for login_account_window; 0 turns this limit off (default: '100')
 MINIO_IDENTITY_LDAP_LOGIN_ACCOUNT_WINDOW    (duration)  the window login_max_failures_per_account counts in, and how long the account lockout lasts; 0s forgets the failures at once, which turns this limit off in effect (default: '15m')
+MINIO_IDENTITY_LDAP_LOGIN_MAX_WAITING       (number)    attempts of one account from one client address that wait for the result of the attempt in progress, instead of being refused; parallel logins of one client then all go through. 0 refuses them at once (default: '16')
+MINIO_IDENTITY_LDAP_LOGIN_MAX_WAIT          (duration)  how long such an attempt waits at most before it is refused; 0s refuses it at once, as login_max_waiting=0 does (default: '5s')
 MINIO_IDENTITY_LDAP_COMMENT                 (sentence)  optionally add a comment to this setting
 ```
 
@@ -279,6 +281,7 @@ Password guessing is limited per account and client address. After a failed logi
 - One account that fails `login_max_failures_per_account` times within `login_account_window`, from any addresses, is locked out for every address for `login_account_window`. This stops many addresses guessing one password together. It is the one limit that also locks out the owner: guessers with enough addresses can keep an account locked. A success does not clear this count, so that the owner logging in during an attack does not give the guessers a fresh count.
 - Only known accounts are counted; an unknown user has no password to guess.
 - Anyone who knows a user name can lock that user out for their own address only; other addresses are not affected.
+- **Parallel logins.** While one login of an account from an address is being checked, another login of the same account from the same address waits for its result instead of being refused: up to `login_max_waiting` of them, for at most `login_max_wait`. After a success they go ahead, so the parallel connections of one client (rclone, lftp, sshfs over SFTP, or several STS requests at once) all log in; after a failure they meet the wait that follows it, so a parallel burst of guesses still reaches the LDAP server one at a time. Logins beyond these bounds are refused at once, as with `login_max_waiting=0`.
 - The limits are kept in memory on each server: a restart or a change of the LDAP configuration forgets them, and each server of a cluster counts on its own.
 - Service accounts, LDAP users' included, have their own limits on SFTP and FTP, in `identity_builtin` (see [Login limits for built-in accounts](../ftp/README.md#login-limits-for-built-in-accounts)).
 

@@ -974,6 +974,7 @@ func TestIAMWithLDAPServerSuite(t *testing.T) {
 				suite.TestLDAPCyrillicUser(c)
 				suite.TestLDAPSlashDN(c)
 				suite.TestLDAPLoginFailure(c)
+				suite.TestLDAPParallelLogins(c)
 				suite.TestLDAPLoginLimits(c)
 				suite.TestLDAPLoginAddressLimit(c)
 				suite.TestLDAPLoginAccountLimit(c)
@@ -2291,6 +2292,16 @@ func (s *TestSuiteIAM) TestLDAPLoginFailure(c *check) {
 // ldapLoginFrom calls AssumeRoleWithLDAPIdentity as a client at addr: the
 // test server's peer is loopback, which trusts X-Forwarded-For by default.
 func (s *TestSuiteIAM) ldapLoginFrom(c *check, addr, user, password string) string {
+	body, err := s.ldapLoginBody(addr, user, password)
+	if err != nil {
+		c.Fatal(err)
+	}
+	return body
+}
+
+// ldapLoginBody is ldapLoginFrom for any goroutine: it returns an error
+// instead of failing the test.
+func (s *TestSuiteIAM) ldapLoginBody(addr, user, password string) (string, error) {
 	form := url.Values{
 		"Action":       {"AssumeRoleWithLDAPIdentity"},
 		"Version":      {stsAPIVersion},
@@ -2299,20 +2310,20 @@ func (s *TestSuiteIAM) ldapLoginFrom(c *check, addr, user, password string) stri
 	}
 	req, err := http.NewRequest(http.MethodPost, s.endPoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		c.Fatalf("request: %v", err)
+		return "", fmt.Errorf("request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-Forwarded-For", addr)
 	resp, err := s.TestSuiteCommon.client.Do(req)
 	if err != nil {
-		c.Fatalf("STS call: %v", err)
+		return "", fmt.Errorf("STS call: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		c.Fatalf("STS response: %v", err)
+		return "", fmt.Errorf("STS response: %w", err)
 	}
-	return string(body)
+	return string(body), nil
 }
 
 // After login_max_failures wrong passwords from one address, the account is

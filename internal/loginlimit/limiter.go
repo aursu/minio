@@ -58,6 +58,13 @@ type Limits struct {
 	// password); 0 turns this limit off.
 	MaxFailuresPerAccount int
 	AccountWindow         time.Duration
+
+	// MaxWaiting is the number of attempts of one account at one address
+	// that Attempt lets wait for the result of the attempt in flight,
+	// instead of refusing them; 0 refuses them at once. Check never waits.
+	MaxWaiting int
+	// MaxWait is how long such an attempt waits at most.
+	MaxWait time.Duration
 }
 
 // loginKey is one account, by the name its password check uses, at one
@@ -70,7 +77,22 @@ type loginKey struct {
 type loginState struct {
 	failures int       // in a row, since the last success or lockout
 	next     time.Time // no attempt before this
+
+	// An attempt in flight: Attempt allowed it, and none of Failed,
+	// Succeeded and Abandon has reported its result yet. done is closed
+	// when one does; the attempts waiting for it then try again.
+	inFlight  bool
+	done      chan struct{}
+	busyUntil time.Time // an attempt that never reports is forgotten then
 }
+
+// inFlightTimeout is how long an attempt in flight holds its account and
+// address when its result is never reported. A result must be reported
+// before it: Failed, Succeeded and Abandon end whichever attempt of the
+// pair is in flight, so a result reported later would end the next one.
+// The LDAP login reports after a single request, which minio/pkg limits
+// to 30 s.
+const inFlightTimeout = time.Minute
 
 type addressState struct {
 	failed      map[string]time.Time // account: its last failure
@@ -86,14 +108,19 @@ type accountState struct {
 // memory and per server: a restart, or a change of the configuration that
 // holds its limits, forgets it.
 type Limiter struct {
-	limits Limits
-	now    func() time.Time
+	limits          Limits
+	now             func() time.Time
+	inFlightTimeout time.Duration
 
 	mu        sync.Mutex
 	state     map[loginKey]*loginState
 	addresses map[string]*addressState
 	accounts  map[string]*accountState
 	nextSweep int
+	// waiting counts the attempts of a pair waiting in Attempt. It is per
+	// pair, not per loginState: a success deletes the state, and the
+	// attempts it wakes keep their places for the attempt that comes next.
+	waiting map[loginKey]int
 }
 
 const minSweep = 1024
@@ -101,12 +128,14 @@ const minSweep = 1024
 // New returns a Limiter that enforces limits, with no state yet.
 func New(limits Limits) *Limiter {
 	return &Limiter{
-		limits:    limits,
-		now:       time.Now,
-		state:     make(map[loginKey]*loginState),
-		addresses: make(map[string]*addressState),
-		accounts:  make(map[string]*accountState),
-		nextSweep: minSweep,
+		limits:          limits,
+		now:             time.Now,
+		inFlightTimeout: inFlightTimeout,
+		state:           make(map[loginKey]*loginState),
+		addresses:       make(map[string]*addressState),
+		accounts:        make(map[string]*accountState),
+		nextSweep:       minSweep,
+		waiting:         make(map[loginKey]int),
 	}
 }
 
@@ -129,11 +158,18 @@ func (l *Limiter) addressLimit() bool { return l != nil && l.limits.MaxAccountsP
 func (l *Limiter) accountLimit() bool { return l != nil && l.limits.MaxFailuresPerAccount > 0 }
 func (l *Limiter) anyLimit() bool     { return l.pairLimit() || l.addressLimit() || l.accountLimit() }
 
-// Attempt asks whether account may try a password from addr now. If so,
-// the wait that would follow a failure is reserved at once, so that
-// concurrent attempts are refused instead of all reaching the password
-// check before the first failure is counted. Otherwise it returns how long
-// to wait.
+// Attempt asks whether account may try a password from addr now; if not,
+// it returns how long to wait. An allowed attempt is in flight until the
+// caller reports its result with Failed, Succeeded or Abandon, and must
+// report it.
+//
+// While an attempt of the same account and address is in flight, another
+// one waits for its result, up to MaxWaiting of them for at most MaxWait,
+// and then tries again: after a success it goes ahead, after a failure it
+// meets the wait that follows. So the parallel logins of an honest client
+// are not refused, and a parallel burst of guesses still reaches the
+// password check one at a time. An attempt that cannot wait is refused,
+// with the wait that would follow a failure.
 func (l *Limiter) Attempt(account, addr string) (ok bool, wait time.Duration) {
 	if !l.anyLimit() {
 		return true, 0
@@ -142,10 +178,70 @@ func (l *Limiter) Attempt(account, addr string) (ok bool, wait time.Duration) {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	// Read under the lock, so that time never runs backwards between
-	// the states that concurrent callers record.
-	now := l.now()
-	return l.attemptLocked(k, now)
+	var waitStart time.Time // real time: the wait is a real one
+	for {
+		ok, wait, busy := l.attemptLocked(k, l.now(), true)
+		if busy == nil {
+			return ok, wait
+		}
+		if waitStart.IsZero() {
+			// A new attempt takes a place, if one is free; an attempt
+			// woken up keeps its own until it leaves.
+			if l.waiting[k] >= l.limits.MaxWaiting || l.limits.MaxWait <= 0 {
+				return false, wait
+			}
+			l.waiting[k]++
+			defer l.stopWaitingLocked(k) // runs before the unlock
+			waitStart = time.Now()
+		}
+		remaining := l.limits.MaxWait - time.Since(waitStart)
+		if remaining <= 0 {
+			return false, wait
+		}
+		done := busy.done
+		l.mu.Unlock()
+		timer := time.NewTimer(remaining)
+		select {
+		case <-done:
+		case <-timer.C:
+		}
+		timer.Stop()
+		l.mu.Lock()
+	}
+}
+
+// stopWaitingLocked gives up the place of an attempt that waited, with
+// l.mu held.
+func (l *Limiter) stopWaitingLocked(k loginKey) {
+	if n := l.waiting[k] - 1; n > 0 {
+		l.waiting[k] = n
+	} else {
+		delete(l.waiting, k)
+	}
+}
+
+// Abandon reports that an attempt allowed by Attempt ended without a
+// verdict on the password, such as a lost connection to the LDAP server:
+// nothing is counted, and the attempts waiting for it go ahead.
+func (l *Limiter) Abandon(account, addr string) {
+	if !l.pairLimit() {
+		return
+	}
+	k := l.key(account, addr)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if st := l.state[k]; st != nil {
+		st.release()
+	}
+}
+
+// release ends the attempt in flight, if any, and wakes its waiters.
+func (st *loginState) release() {
+	if st.inFlight {
+		st.inFlight = false
+		close(st.done)
+		st.done = nil
+	}
 }
 
 // Check runs verify, a password check, and the limits as one step: whether
@@ -168,7 +264,7 @@ func (l *Limiter) Check(account, addr string, verify func() bool) (ok bool, lock
 	// Read under the lock, so that time never runs backwards between
 	// the states that concurrent callers record.
 	now := l.now()
-	if allowed, _ := l.attemptLocked(k, now); !allowed {
+	if allowed, _, _ := l.attemptLocked(k, now, false); !allowed {
 		return false, ""
 	}
 	if !verify() {
@@ -178,33 +274,46 @@ func (l *Limiter) Check(account, addr string, verify func() bool) (ok bool, lock
 	return true, ""
 }
 
-// attemptLocked is Attempt, with l.mu held.
-func (l *Limiter) attemptLocked(k loginKey, now time.Time) (ok bool, wait time.Duration) {
+// attemptLocked is one try of Attempt, with l.mu held. When an attempt of
+// the same account and address is in flight, it refuses and returns that
+// state as busy, so that Attempt can wait for it. An allowed attempt is
+// put in flight when hold is set; Check does not, as it reports the
+// result under the same lock, and a check that panics must leave nothing
+// in flight.
+func (l *Limiter) attemptLocked(k loginKey, now time.Time, hold bool) (ok bool, wait time.Duration, busy *loginState) {
 	if as := l.addresses[k.addr]; as != nil && now.Before(as.lockedUntil) {
-		return false, as.lockedUntil.Sub(now)
+		return false, as.lockedUntil.Sub(now), nil
 	}
 	if ac := l.accounts[k.account]; ac != nil && now.Before(ac.lockedUntil) {
-		return false, ac.lockedUntil.Sub(now)
+		return false, ac.lockedUntil.Sub(now), nil
 	}
 	if !l.pairLimit() {
-		return true, 0
+		return true, 0, nil
 	}
 	st := l.state[k]
+	if st != nil && st.inFlight {
+		if now.Before(st.busyUntil) {
+			return false, l.waitAfter(st.failures + 1), st
+		}
+		st.release() // its result was never reported
+	}
 	if st != nil && l.expired(st, now) {
 		st = nil
 	}
 	if st != nil && now.Before(st.next) {
-		return false, st.next.Sub(now)
+		return false, st.next.Sub(now), nil
 	}
 	if st == nil {
-		// Sweep before the new state is in the map: until its wait is
-		// set below, it would look expired and be swept.
+		// Sweep before the new state is in the map: until it is in
+		// flight, it would look expired and be swept.
 		l.sweepLocked(now)
 		st = &loginState{}
 		l.state[k] = st
 	}
-	st.next = now.Add(l.waitAfter(st.failures + 1))
-	return true, 0
+	if hold {
+		st.inFlight, st.done, st.busyUntil = true, make(chan struct{}), now.Add(l.inFlightTimeout)
+	}
+	return true, 0, nil
 }
 
 // Failed records a failed attempt. When the failure starts a lockout, it
@@ -232,6 +341,7 @@ func (l *Limiter) failedLocked(k loginKey, now time.Time) (lockout string) {
 			st = &loginState{}
 			l.state[k] = st
 		}
+		st.release()
 		st.failures++
 		if st.failures >= l.limits.MaxFailures {
 			st.failures = 0
@@ -301,6 +411,9 @@ func (l *Limiter) Succeeded(account, addr string) {
 
 // succeededLocked is Succeeded, with l.mu held.
 func (l *Limiter) succeededLocked(k loginKey) {
+	if st := l.state[k]; st != nil {
+		st.release()
+	}
 	delete(l.state, k)
 	if as := l.addresses[k.addr]; as != nil {
 		delete(as.failed, k.account)
@@ -331,6 +444,9 @@ func (l *Limiter) waitAfter(n int) time.Duration {
 // expired reports whether st can be forgotten: its wait ended at least
 // Lockout ago.
 func (l *Limiter) expired(st *loginState, now time.Time) bool {
+	if st.inFlight && now.Before(st.busyUntil) {
+		return false
+	}
 	return !now.Before(st.next.Add(l.limits.Lockout))
 }
 
@@ -365,6 +481,7 @@ func (l *Limiter) sweepLocked(now time.Time) {
 	}
 	for k, st := range l.state {
 		if l.expired(st, now) {
+			st.release() // wake the attempts waiting for a lost one
 			delete(l.state, k)
 		}
 	}

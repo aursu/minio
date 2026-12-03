@@ -69,3 +69,24 @@ func TestLoginError(t *testing.T) {
 		})
 	}
 }
+
+// The queue keys parse from their defaults and refuse invalid values.
+func TestLookupLoginQueue(t *testing.T) {
+	lookup := func(kvs map[string]string) error {
+		return (&Config{}).lookupLoginLimits(func(key string) string { return kvs[key] })
+	}
+	if err := lookup(nil); err != nil {
+		t.Fatalf("defaults: %v", err)
+	}
+	if err := lookup(map[string]string{LoginMaxWaiting: "0", LoginMaxWait: "0s"}); err != nil {
+		t.Fatalf("no queue: %v", err)
+	}
+	for key, value := range map[string]string{LoginMaxWaiting: "-1", LoginMaxWait: "soon"} {
+		if err := lookup(map[string]string{key: value}); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=%q: error %v, want one naming the key", key, value, err)
+		}
+	}
+	if err := lookup(map[string]string{LoginMaxWaiting: "many"}); err == nil {
+		t.Errorf("%s=many accepted", LoginMaxWaiting)
+	}
+}
