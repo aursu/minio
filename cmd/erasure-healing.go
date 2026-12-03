@@ -295,6 +295,10 @@ func objectErrToDriveState(reason error) string {
 func (er *erasureObjects) healObject(ctx context.Context, bucket string, object string, versionID string, opts madmin.HealOpts) (result madmin.HealResultItem, err error) {
 	dryRun := opts.DryRun
 	scanMode := opts.ScanMode
+	// A dangling object is purged only by a heal that may remove and is not
+	// a dry run, as healObjectDir and checkAbandonedParts do: an admin heal
+	// without --remove, or with --dry-run, must not delete data.
+	purgeDangling := opts.Remove && !dryRun
 
 	storageDisks := er.getDisks()
 	storageEndpoints := er.getEndpoints()
@@ -343,6 +347,10 @@ func (er *erasureObjects) healObject(ctx context.Context, bucket string, object 
 
 	readQuorum, _, err := objectQuorumFromMeta(ctx, partsMetadata, errs, er.defaultParityCount)
 	if err != nil {
+		if !purgeDangling {
+			return er.defaultHealResult(FileInfo{}, storageDisks, storageEndpoints,
+				errs, bucket, object, versionID), err
+		}
 		m, derr := er.deleteIfDangling(ctx, bucket, object, partsMetadata, errs, nil, ObjectOptions{
 			VersionID: versionID,
 		})
@@ -453,6 +461,9 @@ func (er *erasureObjects) healObject(ctx context.Context, bucket string, object 
 	}
 
 	if cannotHeal {
+		if !purgeDangling {
+			return result, errErasureReadQuorum
+		}
 		// Allow for dangling deletes, on versions that have DataDir missing etc.
 		// this would end up restoring the correct readable versions.
 		m, err := er.deleteIfDangling(ctx, bucket, object, partsMetadata, errs, dataErrsByPart, ObjectOptions{
