@@ -33,25 +33,48 @@ FILE_65_MB="$MINT_DATA_DIR/datafile-65-MB"
 
 FUNCTIONAL_TESTS="$WORK_DIR/functional-tests.sh"
 
+# wait_ready waits until the deployment behind the mc alias $1 is ready,
+# for at most READY_TIMEOUT seconds. Then it prints the minio processes,
+# what listens on the test ports and the server logs, and stops the run:
+# otherwise mc ready waits until the job's timeout cancels it, with
+# nothing to read.
+function wait_ready() {
+	local timeout="${READY_TIMEOUT:-180}"
+	if timeout "$timeout" "${WORK_DIR}/mc" ready "$1"; then
+		return 0
+	fi
+	echo "FAILED: $1 not ready after ${timeout}s"
+	echo "minio processes:"
+	pgrep -a minio || echo "none"
+	echo "listening on the test ports:"
+	ss -ltnp 2>/dev/null | grep -E ':900[0-9]' || echo "none"
+	for log in "$WORK_DIR"/*.log; do
+		[ -e "$log" ] || continue
+		echo "== $log"
+		tail -n 200 "$log"
+	done
+	exit 1
+}
+
 function start_minio_fs() {
 	export MINIO_ROOT_USER=$ACCESS_KEY
 	export MINIO_ROOT_PASSWORD=$SECRET_KEY
 	"${MINIO[@]}" server "${WORK_DIR}/fs-disk" >"$WORK_DIR/fs-minio.log" 2>&1 &
 
-	"${WORK_DIR}/mc" ready verify
+	wait_ready verify
 }
 
 function start_minio_erasure() {
 	"${MINIO[@]}" server "${WORK_DIR}/erasure-disk1" "${WORK_DIR}/erasure-disk2" "${WORK_DIR}/erasure-disk3" "${WORK_DIR}/erasure-disk4" >"$WORK_DIR/erasure-minio.log" 2>&1 &
 
-	"${WORK_DIR}/mc" ready verify
+	wait_ready verify
 }
 
 function start_minio_erasure_sets() {
 	export MINIO_ENDPOINTS="${WORK_DIR}/erasure-disk-sets{1...32}"
 	"${MINIO[@]}" server >"$WORK_DIR/erasure-minio-sets.log" 2>&1 &
 
-	"${WORK_DIR}/mc" ready verify
+	wait_ready verify
 }
 
 function start_minio_pool_erasure_sets() {
@@ -61,7 +84,7 @@ function start_minio_pool_erasure_sets() {
 	"${MINIO[@]}" server --address ":9000" >"$WORK_DIR/pool-minio-9000.log" 2>&1 &
 	"${MINIO[@]}" server --address ":9001" >"$WORK_DIR/pool-minio-9001.log" 2>&1 &
 
-	"${WORK_DIR}/mc" ready verify
+	wait_ready verify
 }
 
 function start_minio_pool_erasure_sets_ipv6() {
@@ -71,7 +94,7 @@ function start_minio_pool_erasure_sets_ipv6() {
 	"${MINIO[@]}" server --address="[::1]:9000" >"$WORK_DIR/pool-minio-ipv6-9000.log" 2>&1 &
 	"${MINIO[@]}" server --address="[::1]:9001" >"$WORK_DIR/pool-minio-ipv6-9001.log" 2>&1 &
 
-	"${WORK_DIR}/mc" ready verify_ipv6
+	wait_ready verify_ipv6
 }
 
 function start_minio_dist_erasure() {
@@ -82,7 +105,7 @@ function start_minio_dist_erasure() {
 		"${MINIO[@]}" server --address ":900${i}" >"$WORK_DIR/dist-minio-900${i}.log" 2>&1 &
 	done
 
-	"${WORK_DIR}/mc" ready verify
+	wait_ready verify
 }
 
 function run_test_fs() {
