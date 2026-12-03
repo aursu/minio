@@ -145,7 +145,9 @@ All "Recommended, accepted".
   each server counts on its own, so N servers allow up to N times the
   tries when connections are spread. Broadcasting the start of a lockout
   to the peers is possible, for LDAP and built-in accounts together, as
-  separate work.
+  separate work. **Done in note 92, sharing every failure instead: a
+  lockout broadcast does not help when a load balancer spreads the
+  tries.**
 
 ## Tests (media-gw, golang:1.27.4, `-tags kqueue,dev`)
 

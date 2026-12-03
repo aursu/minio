@@ -1,0 +1,130 @@
+# 92 — the servers of a cluster count login failures together
+
+Date: 2026-12-03.
+
+## What
+
+The login limits (`identity_ldap`, `identity_builtin`) count for the
+cluster as one server would. Each server sends the failures its limiters
+record, and the successes that clear failures, to the other servers; they
+apply them to their own counts.
+
+1. **`internal/loginlimit`:**
+   - `Event` (`EventFailed`, `EventSucceeded`, account, address as the
+     limiter counts it).
+   - `SetPublisher`: the limiter gives every local failure, and every local
+     success of an account and address with failures, to a publisher,
+     called under its lock (must not block, must not call a limiter).
+   - `Apply`: an event from another server. A failure counts here with its
+     waits and lockouts; a success clears the failures. Unlike `Failed` and
+     `Succeeded`, it does not end an attempt in flight here (that attempt
+     reports its own result and wakes its waiters), does not describe a
+     lockout (the server where the failure happened logs it), and does not
+     publish (no echo). Invalid events are refused.
+   - `failedLocked` = end the attempt + `countFailureLocked` + publish;
+     `succeededLocked` = end the attempt + `clearFailuresLocked` + publish
+     when there were failures.
+2. **`cmd/login-limit-share.go`:** a queue per server (both limiters),
+   sent every 100 ms to every peer over the new grid handler
+   `HandlerLoginLimitEvents` (peer prefix, JSON payload); received batches
+   are applied to the LDAP and built-in limiters.
+3. **Wiring:** `startLoginLimitShare` after `initAllSubsystems`, only for a
+   distributed deployment; `builtinLoginLimiter.setPublisher` (kept for
+   limiters that replace the one in force); the LDAP limiter gets the
+   publisher when IAM loads `identity_ldap` (`ldap.Config.LoginLimiter`).
+4. `internal/grid/handlers_string.go` regenerated (stringer, x/tools
+   v0.53.0): the new ID is 78; the test IDs moved up.
+5. Docs: `docs/ftp/README.md`, `docs/sts/ldap.md` (servers count together,
+   best effort). Note 82's "Alternatives rejected" points here.
+
+## Why
+
+Each server counted on its own (note 30, note 82), so with N servers
+behind a load balancer a guesser got up to N × `login_max_failures`
+tries: the case Alexander asked about. Agreed on 2026-12-01 as separate
+work, for LDAP and built-in accounts together; planned then as a
+broadcast of the start of a lockout only.
+
+**Why every failure and not only lockouts** (Alexander, 2026-12-03,
+option B): a lockout broadcast stops a guesser moving from a locked server
+to a fresh one, but not the usual case. With a round-robin load balancer
+every server sees 1/N of the tries and all reach `login_max_failures` at
+about the same time, after N × that many tries in all, as before. Only
+shared failures make the cluster count once.
+
+## Best effort, never in the way (Alexander, 2026-12-03)
+
+If sharing fails, a server logs it and carries on with its own count; it
+never fails, refuses a login or makes one wait:
+
+- the publisher only appends to a queue under its own mutex; beyond 10000
+  queued events it drops them and logs the count once;
+- a call to a peer is bounded to 2 s; the next batch waits for all calls
+  of the last one, so a slow peer piles up nothing;
+- errors are logged once per peer and cause (`peersLogOnceIf`); a
+  disconnected peer is not logged, as for every other peer call;
+- a received batch larger than any server sends is refused whole; an
+  invalid event is skipped and logged;
+- a server that is down, restarting or older than this change misses the
+  events and counts what it sees (an older server answers the unknown
+  handler with an error, logged once).
+
+Clocks do not matter: an event carries no time; the receiver counts it at
+its own clock, milliseconds after it happened.
+
+## Costs
+
+One event per failed login to each of N − 1 peers, in batches; honest
+logins send nothing (a success is published only when it clears
+failures). A guesser's rate per account and address is bounded by the
+shared waits. Up to 100 ms of tries can pass before a failure reaches the
+peers.
+
+## Alternatives rejected
+
+- **Broadcast the start of a lockout only** (the 2026-12-01 plan): see
+  Why.
+- **A coordinator server holding the counts:** a single point of failure
+  on the login path.
+- **Synchronous sharing (a login waits for the peers):** a slow or down
+  peer would delay or block logins.
+- **msgp payload:** JSON through `grid.JSONPool` needs no generated code,
+  and its decoding is bounded by the bytes received (the msgp header
+  issue of the next note does not apply).
+
+## Tests (media-gw, golang:1.27.4)
+
+- `internal/loginlimit/cluster_test.go`, three limiters wired as servers:
+  round robin (3 failures in all lock every server), shared waits, a
+  success on one server clears all, address and account limits across
+  servers, only failures and clearing successes are published, `Apply`
+  keeps a local attempt in flight, invalid events refused. Four mutations
+  each caught: failure not published, `Apply` ending the attempt in
+  flight, a remote success deleting a state in flight, every success
+  published. The package passes 3 runs under `-race`.
+- `cmd/login-limit-share_test.go`: queue bound and dropped count, the
+  batch through grid's JSON payload, applying a received batch (nil,
+  oversized, invalid event), a replacing built-in limiter keeps the
+  publisher.
+- `TestIAMBuiltinLoginLimits`, `TestSFTPAuthentication` and the
+  builtin-limiter tests pass.
+- **Live**, 4-node clusters (8 drives), `identity_builtin
+  login_max_failures=3 login_backoff=0s login_lockout=1h`, three wrong
+  SFTP passwords from one address on nodes 1, 2, 3, then the right one on
+  every node:
+
+  | | aursu.8 (published image) | this change |
+  |---|---|---|
+  | right password, same address, nodes 1–4 | accepted on all four | refused on all four |
+  | right password, another address | accepted | accepted |
+  | lockout log lines | none | one, on node 3 |
+
+  With node 4 stopped, nodes 1–3 still lock the guesser out and let an
+  honest client in; no panic, no error line.
+
+- **Live, LDAP:** the same comparison over STS
+  (`AssumeRoleWithLDAPIdentity`, OpenLDAP of the CI), `identity_ldap`
+  limits 3 / `0s` / `1h` set by environment: on aursu.8 the right
+  password after three wrong ones on nodes 1–3 is accepted on all four
+  nodes; with this change it is refused on all four, accepted from
+  another address, and node 3 logs the one lockout.
