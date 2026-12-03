@@ -263,6 +263,7 @@ func TestLoginLimiterDisabled(t *testing.T) {
 		t.Fatal("a nil limiter must allow everything")
 	}
 	none.Succeeded(dn, addr)
+	none.Abandon(dn, addr)
 
 	// Check on a disabled or nil limiter only runs the check.
 	for _, lim := range []*Limiter{l, none} {
@@ -516,7 +517,7 @@ func TestLoginLimiterQueueBurst(t *testing.T) {
 // refused at once, as without the queue.
 func TestLoginLimiterQueueBounds(t *testing.T) {
 	limits := queueLimits
-	limits.MaxWaiting, limits.MaxWait = 2, 200*time.Millisecond
+	limits.MaxWaiting, limits.MaxWait = 2, time.Second
 	l := New(limits)
 	if ok, _ := l.Attempt(dn, addr); !ok { // in flight, never reported here
 		t.Fatal("first attempt refused")
@@ -542,7 +543,63 @@ func TestLoginLimiterQueueBounds(t *testing.T) {
 // An attempt that ends without a verdict counts nothing, and lets the
 // waiting attempt go ahead.
 func TestLoginLimiterAbandon(t *testing.T) {
-	l := New(queueLimits)
+	l, c := testLimiter(queueLimits)
+	if fail(t, l, dn, addr) { // one failure before: Abandon must keep it
+		t.Fatal("one failure started a lockout")
+	}
+	c.advance(queueLimits.Backoff)
+	if ok, _ := l.Attempt(dn, addr); !ok {
+		t.Fatal("attempt refused")
+	}
+	result := make(chan bool)
+	go func() {
+		ok, _ := l.Attempt(dn, addr)
+		result <- ok
+	}()
+	waitForWaiting(t, l, dn, addr, 1)
+	l.Abandon(dn, addr)
+	if !<-result {
+		t.Fatal("the waiting attempt was refused after Abandon")
+	}
+	l.mu.Lock()
+	failures, waiting := l.state[l.key(dn, addr)].failures, len(l.waiting)
+	l.mu.Unlock()
+	if failures != 1 {
+		t.Fatalf("%d failures after Abandon, want the 1 before it", failures)
+	}
+	if waiting != 0 {
+		t.Fatalf("%d pairs still counted as waiting", waiting)
+	}
+	l.Succeeded(dn, addr)
+	if n := len(l.state); n != 0 {
+		t.Fatalf("%d states left after the success", n)
+	}
+}
+
+// waitForWaiting waits until n attempts of the pair wait in Attempt.
+func waitForWaiting(t *testing.T, l *Limiter, account, addr string, n int) {
+	t.Helper()
+	k := l.key(account, addr)
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		l.mu.Lock()
+		got := l.waiting[k]
+		l.mu.Unlock()
+		if got == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d attempts waiting, want %d", got, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// An attempt woken by a success keeps its place in the queue, although the
+// success deleted the state it waited on: a new attempt cannot take it.
+func TestLoginLimiterQueueWokenKeepsPlace(t *testing.T) {
+	limits := queueLimits
+	limits.MaxWaiting, limits.MaxWait = 1, 5*time.Second
+	l := New(limits)
 	if ok, _ := l.Attempt(dn, addr); !ok {
 		t.Fatal("first attempt refused")
 	}
@@ -551,14 +608,70 @@ func TestLoginLimiterAbandon(t *testing.T) {
 		ok, _ := l.Attempt(dn, addr)
 		result <- ok
 	}()
-	time.Sleep(10 * time.Millisecond) // let it wait
-	l.Abandon(dn, addr)
-	if !<-result {
-		t.Fatal("the waiting attempt was refused after Abandon")
+	waitForWaiting(t, l, dn, addr, 1)
+
+	// The first attempt succeeds, and another one is in flight before the
+	// woken attempt gets the lock again.
+	k := l.key(dn, addr)
+	l.mu.Lock()
+	l.succeededLocked(k)
+	if ok, _, _ := l.attemptLocked(k, l.now(), true); !ok {
+		l.mu.Unlock()
+		t.Fatal("attempt after the success refused")
+	}
+	l.mu.Unlock()
+
+	start := time.Now()
+	if ok, wait := l.Attempt(dn, addr); ok || wait == 0 || time.Since(start) > limits.MaxWait/2 {
+		t.Fatal("a new attempt took the place of the woken one")
 	}
 	l.Succeeded(dn, addr)
-	if n := len(l.state); n != 0 {
-		t.Fatalf("%d states left; Abandon counted a failure", n)
+	if !<-result {
+		t.Fatal("the woken attempt lost its place")
+	}
+	l.Succeeded(dn, addr)
+}
+
+// Check leaves nothing in flight, even when the password check panics.
+func TestLoginLimiterCheckPanic(t *testing.T) {
+	l := New(queueLimits)
+	func() {
+		defer func() { _ = recover() }()
+		l.Check(dn, addr, func() bool { panic("check") })
+	}()
+	if ok, _ := l.Check(dn, addr, func() bool { return true }); !ok {
+		t.Fatal("the right password refused after a check panicked")
+	}
+}
+
+// The sweep wakes the attempts waiting for an attempt whose result was
+// never reported, as the next try would.
+func TestLoginLimiterSweepWakesWaiting(t *testing.T) {
+	limits := queueLimits
+	limits.MaxWait = time.Hour
+	l, c := testLimiter(limits)
+	if ok, _ := l.Attempt(dn, addr); !ok { // in flight, never reported
+		t.Fatal("first attempt refused")
+	}
+	result := make(chan bool)
+	go func() {
+		ok, _ := l.Attempt(dn, addr)
+		result <- ok
+	}()
+	waitForWaiting(t, l, dn, addr, 1)
+
+	l.mu.Lock()
+	c.advance(l.inFlightTimeout + limits.Lockout)
+	l.nextSweep = 0
+	l.sweepLocked(c.now())
+	l.mu.Unlock()
+	select {
+	case ok := <-result:
+		if !ok {
+			t.Fatal("the waiting attempt was refused after the sweep")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sweep left the attempt waiting")
 	}
 }
 

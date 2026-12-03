@@ -84,12 +84,14 @@ type loginState struct {
 	inFlight  bool
 	done      chan struct{}
 	busyUntil time.Time // an attempt that never reports is forgotten then
-	waiting   int       // attempts waiting for it
 }
 
 // inFlightTimeout is how long an attempt in flight holds its account and
-// address when its result is never reported. It is longer than an LDAP
-// request may take (30 s in minio/pkg).
+// address when its result is never reported. A result must be reported
+// before it: Failed, Succeeded and Abandon end whichever attempt of the
+// pair is in flight, so a result reported later would end the next one.
+// The LDAP login reports after a single request, which minio/pkg limits
+// to 30 s.
 const inFlightTimeout = time.Minute
 
 type addressState struct {
@@ -115,6 +117,10 @@ type Limiter struct {
 	addresses map[string]*addressState
 	accounts  map[string]*accountState
 	nextSweep int
+	// waiting counts the attempts of a pair waiting in Attempt. It is per
+	// pair, not per loginState: a success deletes the state, and the
+	// attempts it wakes keep their places for the attempt that comes next.
+	waiting map[loginKey]int
 }
 
 const minSweep = 1024
@@ -129,6 +135,7 @@ func New(limits Limits) *Limiter {
 		addresses:       make(map[string]*addressState),
 		accounts:        make(map[string]*accountState),
 		nextSweep:       minSweep,
+		waiting:         make(map[loginKey]int),
 	}
 }
 
@@ -173,18 +180,24 @@ func (l *Limiter) Attempt(account, addr string) (ok bool, wait time.Duration) {
 	defer l.mu.Unlock()
 	var waitStart time.Time // real time: the wait is a real one
 	for {
-		ok, wait, busy := l.attemptLocked(k, l.now())
+		ok, wait, busy := l.attemptLocked(k, l.now(), true)
 		if busy == nil {
 			return ok, wait
 		}
 		if waitStart.IsZero() {
+			// A new attempt takes a place, if one is free; an attempt
+			// woken up keeps its own until it leaves.
+			if l.waiting[k] >= l.limits.MaxWaiting || l.limits.MaxWait <= 0 {
+				return false, wait
+			}
+			l.waiting[k]++
+			defer l.stopWaitingLocked(k) // runs before the unlock
 			waitStart = time.Now()
 		}
 		remaining := l.limits.MaxWait - time.Since(waitStart)
-		if busy.waiting >= l.limits.MaxWaiting || remaining <= 0 {
+		if remaining <= 0 {
 			return false, wait
 		}
-		busy.waiting++
 		done := busy.done
 		l.mu.Unlock()
 		timer := time.NewTimer(remaining)
@@ -194,7 +207,16 @@ func (l *Limiter) Attempt(account, addr string) (ok bool, wait time.Duration) {
 		}
 		timer.Stop()
 		l.mu.Lock()
-		busy.waiting--
+	}
+}
+
+// stopWaitingLocked gives up the place of an attempt that waited, with
+// l.mu held.
+func (l *Limiter) stopWaitingLocked(k loginKey) {
+	if n := l.waiting[k] - 1; n > 0 {
+		l.waiting[k] = n
+	} else {
+		delete(l.waiting, k)
 	}
 }
 
@@ -242,7 +264,7 @@ func (l *Limiter) Check(account, addr string, verify func() bool) (ok bool, lock
 	// Read under the lock, so that time never runs backwards between
 	// the states that concurrent callers record.
 	now := l.now()
-	if allowed, _, _ := l.attemptLocked(k, now); !allowed {
+	if allowed, _, _ := l.attemptLocked(k, now, false); !allowed {
 		return false, ""
 	}
 	if !verify() {
@@ -254,8 +276,11 @@ func (l *Limiter) Check(account, addr string, verify func() bool) (ok bool, lock
 
 // attemptLocked is one try of Attempt, with l.mu held. When an attempt of
 // the same account and address is in flight, it refuses and returns that
-// state as busy, so that Attempt can wait for it.
-func (l *Limiter) attemptLocked(k loginKey, now time.Time) (ok bool, wait time.Duration, busy *loginState) {
+// state as busy, so that Attempt can wait for it. An allowed attempt is
+// put in flight when hold is set; Check does not, as it reports the
+// result under the same lock, and a check that panics must leave nothing
+// in flight.
+func (l *Limiter) attemptLocked(k loginKey, now time.Time, hold bool) (ok bool, wait time.Duration, busy *loginState) {
 	if as := l.addresses[k.addr]; as != nil && now.Before(as.lockedUntil) {
 		return false, as.lockedUntil.Sub(now), nil
 	}
@@ -285,7 +310,9 @@ func (l *Limiter) attemptLocked(k loginKey, now time.Time) (ok bool, wait time.D
 		st = &loginState{}
 		l.state[k] = st
 	}
-	st.inFlight, st.done, st.busyUntil = true, make(chan struct{}), now.Add(l.inFlightTimeout)
+	if hold {
+		st.inFlight, st.done, st.busyUntil = true, make(chan struct{}), now.Add(l.inFlightTimeout)
+	}
 	return true, 0, nil
 }
 
@@ -454,6 +481,7 @@ func (l *Limiter) sweepLocked(now time.Time) {
 	}
 	for k, st := range l.state {
 		if l.expired(st, now) {
+			st.release() // wake the attempts waiting for a lost one
 			delete(l.state, k)
 		}
 	}

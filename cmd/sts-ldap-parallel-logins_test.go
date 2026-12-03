@@ -18,8 +18,11 @@
 package cmd
 
 import (
+	"context"
 	"strings"
 	"sync"
+
+	"github.com/minio/madmin-go/v3"
 )
 
 // Parallel logins of one LDAP account from one address all go through:
@@ -28,6 +31,23 @@ import (
 // login reserved the wait that would follow a failure.
 func (s *TestSuiteIAM) TestLDAPParallelLogins(c *check) {
 	const client, logins = "203.0.113.40", 8
+
+	// With a policy every login must return credentials, so that any
+	// other answer, not only the refusal, fails the test.
+	ctx := context.Background()
+	policyReq := madmin.PolicyAssociationReq{
+		Policies: []string{"readonly"},
+		User:     "uid=dillon,ou=people,ou=swengg,dc=min,dc=io",
+	}
+	if _, err := s.adm.AttachPolicyLDAP(ctx, policyReq); err != nil {
+		c.Fatalf("Unable to attach a policy to dillon: %v", err)
+	}
+	defer func() {
+		if _, err := s.adm.DetachPolicyLDAP(ctx, policyReq); err != nil {
+			c.Fatalf("Unable to detach the policy from dillon: %v", err)
+		}
+	}()
+
 	bodies := make([]string, logins)
 	errs := make([]error, logins)
 	start := make(chan struct{})
@@ -41,21 +61,17 @@ func (s *TestSuiteIAM) TestLDAPParallelLogins(c *check) {
 	close(start)
 	wg.Wait()
 
-	// The answer to a wrong password, and to a login refused by the limits.
-	// dillon may have no policy at this point of the suite; a later refusal
-	// for that is not this answer, and the password check passed.
-	const failed = "LDAP authentication failed: user not found or invalid password"
 	refused := 0
 	for i := range logins {
 		if errs[i] != nil {
 			c.Fatalf("login %d: %v", i+1, errs[i])
 		}
-		if strings.Contains(bodies[i], failed) {
+		if !strings.Contains(bodies[i], "<AssumeRoleWithLDAPIdentityResult>") {
 			refused++
-			c.Logf("login %d refused: %s", i+1, bodies[i])
+			c.Logf("login %d: %s", i+1, bodies[i])
 		}
 	}
 	if refused != 0 {
-		c.Fatalf("%d of %d parallel logins with the right password refused", refused, logins)
+		c.Fatalf("%d of %d parallel logins with the right password got no credentials", refused, logins)
 	}
 }

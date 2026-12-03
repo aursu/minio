@@ -56,7 +56,7 @@ MINIO_IDENTITY_LDAP_LOGIN_ADDRESS_LOCKOUT   (duration)  how long an address lock
 MINIO_IDENTITY_LDAP_LOGIN_MAX_FAILURES_PER_ACCOUNT (number) failed logins of one account, from any client addresses, within login_account_window that lock the account out for every address for login_account_window; 0 turns this limit off (default: '100')
 MINIO_IDENTITY_LDAP_LOGIN_ACCOUNT_WINDOW    (duration)  the window login_max_failures_per_account counts in, and how long the account lockout lasts; 0s forgets the failures at once, which turns this limit off in effect (default: '15m')
 MINIO_IDENTITY_LDAP_LOGIN_MAX_WAITING       (number)    attempts of one account from one client address that wait for the result of the attempt in progress, instead of being refused; parallel logins of one client then all go through. 0 refuses them at once (default: '16')
-MINIO_IDENTITY_LDAP_LOGIN_MAX_WAIT          (duration)  how long such an attempt waits at most before it is refused (default: '5s')
+MINIO_IDENTITY_LDAP_LOGIN_MAX_WAIT          (duration)  how long such an attempt waits at most before it is refused; 0s refuses it at once, as login_max_waiting=0 does (default: '5s')
 MINIO_IDENTITY_LDAP_COMMENT                 (sentence)  optionally add a comment to this setting
 ```
 

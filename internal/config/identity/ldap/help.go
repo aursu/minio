@@ -122,7 +122,7 @@ var (
 		},
 		config.HelpKV{
 			Key:         LoginMaxWait,
-			Description: `how long such an attempt waits at most before it is refused` + defaultHelpPostfix(LoginMaxWait),
+			Description: `how long such an attempt waits at most before it is refused; 0s refuses it at once, as login_max_waiting=0 does` + defaultHelpPostfix(LoginMaxWait),
 			Optional:    true,
 			Type:        "duration",
 		},

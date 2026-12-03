@@ -106,3 +106,65 @@ the guesses a day with the defaults.
 - **Live:** `aursu.7` and the branch binary over the same image, OpenLDAP,
   `curl` SFTP as `dillon=ldap` from one address, 10 rounds of 8 parallel
   logins: aursu.7 47 of 80 refused, the branch 0 of 80.
+
+## Reviews (2026-12-03)
+
+Two independent reviews of #129. Each point was checked against the code.
+
+**Changed:**
+
+- **A woken attempt could lose its place.** The count of waiting attempts
+  was kept on the `loginState`, and a success deletes the state: the
+  attempts it woke were counted on the deleted state, the next state
+  started at 0, and a new attempt could take a place before them, so a
+  woken attempt that had waited could be refused at once. The count is
+  now per pair (`Limiter.waiting`); an attempt takes a place once, when
+  it starts to wait, and gives it up when it leaves `Attempt`.
+  `TestLoginLimiterQueueWokenKeepsPlace` fails when the count is lost
+  with the state.
+- **`Check` put its attempt in flight**, which nothing can see, since it
+  holds the lock until the result; a `verify` that panicked left the pair
+  in flight for a minute, and every `Check` allocated a channel. `Check`
+  no longer puts it in flight (`attemptLocked(…, hold)`).
+  `TestLoginLimiterCheckPanic`.
+- **The sweep deleted a lost attempt without waking its waiters**; with a
+  `login_max_wait` above the in-flight timeout they waited it out. It
+  releases the attempt first. `TestLoginLimiterSweepWakesWaiting`.
+- **Tests:** `TestLoginLimiterAbandon` waits until the attempt is really
+  waiting instead of sleeping 10 ms (it could pass without testing the
+  wake-up), and checks that `Abandon` keeps the failures before it;
+  `TestLoginLimiterQueueBounds` uses a 1 s wait, so that its "refused at
+  once" margin is 500 ms, not 100 ms, under `-race`; a nil limiter's
+  `Abandon`. `TestLDAPParallelLogins` gives dillon a policy and requires
+  credentials in every answer, so that any failure, not only the refusal,
+  fails it.
+- **Help and docs:** `login_max_wait=0s` refuses at once, as
+  `login_max_waiting=0` does.
+
+**Not changed:**
+
+- **A result reported after the in-flight timeout ends the next attempt**
+  (both reviews: a token per attempt). Between `Attempt` and its result
+  `bind()` makes one request, `conn.Bind`, and minio/pkg sets a 30 s
+  timeout on every request (`SetTimeout`); the in-flight timeout is a
+  minute. A token would change the API for a case the only caller cannot
+  reach; the contract is stated at `inFlightTimeout`.
+- **Wake one waiter, FIFO, instead of all** (thundering herd on the
+  lock). With the default 16 places a success wakes at most 16 attempts,
+  each takes the lock once and waits again: microseconds. Order among
+  waiters is not promised; the bound is.
+- **`context.Context` in `Attempt`; the LDAP connection stays open while
+  waiting.** `Bind` takes no context; a client that went away holds a
+  place and a connection for at most `login_max_wait` (5 s), up to
+  `login_max_waiting` per account and address.
+- **Logins of one pair run one after another**, N binds in a row: the
+  price of exact limits, chosen over the budget (see Design).
+- **`Abandon` dropped the 1 s throttle on LDAP server errors:** it was per
+  account and address, so a client changing account was never throttled;
+  attempts of a pair still run one at a time.
+- **No test that `bind()` calls `Abandon` on a server error:** it needs an
+  LDAP server that fails a bind with something other than invalid
+  credentials. The other side, `Failed` on invalid credentials, is
+  covered by the lockout tests.
+- Cosmetic: delete an empty state on `Abandon` (the sweep does),
+  `value(LoginMaxWaiting)` read twice in the error path.
