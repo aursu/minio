@@ -224,3 +224,32 @@ func TestCopyAligned(t *testing.T) {
 		t.Errorf("Expected written to be '%v', but got %v", r.Size(), written)
 	}
 }
+
+// A panic in the work of WithDeadline runs on a goroutine of its own, where
+// no caller's recover reaches; it must come back as an error, and OnPanic
+// must see it with its stack.
+func TestWithDeadlinePanic(t *testing.T) {
+	var seen any
+	var stack []byte
+	prev := OnPanic
+	OnPanic = func(rec any, s []byte) { seen, stack = rec, s }
+	defer func() { OnPanic = prev }()
+
+	v, err := WithDeadline(t.Context(), time.Second, func(context.Context) (int, error) {
+		panic("work failed")
+	})
+	if !errors.Is(err, ErrRecoveredPanic) {
+		t.Fatalf("err = %v, want ErrRecoveredPanic", err)
+	}
+	if v != 0 {
+		t.Fatalf("value %d after a panic, want 0", v)
+	}
+	if seen == nil || len(stack) == 0 {
+		t.Fatalf("OnPanic not called with the panic and its stack (%v, %d bytes)", seen, len(stack))
+	}
+
+	// Work that does not panic is unchanged.
+	if v, err = WithDeadline(t.Context(), time.Second, func(context.Context) (int, error) { return 7, nil }); v != 7 || err != nil {
+		t.Fatalf("WithDeadline = %d, %v; want 7, nil", v, err)
+	}
+}

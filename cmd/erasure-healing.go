@@ -1069,6 +1069,10 @@ func isObjectDangling(metaArr []FileInfo, errs []error, dataErrsByPart map[int][
 
 // HealObject - heal the given object, automatically deletes the object if stale/corrupted if `remove` is true.
 func (er erasureObjects) HealObject(ctx context.Context, bucket, object, versionID string, opts madmin.HealOpts) (hr madmin.HealResultItem, err error) {
+	// Heals run on background workers and heal sequences, goroutines no
+	// recover of net/http or the grid reaches: a panic healing one object
+	// must fail that heal, not end the process.
+	defer recoverInto(ctx, "heal of "+bucket+"/"+object, &err)
 	// Create context that also contains information about the object and bucket.
 	// The top level handler might not have this information.
 	reqInfo := logger.GetReqInfo(ctx)
