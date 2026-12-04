@@ -40,6 +40,8 @@ type builtinLoginLimiter struct {
 	// publish shares the limiter's results with the other servers of a
 	// cluster; nil on a single server.
 	publish func(loginlimit.Event)
+	// logOverflow reports a full table of the limiter.
+	logOverflow func(error)
 }
 
 // globalBuiltinLoginLimiter starts with the defaults, so that no login is
@@ -65,6 +67,16 @@ func (b *builtinLoginLimiter) set(limits loginlimit.Limits) {
 	if b.publish != nil {
 		b.limiter.SetPublisher(b.publish)
 	}
+	b.limiter.SetOverflowLogger(b.logOverflow)
+}
+
+// setOverflowLogger makes the limiter in force, and every one that
+// replaces it, report a full table through log.
+func (b *builtinLoginLimiter) setOverflowLogger(log func(error)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.logOverflow = log
+	b.limiter.SetOverflowLogger(log)
 }
 
 // setPublisher makes the limiter in force, and every one that replaces it,

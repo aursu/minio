@@ -848,7 +848,9 @@ func serverMain(ctx *cli.Context) {
 		initAllSubsystems(GlobalContext)
 	})
 
-	// Share the login limits' results with the other servers.
+	// Log full login limiter tables; share the login limits' results with
+	// the other servers.
+	initLoginLimitLogging(GlobalContext)
 	startLoginLimitShare(GlobalContext)
 
 	// Is distributed setup, error out if no certificates are found for HTTPS endpoints.

@@ -57,10 +57,17 @@ shared failures make the cluster count once.
 If sharing fails, a server logs it and carries on with its own count; it
 never fails, refuses a login or makes one wait:
 
-- the publisher only appends to a queue under its own mutex; beyond 10000
-  queued events it drops them and logs the count once;
+- the publisher only appends to a queue under its own mutex; beyond 5000
+  queued events of a limiter it drops them and logs the count, as a
+  warning, at most once a minute;
 - a call to a peer is bounded to 2 s; the next batch waits for all calls
-  of the last one, so a slow peer piles up nothing;
+  of the last one, so a slow peer piles up nothing. The price: a peer
+  whose handler hangs while its connection answers pings slows sharing
+  among all servers to one batch per 2 s (a peer that stops answering is
+  dropped by grid after 20 s, then calls fail at once). Measured, a
+  guesser on one account and address with the default limits gets 15
+  tries on 15 servers sharing every 100 ms, 30 sharing every 2 s, 150
+  without sharing;
 - errors are logged once per peer and cause (`peersLogOnceIf`); a
   disconnected peer is not logged, as for every other peer call;
 - a received batch larger than any server sends is refused whole; an
@@ -76,7 +83,9 @@ its own clock, milliseconds after it happened.
 
 One event per failed login to each of N − 1 peers, in batches; honest
 logins send nothing (a success is published only when it clears
-failures). A guesser's rate per account and address is bounded by the
+failures on the server where it happens). So a server that lost the
+failures in a restart does not send its success: the others keep the
+wait until it ends or the client logs in on one of them. A guesser's rate per account and address is bounded by the
 shared waits. Up to 100 ms of tries can pass before a failure reaches the
 peers.
 
@@ -207,6 +216,79 @@ was checked against the code.
 - **A race on `globalNotificationSys` at startup:** `initAllSubsystems`
   runs synchronously in `bootstrapTrace`, before `startLoginLimitShare`.
 - **A spurious success event after an old lockout, two servers logging
-  one lockout near the threshold, one queue for both limiters:**
-  harmless (applying a success twice changes nothing), the 100 ms race
-  the design accepts, and a full queue is already best-effort and logged.
+  one lockout near the threshold:** harmless (applying a success twice
+  changes nothing), and the 100 ms race the design accepts.
+
+## Review (2026-12-04)
+
+A third review, of the #137 + #138 series; its points on the tables are
+in note 96.
+
+**Changed:**
+
+- **One queue for both limiters** (left as it was on 2026-12-03): a flood
+  of SFTP/FTP failures could fill it and drop the LDAP events, and the
+  other way round. It takes more than 100000 failures a second on one
+  server, but the fix is two lines: each limiter has its own bound,
+  `loginLimitShareMaxQueue` (5000), so a full batch is still the 10000
+  events a server applies. `TestLoginLimitShareQueue`.
+- **IPv6 between servers had no test.** An event carries the address as
+  counted (`2001:db8:1:2::/64`), and `key` must give the same key for it
+  again; it does, because a prefix is not an address to parse.
+  `TestClusterIPv6Network` holds that: a failure of `…:2::1` on one
+  server makes `…:2:ffff::99` wait on the other, the shared address is
+  the /64, and the next failure is the second of the row on both.
+
+**Not changed:**
+
+- **"A late success event clears a fresh lockout, and the cluster
+  disagrees":** the scenario (two failures, then the right password on
+  server 1 and a wrong one on server 2 within the same 100 ms) ends with
+  one failure on server 1 and none on server 2, not with a lockout on
+  server 1. Events carry no order, by design; the servers can differ by
+  the failures of one interval. Only a client that knows the password
+  can cause it, and the proposed fix (a shared success does not lift a
+  lockout) would leave an honest client with parallel connections locked
+  out on one server for the whole lockout after it logged in on another.
+- **`NewJSONWith` without `Recycle`, a goroutine per overflow line:**
+  the review itself finds no fault.
+
+## Review (2026-12-04, final)
+
+The fourth review, of the whole series; its points on the tables are in
+note 96.
+
+**Changed:**
+
+- **The log lines of the limits were errors with a stack trace:** the
+  overflow line, the count of events not shared, the count of invalid
+  events and the sharing errors carry `logger.WarningKind` now, as the
+  lockout line does: logins go on in every case.
+- **A count could wait for the next burst:** `countLog` logs at most once
+  a minute, but only when something is counted; the events dropped after
+  the first line of a burst were logged with the next burst, maybe a day
+  later. The sharing loop now calls it every 100 ms with nothing new, so
+  the tail of a burst is logged within the minute. `TestCountLog`.
+
+**Not changed, now written down:**
+
+- **A hung peer slows sharing for all** (Best effort above): measured; the
+  extra tries are at most one per healthy server, which does not justify
+  a worker per peer.
+- **A success without local failures is not sent** (Costs above): by
+  design, so that honest logins send nothing.
+
+**Not changed:**
+
+- **Handler ID 78 may collide with an upstream handler:** upstream is
+  archived, and a server without the handler answers with an error,
+  logged once.
+- **The test helper `cluster()` delivers events inside the publisher:**
+  two servers failing at once in a test would deadlock, but no test does
+  that. The helper that delivers later comes with note 97.
+
+**Found in the check, fixed apart:** a shared failure that reaches a
+pair during its lockout replaced the lockout with the short wait of the
+next failure: a guesser with parallel tries got 90 tries on one pair in
+the first hour on three servers, as many as without sharing, and 42 with
+the fix. It is on master since #137; note 97.
