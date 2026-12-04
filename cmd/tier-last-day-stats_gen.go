@@ -15,7 +15,11 @@ func (z *DailyAllTierStats) DecodeMsg(dc *msgp.Reader) (err error) {
 		return
 	}
 	if (*z) == nil {
-		(*z) = make(DailyAllTierStats, zb0004)
+		if zb0004 > 1024 {
+			(*z) = make(DailyAllTierStats, 1024)
+		} else {
+			(*z) = make(DailyAllTierStats, zb0004)
+		}
 	} else if len((*z)) > 0 {
 		clear((*z))
 	}
@@ -158,8 +162,16 @@ func (z *DailyAllTierStats) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err)
 		return
 	}
+	if uint64(zb0004) > uint64(len(bts)) {
+		err = msgp.WrapError(msgp.ErrShortBytes)
+		return
+	}
 	if (*z) == nil {
-		(*z) = make(DailyAllTierStats, zb0004)
+		if zb0004 > 1024 {
+			(*z) = make(DailyAllTierStats, 1024)
+		} else {
+			(*z) = make(DailyAllTierStats, zb0004)
+		}
 	} else if len((*z)) > 0 {
 		clear((*z))
 	}

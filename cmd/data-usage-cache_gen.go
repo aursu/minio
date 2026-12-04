@@ -34,7 +34,11 @@ func (z *allTierStats) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Tiers == nil {
-				z.Tiers = make(map[string]tierStats, zb0002)
+				if zb0002 > 1024 {
+					z.Tiers = make(map[string]tierStats, 1024)
+				} else {
+					z.Tiers = make(map[string]tierStats, zb0002)
+				}
 			} else if len(z.Tiers) > 0 {
 				clear(z.Tiers)
 			}
@@ -202,8 +206,16 @@ func (z *allTierStats) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Tiers")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Tiers")
+				return
+			}
 			if z.Tiers == nil {
-				z.Tiers = make(map[string]tierStats, zb0002)
+				if zb0002 > 1024 {
+					z.Tiers = make(map[string]tierStats, 1024)
+				} else {
+					z.Tiers = make(map[string]tierStats, zb0002)
+				}
 			} else if len(z.Tiers) > 0 {
 				clear(z.Tiers)
 			}
@@ -347,12 +359,28 @@ func (z *currentScannerCycle) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "cycleCompleted")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "cycleCompleted")
+				return
+			}
 			if cap(z.cycleCompleted) >= int(zb0002) {
 				z.cycleCompleted = (z.cycleCompleted)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.cycleCompleted = make([]time.Time, 1024)
 			} else {
 				z.cycleCompleted = make([]time.Time, zb0002)
 			}
-			for za0001 := range z.cycleCompleted {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.cycleCompleted) {
+					if za0001 == cap(z.cycleCompleted) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.cycleCompleted = append(make([]time.Time, 0, 2*za0001), z.cycleCompleted...)
+						} else {
+							z.cycleCompleted = append(make([]time.Time, 0, zb0002), z.cycleCompleted...)
+						}
+					}
+					z.cycleCompleted = (z.cycleCompleted)[:za0001+1]
+				}
 				z.cycleCompleted[za0001], bts, err = msgp.ReadTimeBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "cycleCompleted", za0001)
@@ -409,7 +437,11 @@ func (z *dataUsageCache) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntry, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntry, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntry, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -534,8 +566,16 @@ func (z *dataUsageCache) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Cache")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Cache")
+				return
+			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntry, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntry, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntry, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -789,7 +829,11 @@ func (z *dataUsageCacheV2) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV2, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV2, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV2, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -851,8 +895,16 @@ func (z *dataUsageCacheV2) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Cache")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Cache")
+				return
+			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV2, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV2, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV2, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -928,7 +980,11 @@ func (z *dataUsageCacheV3) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV3, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV3, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV3, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -990,8 +1046,16 @@ func (z *dataUsageCacheV3) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Cache")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Cache")
+				return
+			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV3, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV3, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV3, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -1067,7 +1131,11 @@ func (z *dataUsageCacheV4) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV4, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV4, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV4, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -1129,8 +1197,16 @@ func (z *dataUsageCacheV4) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Cache")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Cache")
+				return
+			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV4, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV4, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV4, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -1206,7 +1282,11 @@ func (z *dataUsageCacheV5) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV5, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV5, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV5, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -1268,8 +1348,16 @@ func (z *dataUsageCacheV5) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Cache")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Cache")
+				return
+			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV5, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV5, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV5, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -1345,7 +1433,11 @@ func (z *dataUsageCacheV6) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV6, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV6, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV6, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -1407,8 +1499,16 @@ func (z *dataUsageCacheV6) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Cache")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Cache")
+				return
+			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV6, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV6, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV6, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -1484,7 +1584,11 @@ func (z *dataUsageCacheV7) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV7, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV7, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV7, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -1546,8 +1650,16 @@ func (z *dataUsageCacheV7) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Cache")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Cache")
+				return
+			}
 			if z.Cache == nil {
-				z.Cache = make(map[string]dataUsageEntryV7, zb0002)
+				if zb0002 > 1024 {
+					z.Cache = make(map[string]dataUsageEntryV7, 1024)
+				} else {
+					z.Cache = make(map[string]dataUsageEntryV7, zb0002)
+				}
 			} else if len(z.Cache) > 0 {
 				clear(z.Cache)
 			}
@@ -1711,7 +1823,11 @@ func (z *dataUsageEntry) DecodeMsg(dc *msgp.Reader) (err error) {
 							return
 						}
 						if z.AllTierStats.Tiers == nil {
-							z.AllTierStats.Tiers = make(map[string]tierStats, zb0005)
+							if zb0005 > 1024 {
+								z.AllTierStats.Tiers = make(map[string]tierStats, 1024)
+							} else {
+								z.AllTierStats.Tiers = make(map[string]tierStats, zb0005)
+							}
 						} else if len(z.AllTierStats.Tiers) > 0 {
 							clear(z.AllTierStats.Tiers)
 						}
@@ -2174,8 +2290,16 @@ func (z *dataUsageEntry) UnmarshalMsg(bts []byte) (o []byte, err error) {
 							err = msgp.WrapError(err, "AllTierStats", "Tiers")
 							return
 						}
+						if uint64(zb0005) > uint64(len(bts)) {
+							err = msgp.WrapError(msgp.ErrShortBytes, "AllTierStats", "Tiers")
+							return
+						}
 						if z.AllTierStats.Tiers == nil {
-							z.AllTierStats.Tiers = make(map[string]tierStats, zb0005)
+							if zb0005 > 1024 {
+								z.AllTierStats.Tiers = make(map[string]tierStats, 1024)
+							} else {
+								z.AllTierStats.Tiers = make(map[string]tierStats, zb0005)
+							}
 						} else if len(z.AllTierStats.Tiers) > 0 {
 							clear(z.AllTierStats.Tiers)
 						}
@@ -2946,7 +3070,11 @@ func (z *dataUsageEntryV7) DecodeMsg(dc *msgp.Reader) (err error) {
 							return
 						}
 						if z.AllTierStats.Tiers == nil {
-							z.AllTierStats.Tiers = make(map[string]tierStats, zb0005)
+							if zb0005 > 1024 {
+								z.AllTierStats.Tiers = make(map[string]tierStats, 1024)
+							} else {
+								z.AllTierStats.Tiers = make(map[string]tierStats, zb0005)
+							}
 						} else if len(z.AllTierStats.Tiers) > 0 {
 							clear(z.AllTierStats.Tiers)
 						}
@@ -3151,8 +3279,16 @@ func (z *dataUsageEntryV7) UnmarshalMsg(bts []byte) (o []byte, err error) {
 							err = msgp.WrapError(err, "AllTierStats", "Tiers")
 							return
 						}
+						if uint64(zb0005) > uint64(len(bts)) {
+							err = msgp.WrapError(msgp.ErrShortBytes, "AllTierStats", "Tiers")
+							return
+						}
 						if z.AllTierStats.Tiers == nil {
-							z.AllTierStats.Tiers = make(map[string]tierStats, zb0005)
+							if zb0005 > 1024 {
+								z.AllTierStats.Tiers = make(map[string]tierStats, 1024)
+							} else {
+								z.AllTierStats.Tiers = make(map[string]tierStats, zb0005)
+							}
 						} else if len(z.AllTierStats.Tiers) > 0 {
 							clear(z.AllTierStats.Tiers)
 						}

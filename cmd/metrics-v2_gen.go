@@ -294,8 +294,16 @@ func (z *MetricV2) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "StaticLabels")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "StaticLabels")
+				return
+			}
 			if z.StaticLabels == nil {
-				z.StaticLabels = make(map[string]string, zb0002)
+				if zb0002 > 1024 {
+					z.StaticLabels = make(map[string]string, 1024)
+				} else {
+					z.StaticLabels = make(map[string]string, zb0002)
+				}
 			} else if len(z.StaticLabels) > 0 {
 				clear(z.StaticLabels)
 			}
@@ -328,8 +336,16 @@ func (z *MetricV2) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "VariableLabels")
 				return
 			}
+			if uint64(zb0003) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "VariableLabels")
+				return
+			}
 			if z.VariableLabels == nil {
-				z.VariableLabels = make(map[string]string, zb0003)
+				if zb0003 > 1024 {
+					z.VariableLabels = make(map[string]string, 1024)
+				} else {
+					z.VariableLabels = make(map[string]string, zb0003)
+				}
 			} else if len(z.VariableLabels) > 0 {
 				clear(z.VariableLabels)
 			}
@@ -362,8 +378,16 @@ func (z *MetricV2) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Histogram")
 				return
 			}
+			if uint64(zb0004) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Histogram")
+				return
+			}
 			if z.Histogram == nil {
-				z.Histogram = make(map[string]uint64, zb0004)
+				if zb0004 > 1024 {
+					z.Histogram = make(map[string]uint64, 1024)
+				} else {
+					z.Histogram = make(map[string]uint64, zb0004)
+				}
 			} else if len(z.Histogram) > 0 {
 				clear(z.Histogram)
 			}

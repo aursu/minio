@@ -1,0 +1,138 @@
+# 93 — msgpack decoders allocate as the data arrives, not by the header
+
+Date: 2026-12-04.
+
+## What
+
+- `go.mod`: `replace github.com/tinylib/msgp => github.com/aursu/msgp
+  v1.6.5-aursu.1`, the fork of tinylib/msgp `v1.6.5` with one change
+  (aursu/msgp #1, its note 01). The `tool` line stays, so `go generate`
+  installs the fork's generator.
+- The 22 generated files with slices or maps are regenerated (of 37 with
+  a `go:generate msgp` line). Only loops and allocation lines change: 100
+  `for … := range` loops become counted loops that lengthen the slice, 74
+  `make(T, n)` lines get the bound, and `UnmarshalMsg` checks the count
+  against the bytes left. No identifier is renamed, and the generated
+  code calls no builtin (a package with a `min` of its own would not
+  build).
+- Field names need no regeneration: the 164 `dc.ReadMapKeyPtr()` calls
+  in our `*_gen.go` get the fix from the runtime.
+
+## Why
+
+The size in a MessagePack array, map, string and bin header is the
+sender's claim, up to 2^32-1, read before any of the data. Generated code
+made slices and maps of it, and the stream reader made string and bin
+buffers of it, so a message of a few dozen bytes could reserve gigabytes.
+This is the class of note 85 (#126), one level down: there the handlers
+allocated by a claimed count, here the decoders they call do.
+
+**Who can send it:** only holders of the internode token (every node,
+anyone with the root credentials): grid authenticates on the HTTP upgrade
+and every storage REST handler starts with the token check; peer REST,
+S3, admin, STS, FTP and SFTP decode no msgpack from a client. A
+compromised or faulty node can also answer a call with such a header, and
+plain-HTTP internode traffic can be altered on the path.
+
+**Measured** (probe in the home knowledge base,
+`tools/aursu9-live/msgp-probe`; one decode per process, container limit
+2 GiB, messages of a few dozen bytes, real types):
+
+| message | master `a036c9000` | with the fork |
+|---|---|---|
+| grid `WriteMetadata`/`UpdateMetadata` parameters, `FI.Metadata` map claims 2^32-1 | **killed**, 2020 MiB | error, 72 MiB |
+| `FileInfoVersions.Versions` claims 2^32-1, `UnmarshalMsg` and `DecodeMsg` | **killed** | error, 72–73 MiB |
+| grid `RenameData` parameters, `FI.Parts` | error, 616 MiB | error, 72 MiB |
+| `dsync.LockArgs.Resources` | error, 142 MiB | error, 72 MiB |
+| storage REST `DeleteBulk`, `Paths` claims 2^32-1 (stream) | error, 151 MiB | error, 73 MiB |
+| one `str32` or `bin32` claiming 4 GiB (stream) | error, 78 MiB | error, 72 MiB |
+| the same `str32` four times in a row | **killed** | error, 74 MiB |
+| the same 64 times in parallel | **killed** | error, 87–100 MiB |
+| a field name (`DeleteBulkReq`, stream) claiming 4 GiB | error, 73 MiB | error, 73 MiB |
+| the same field name four times in a row | **killed** | error, 73 MiB |
+
+Found on the way, and why one claim is harmless but the second kills: a
+fresh 4 GiB buffer is only address space; the Go runtime zeroes a buffer
+whenever it reuses memory, so a repeated request touches all of it (the
+sequential and the parallel rows show it; a 64 MiB claim repeated four
+times stays at 133 MiB). The memory a claimed slice costs without being
+touched (616 MiB for `FI.Parts`, 142 MiB for `[]string`) is about 0.2 %
+of the address space it reserves in both cases, which fits the heap's
+bookkeeping per reserved arena; that part is an inference, not examined
+further.
+
+## The fix, in short (aursu/msgp note 01)
+
+- A new slice has at most 1024 elements and doubles as elements decode,
+  not beyond the claim; a new map gets a size hint of at most 1024.
+- `UnmarshalMsg` refuses a slice or map header claiming more elements
+  than bytes left.
+- The stream reader allocates up to 1 MiB for a string or bin object at
+  once, and grows a longer buffer as the data arrives; a field name
+  longer than the read buffer is read the same way, instead of growing
+  the buffer to its claim (found in the review of aursu/msgp #1: every
+  map-encoded struct of the storage REST and grid calls, the MRF queue
+  and the data usage cache on disk reads its field names that way).
+
+Valid messages decode as before; no limit is imposed on any size, so no
+legitimate message is refused, whatever its length.
+
+## Cost
+
+Unchanged up to 1024 elements and 1 MiB. Above, a slice grows by
+doubling; measured in aursu/msgp with 264-byte elements: 5000 elements
++27 % (`UnmarshalMsg`) and +16 % (`DecodeMsg`), 50000 elements +28 % and
++16 %, 2.2 times the allocations. Dense primitives pay more: 100000
+`int64` +60 % (`UnmarshalMsg`) and +42 % (`DecodeMsg`) into a new slice,
++14 % into a reused one, +4–7 % at 1000; we decode no large primitive
+slices on a hot path. A string or bin object above 1 MiB costs up to
+twice its size in allocations (4 MiB: 0.33 → 1.09 ms).
+
+## Alternatives rejected (decided with Alexander, 2026-12-03/04)
+
+- **A. The generator's limits** (`limit=N` per field, `//msgp:limit` per
+  file), no fork: the limit is checked on encoding too, so a legitimate
+  message longer than N is refused by its sender; every one of 37 files
+  needs correct numbers (versions and parts up to 10000 and configurable,
+  delete batches, listings), a wrong one is a regression that shows only
+  on large real data; a new file is unprotected until someone adds the
+  line; and the limits do not cover strings and bin objects at all.
+- **C. Both:** once memory follows the data received, domain limits add
+  little and bring A's risk.
+- **`Reader.SetMaxElements` / `SetMaxStringLength`:** off by default, not
+  checked on array and map headers, and of no use to `UnmarshalMsg`.
+
+## Not covered
+
+- The grid frame reader reserves by the length in the websocket frame
+  header (`internal/grid/connection.go`): the same class at the transport
+  level, a separate change (note 94).
+- In aursu/msgp, listed in its note 01, none reached here: msgpack
+  extensions (also through `ReadIntf`; we have neither extensions nor
+  `any` fields), `msgp/setof`, slices of elements of a large fixed size
+  (our largest is `[60]AccElem`), `msgp.Raw`, `CopyToJSON` (used only by
+  the `docs/debugging` tools), 32-bit platforms (a claim above 2^31
+  panics `DecodeMsg` of a slice on 386 and arm, as on `master`; both are
+  in `buildscripts/cross-compile.sh`).
+- The generated code of our dependencies (madmin-go, minio/pkg, kms-go)
+  gets the runtime half of the fix, not the generator half.
+
+## Tests
+
+- The probe table above, before and after.
+- aursu/msgp: tests for every shape of claim (field names included),
+  large values, long map keys, large slices and maps; on `v1.6.5` they
+  allocate 4 295 004 584 bytes for an 8-byte message and are killed at a
+  2 GiB limit. Its CI: Go 1.24, 1.25, 1.26 and the linters pass.
+- Here, with the fork (media-gw, golang:1.27.4): `go build ./...`;
+  `go generate ./...` leaves the tree as committed (`make check-gen` in
+  CI); every `internal/...` package (50) passes; in `cmd`, the generated
+  round-trip tests, storage REST, `xlStorage`, xl.meta, metacache, data
+  usage, object layer, healing, listing and locker tests pass; lint
+  0 issues.
+
+Found on the way, not changed: `TestErasureEncode` and
+`TestErasureDecode` panic when run alone, also on `master` (`integer
+divide by zero` in `internal/ringbuffer`): `globalBytePoolCap` is set up
+by other tests, so alone they get a buffer of no length. They pass in the
+full run CI makes.

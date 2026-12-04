@@ -39,7 +39,11 @@ func (z *BucketReplicationResyncStatus) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.TargetsMap == nil {
-				z.TargetsMap = make(map[string]TargetReplicationResyncStatus, zb0002)
+				if zb0002 > 1024 {
+					z.TargetsMap = make(map[string]TargetReplicationResyncStatus, 1024)
+				} else {
+					z.TargetsMap = make(map[string]TargetReplicationResyncStatus, zb0002)
+				}
 			} else if len(z.TargetsMap) > 0 {
 				clear(z.TargetsMap)
 			}
@@ -198,8 +202,16 @@ func (z *BucketReplicationResyncStatus) UnmarshalMsg(bts []byte) (o []byte, err 
 				err = msgp.WrapError(err, "TargetsMap")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "TargetsMap")
+				return
+			}
 			if z.TargetsMap == nil {
-				z.TargetsMap = make(map[string]TargetReplicationResyncStatus, zb0002)
+				if zb0002 > 1024 {
+					z.TargetsMap = make(map[string]TargetReplicationResyncStatus, 1024)
+				} else {
+					z.TargetsMap = make(map[string]TargetReplicationResyncStatus, zb0002)
+				}
 			} else if len(z.TargetsMap) > 0 {
 				clear(z.TargetsMap)
 			}
@@ -282,7 +294,11 @@ func (z *MRFReplicateEntries) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Entries == nil {
-				z.Entries = make(map[string]MRFReplicateEntry, zb0002)
+				if zb0002 > 1024 {
+					z.Entries = make(map[string]MRFReplicateEntry, 1024)
+				} else {
+					z.Entries = make(map[string]MRFReplicateEntry, zb0002)
+				}
 			} else if len(z.Entries) > 0 {
 				clear(z.Entries)
 			}
@@ -469,8 +485,16 @@ func (z *MRFReplicateEntries) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Entries")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Entries")
+				return
+			}
 			if z.Entries == nil {
-				z.Entries = make(map[string]MRFReplicateEntry, zb0002)
+				if zb0002 > 1024 {
+					z.Entries = make(map[string]MRFReplicateEntry, 1024)
+				} else {
+					z.Entries = make(map[string]MRFReplicateEntry, zb0002)
+				}
 			} else if len(z.Entries) > 0 {
 				clear(z.Entries)
 			}
@@ -862,7 +886,11 @@ func (z *ReplicationState) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Targets == nil {
-				z.Targets = make(map[string]replication.StatusType, zb0002)
+				if zb0002 > 1024 {
+					z.Targets = make(map[string]replication.StatusType, 1024)
+				} else {
+					z.Targets = make(map[string]replication.StatusType, zb0002)
+				}
 			} else if len(z.Targets) > 0 {
 				clear(z.Targets)
 			}
@@ -890,7 +918,11 @@ func (z *ReplicationState) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.PurgeTargets == nil {
-				z.PurgeTargets = make(map[string]VersionPurgeStatusType, zb0003)
+				if zb0003 > 1024 {
+					z.PurgeTargets = make(map[string]VersionPurgeStatusType, 1024)
+				} else {
+					z.PurgeTargets = make(map[string]VersionPurgeStatusType, zb0003)
+				}
 			} else if len(z.PurgeTargets) > 0 {
 				clear(z.PurgeTargets)
 			}
@@ -918,7 +950,11 @@ func (z *ReplicationState) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.ResetStatusesMap == nil {
-				z.ResetStatusesMap = make(map[string]string, zb0004)
+				if zb0004 > 1024 {
+					z.ResetStatusesMap = make(map[string]string, 1024)
+				} else {
+					z.ResetStatusesMap = make(map[string]string, zb0004)
+				}
 			} else if len(z.ResetStatusesMap) > 0 {
 				clear(z.ResetStatusesMap)
 			}
@@ -1219,8 +1255,16 @@ func (z *ReplicationState) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Targets")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Targets")
+				return
+			}
 			if z.Targets == nil {
-				z.Targets = make(map[string]replication.StatusType, zb0002)
+				if zb0002 > 1024 {
+					z.Targets = make(map[string]replication.StatusType, 1024)
+				} else {
+					z.Targets = make(map[string]replication.StatusType, zb0002)
+				}
 			} else if len(z.Targets) > 0 {
 				clear(z.Targets)
 			}
@@ -1247,8 +1291,16 @@ func (z *ReplicationState) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "PurgeTargets")
 				return
 			}
+			if uint64(zb0003) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "PurgeTargets")
+				return
+			}
 			if z.PurgeTargets == nil {
-				z.PurgeTargets = make(map[string]VersionPurgeStatusType, zb0003)
+				if zb0003 > 1024 {
+					z.PurgeTargets = make(map[string]VersionPurgeStatusType, 1024)
+				} else {
+					z.PurgeTargets = make(map[string]VersionPurgeStatusType, zb0003)
+				}
 			} else if len(z.PurgeTargets) > 0 {
 				clear(z.PurgeTargets)
 			}
@@ -1275,8 +1327,16 @@ func (z *ReplicationState) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "ResetStatusesMap")
 				return
 			}
+			if uint64(zb0004) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "ResetStatusesMap")
+				return
+			}
 			if z.ResetStatusesMap == nil {
-				z.ResetStatusesMap = make(map[string]string, zb0004)
+				if zb0004 > 1024 {
+					z.ResetStatusesMap = make(map[string]string, 1024)
+				} else {
+					z.ResetStatusesMap = make(map[string]string, zb0004)
+				}
 			} else if len(z.ResetStatusesMap) > 0 {
 				clear(z.ResetStatusesMap)
 			}
@@ -2004,10 +2064,22 @@ func (z *ResyncTargetsInfo) DecodeMsg(dc *msgp.Reader) (err error) {
 			}
 			if cap(z.Targets) >= int(zb0002) {
 				z.Targets = (z.Targets)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.Targets = make([]ResyncTarget, 1024)
 			} else {
 				z.Targets = make([]ResyncTarget, zb0002)
 			}
-			for za0001 := range z.Targets {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.Targets) {
+					if za0001 == cap(z.Targets) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.Targets = append(make([]ResyncTarget, 0, 2*za0001), z.Targets...)
+						} else {
+							z.Targets = append(make([]ResyncTarget, 0, zb0002), z.Targets...)
+						}
+					}
+					z.Targets = (z.Targets)[:za0001+1]
+				}
 				err = z.Targets[za0001].DecodeMsg(dc)
 				if err != nil {
 					err = msgp.WrapError(err, "Targets", za0001)
@@ -2090,12 +2162,28 @@ func (z *ResyncTargetsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Targets")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Targets")
+				return
+			}
 			if cap(z.Targets) >= int(zb0002) {
 				z.Targets = (z.Targets)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.Targets = make([]ResyncTarget, 1024)
 			} else {
 				z.Targets = make([]ResyncTarget, zb0002)
 			}
-			for za0001 := range z.Targets {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.Targets) {
+					if za0001 == cap(z.Targets) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.Targets = append(make([]ResyncTarget, 0, 2*za0001), z.Targets...)
+						} else {
+							z.Targets = append(make([]ResyncTarget, 0, zb0002), z.Targets...)
+						}
+					}
+					z.Targets = (z.Targets)[:za0001+1]
+				}
 				bts, err = z.Targets[za0001].UnmarshalMsg(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Targets", za0001)

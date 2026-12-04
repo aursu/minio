@@ -33,7 +33,11 @@ func (z *TierConfigMgr) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Tiers == nil {
-				z.Tiers = make(map[string]madmin.TierConfig, zb0002)
+				if zb0002 > 1024 {
+					z.Tiers = make(map[string]madmin.TierConfig, 1024)
+				} else {
+					z.Tiers = make(map[string]madmin.TierConfig, zb0002)
+				}
 			} else if len(z.Tiers) > 0 {
 				clear(z.Tiers)
 			}
@@ -135,8 +139,16 @@ func (z *TierConfigMgr) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Tiers")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Tiers")
+				return
+			}
 			if z.Tiers == nil {
-				z.Tiers = make(map[string]madmin.TierConfig, zb0002)
+				if zb0002 > 1024 {
+					z.Tiers = make(map[string]madmin.TierConfig, 1024)
+				} else {
+					z.Tiers = make(map[string]madmin.TierConfig, zb0002)
+				}
 			} else if len(z.Tiers) > 0 {
 				clear(z.Tiers)
 			}

@@ -17,7 +17,11 @@ func (z *localLockMap) DecodeMsg(dc *msgp.Reader) (err error) {
 		return
 	}
 	if (*z) == nil {
-		(*z) = make(localLockMap, zb0004)
+		if zb0004 > 1024 {
+			(*z) = make(localLockMap, 1024)
+		} else {
+			(*z) = make(localLockMap, zb0004)
+		}
 	} else if len((*z)) > 0 {
 		clear((*z))
 	}
@@ -40,10 +44,22 @@ func (z *localLockMap) DecodeMsg(dc *msgp.Reader) (err error) {
 		}
 		if cap(zb0002) >= int(zb0005) {
 			zb0002 = (zb0002)[:zb0005]
+		} else if zb0005 > 1024 {
+			zb0002 = make([]lockRequesterInfo, 1024)
 		} else {
 			zb0002 = make([]lockRequesterInfo, zb0005)
 		}
-		for zb0003 := range zb0002 {
+		for zb0003 := 0; uint32(zb0003) < zb0005; zb0003++ {
+			if zb0003 == len(zb0002) {
+				if zb0003 == cap(zb0002) {
+					if uint64(zb0005) > 2*uint64(zb0003) {
+						zb0002 = append(make([]lockRequesterInfo, 0, 2*zb0003), zb0002...)
+					} else {
+						zb0002 = append(make([]lockRequesterInfo, 0, zb0005), zb0002...)
+					}
+				}
+				zb0002 = (zb0002)[:zb0003+1]
+			}
 			err = zb0002[zb0003].DecodeMsg(dc)
 			if err != nil {
 				err = msgp.WrapError(err, zb0001, zb0003)
@@ -110,8 +126,16 @@ func (z *localLockMap) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err)
 		return
 	}
+	if uint64(zb0004) > uint64(len(bts)) {
+		err = msgp.WrapError(msgp.ErrShortBytes)
+		return
+	}
 	if (*z) == nil {
-		(*z) = make(localLockMap, zb0004)
+		if zb0004 > 1024 {
+			(*z) = make(localLockMap, 1024)
+		} else {
+			(*z) = make(localLockMap, zb0004)
+		}
 	} else if len((*z)) > 0 {
 		clear((*z))
 	}
@@ -132,12 +156,28 @@ func (z *localLockMap) UnmarshalMsg(bts []byte) (o []byte, err error) {
 			err = msgp.WrapError(err, zb0001)
 			return
 		}
+		if uint64(zb0005) > uint64(len(bts)) {
+			err = msgp.WrapError(msgp.ErrShortBytes, zb0001)
+			return
+		}
 		if cap(zb0002) >= int(zb0005) {
 			zb0002 = (zb0002)[:zb0005]
+		} else if zb0005 > 1024 {
+			zb0002 = make([]lockRequesterInfo, 1024)
 		} else {
 			zb0002 = make([]lockRequesterInfo, zb0005)
 		}
-		for zb0003 := range zb0002 {
+		for zb0003 := 0; uint32(zb0003) < zb0005; zb0003++ {
+			if zb0003 == len(zb0002) {
+				if zb0003 == cap(zb0002) {
+					if uint64(zb0005) > 2*uint64(zb0003) {
+						zb0002 = append(make([]lockRequesterInfo, 0, 2*zb0003), zb0002...)
+					} else {
+						zb0002 = append(make([]lockRequesterInfo, 0, zb0005), zb0002...)
+					}
+				}
+				zb0002 = (zb0002)[:zb0003+1]
+			}
 			bts, err = zb0002[zb0003].UnmarshalMsg(bts)
 			if err != nil {
 				err = msgp.WrapError(err, zb0001, zb0003)

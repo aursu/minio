@@ -65,10 +65,22 @@ func (z *BatchJobExpire) DecodeMsg(dc *msgp.Reader) (err error) {
 			}
 			if cap(z.Rules) >= int(zb0002) {
 				z.Rules = (z.Rules)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.Rules = make([]BatchJobExpireFilter, 1024)
 			} else {
 				z.Rules = make([]BatchJobExpireFilter, zb0002)
 			}
-			for za0001 := range z.Rules {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.Rules) {
+					if za0001 == cap(z.Rules) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.Rules = append(make([]BatchJobExpireFilter, 0, 2*za0001), z.Rules...)
+						} else {
+							z.Rules = append(make([]BatchJobExpireFilter, 0, zb0002), z.Rules...)
+						}
+					}
+					z.Rules = (z.Rules)[:za0001+1]
+				}
 				err = z.Rules[za0001].DecodeMsg(dc)
 				if err != nil {
 					err = msgp.WrapError(err, "Rules", za0001)
@@ -258,12 +270,28 @@ func (z *BatchJobExpire) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Rules")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Rules")
+				return
+			}
 			if cap(z.Rules) >= int(zb0002) {
 				z.Rules = (z.Rules)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.Rules = make([]BatchJobExpireFilter, 1024)
 			} else {
 				z.Rules = make([]BatchJobExpireFilter, zb0002)
 			}
-			for za0001 := range z.Rules {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.Rules) {
+					if za0001 == cap(z.Rules) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.Rules = append(make([]BatchJobExpireFilter, 0, 2*za0001), z.Rules...)
+						} else {
+							z.Rules = append(make([]BatchJobExpireFilter, 0, zb0002), z.Rules...)
+						}
+					}
+					z.Rules = (z.Rules)[:za0001+1]
+				}
 				bts, err = z.Rules[za0001].UnmarshalMsg(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Rules", za0001)
@@ -342,10 +370,22 @@ func (z *BatchJobExpireFilter) DecodeMsg(dc *msgp.Reader) (err error) {
 			}
 			if cap(z.Tags) >= int(zb0002) {
 				z.Tags = (z.Tags)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.Tags = make([]BatchJobKV, 1024)
 			} else {
 				z.Tags = make([]BatchJobKV, zb0002)
 			}
-			for za0001 := range z.Tags {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.Tags) {
+					if za0001 == cap(z.Tags) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.Tags = append(make([]BatchJobKV, 0, 2*za0001), z.Tags...)
+						} else {
+							z.Tags = append(make([]BatchJobKV, 0, zb0002), z.Tags...)
+						}
+					}
+					z.Tags = (z.Tags)[:za0001+1]
+				}
 				err = z.Tags[za0001].DecodeMsg(dc)
 				if err != nil {
 					err = msgp.WrapError(err, "Tags", za0001)
@@ -361,10 +401,22 @@ func (z *BatchJobExpireFilter) DecodeMsg(dc *msgp.Reader) (err error) {
 			}
 			if cap(z.Metadata) >= int(zb0003) {
 				z.Metadata = (z.Metadata)[:zb0003]
+			} else if zb0003 > 1024 {
+				z.Metadata = make([]BatchJobKV, 1024)
 			} else {
 				z.Metadata = make([]BatchJobKV, zb0003)
 			}
-			for za0002 := range z.Metadata {
+			for za0002 := 0; uint32(za0002) < zb0003; za0002++ {
+				if za0002 == len(z.Metadata) {
+					if za0002 == cap(z.Metadata) {
+						if uint64(zb0003) > 2*uint64(za0002) {
+							z.Metadata = append(make([]BatchJobKV, 0, 2*za0002), z.Metadata...)
+						} else {
+							z.Metadata = append(make([]BatchJobKV, 0, zb0003), z.Metadata...)
+						}
+					}
+					z.Metadata = (z.Metadata)[:za0002+1]
+				}
 				err = z.Metadata[za0002].DecodeMsg(dc)
 				if err != nil {
 					err = msgp.WrapError(err, "Metadata", za0002)
@@ -650,12 +702,28 @@ func (z *BatchJobExpireFilter) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Tags")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Tags")
+				return
+			}
 			if cap(z.Tags) >= int(zb0002) {
 				z.Tags = (z.Tags)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.Tags = make([]BatchJobKV, 1024)
 			} else {
 				z.Tags = make([]BatchJobKV, zb0002)
 			}
-			for za0001 := range z.Tags {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.Tags) {
+					if za0001 == cap(z.Tags) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.Tags = append(make([]BatchJobKV, 0, 2*za0001), z.Tags...)
+						} else {
+							z.Tags = append(make([]BatchJobKV, 0, zb0002), z.Tags...)
+						}
+					}
+					z.Tags = (z.Tags)[:za0001+1]
+				}
 				bts, err = z.Tags[za0001].UnmarshalMsg(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Tags", za0001)
@@ -669,12 +737,28 @@ func (z *BatchJobExpireFilter) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Metadata")
 				return
 			}
+			if uint64(zb0003) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Metadata")
+				return
+			}
 			if cap(z.Metadata) >= int(zb0003) {
 				z.Metadata = (z.Metadata)[:zb0003]
+			} else if zb0003 > 1024 {
+				z.Metadata = make([]BatchJobKV, 1024)
 			} else {
 				z.Metadata = make([]BatchJobKV, zb0003)
 			}
-			for za0002 := range z.Metadata {
+			for za0002 := 0; uint32(za0002) < zb0003; za0002++ {
+				if za0002 == len(z.Metadata) {
+					if za0002 == cap(z.Metadata) {
+						if uint64(zb0003) > 2*uint64(za0002) {
+							z.Metadata = append(make([]BatchJobKV, 0, 2*za0002), z.Metadata...)
+						} else {
+							z.Metadata = append(make([]BatchJobKV, 0, zb0003), z.Metadata...)
+						}
+					}
+					z.Metadata = (z.Metadata)[:za0002+1]
+				}
 				bts, err = z.Metadata[za0002].UnmarshalMsg(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Metadata", za0002)
