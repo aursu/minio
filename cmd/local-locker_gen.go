@@ -42,7 +42,7 @@ func (z *localLockMap) DecodeMsg(dc *msgp.Reader) (err error) {
 			err = msgp.WrapError(err, zb0001)
 			return
 		}
-		if cap(zb0002) >= int(zb0005) {
+		if uint64(cap(zb0002)) >= uint64(zb0005) {
 			zb0002 = (zb0002)[:zb0005]
 		} else if zb0005 > 1024 {
 			zb0002 = make([]lockRequesterInfo, 1024)
@@ -160,7 +160,7 @@ func (z *localLockMap) UnmarshalMsg(bts []byte) (o []byte, err error) {
 			err = msgp.WrapError(msgp.ErrShortBytes, zb0001)
 			return
 		}
-		if cap(zb0002) >= int(zb0005) {
+		if uint64(cap(zb0002)) >= uint64(zb0005) {
 			zb0002 = (zb0002)[:zb0005]
 		} else if zb0005 > 1024 {
 			zb0002 = make([]lockRequesterInfo, 1024)

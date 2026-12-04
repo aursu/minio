@@ -298,7 +298,7 @@ func (z *CheckPartsResp) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Results")
 				return
 			}
-			if cap(z.Results) >= int(zb0002) {
+			if uint64(cap(z.Results)) >= uint64(zb0002) {
 				z.Results = (z.Results)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Results = make([]int, 1024)
@@ -398,24 +398,12 @@ func (z *CheckPartsResp) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Results")
 				return
 			}
-			if cap(z.Results) >= int(zb0002) {
+			if uint64(cap(z.Results)) >= uint64(zb0002) {
 				z.Results = (z.Results)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.Results = make([]int, 1024)
 			} else {
 				z.Results = make([]int, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.Results) {
-					if za0001 == cap(z.Results) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.Results = append(make([]int, 0, 2*za0001), z.Results...)
-						} else {
-							z.Results = append(make([]int, 0, zb0002), z.Results...)
-						}
-					}
-					z.Results = (z.Results)[:za0001+1]
-				}
+			for za0001 := range z.Results {
 				z.Results[za0001], bts, err = msgp.ReadIntBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Results", za0001)
@@ -465,7 +453,7 @@ func (z *DeleteBulkReq) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Paths")
 				return
 			}
-			if cap(z.Paths) >= int(zb0002) {
+			if uint64(cap(z.Paths)) >= uint64(zb0002) {
 				z.Paths = (z.Paths)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Paths = make([]string, 1024)
@@ -565,24 +553,12 @@ func (z *DeleteBulkReq) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Paths")
 				return
 			}
-			if cap(z.Paths) >= int(zb0002) {
+			if uint64(cap(z.Paths)) >= uint64(zb0002) {
 				z.Paths = (z.Paths)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.Paths = make([]string, 1024)
 			} else {
 				z.Paths = make([]string, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.Paths) {
-					if za0001 == cap(z.Paths) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.Paths = append(make([]string, 0, 2*za0001), z.Paths...)
-						} else {
-							z.Paths = append(make([]string, 0, zb0002), z.Paths...)
-						}
-					}
-					z.Paths = (z.Paths)[:za0001+1]
-				}
+			for za0001 := range z.Paths {
 				z.Paths[za0001], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Paths", za0001)
@@ -1342,7 +1318,7 @@ func (z *DeleteVersionsErrsResp) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Errs")
 				return
 			}
-			if cap(z.Errs) >= int(zb0002) {
+			if uint64(cap(z.Errs)) >= uint64(zb0002) {
 				z.Errs = (z.Errs)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Errs = make([]string, 1024)
@@ -1442,24 +1418,12 @@ func (z *DeleteVersionsErrsResp) UnmarshalMsg(bts []byte) (o []byte, err error) 
 				err = msgp.WrapError(msgp.ErrShortBytes, "Errs")
 				return
 			}
-			if cap(z.Errs) >= int(zb0002) {
+			if uint64(cap(z.Errs)) >= uint64(zb0002) {
 				z.Errs = (z.Errs)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.Errs = make([]string, 1024)
 			} else {
 				z.Errs = make([]string, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.Errs) {
-					if za0001 == cap(z.Errs) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.Errs = append(make([]string, 0, 2*za0001), z.Errs...)
-						} else {
-							z.Errs = append(make([]string, 0, zb0002), z.Errs...)
-						}
-					}
-					z.Errs = (z.Errs)[:za0001+1]
-				}
+			for za0001 := range z.Errs {
 				z.Errs[za0001], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Errs", za0001)
@@ -2533,7 +2497,7 @@ func (z *FileInfo) DecodeMsg(dc *msgp.Reader) (err error) {
 		err = msgp.WrapError(err, "Parts")
 		return
 	}
-	if cap(z.Parts) >= int(zb0003) {
+	if uint64(cap(z.Parts)) >= uint64(zb0003) {
 		z.Parts = (z.Parts)[:zb0003]
 	} else if zb0003 > 1024 {
 		z.Parts = make([]ObjectPartInfo, 1024)
@@ -3019,7 +2983,7 @@ func (z *FileInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(msgp.ErrShortBytes, "Parts")
 		return
 	}
-	if cap(z.Parts) >= int(zb0003) {
+	if uint64(cap(z.Parts)) >= uint64(zb0003) {
 		z.Parts = (z.Parts)[:zb0003]
 	} else if zb0003 > 1024 {
 		z.Parts = make([]ObjectPartInfo, 1024)
@@ -3163,7 +3127,7 @@ func (z *FileInfoVersions) DecodeMsg(dc *msgp.Reader) (err error) {
 		err = msgp.WrapError(err, "Versions")
 		return
 	}
-	if cap(z.Versions) >= int(zb0002) {
+	if uint64(cap(z.Versions)) >= uint64(zb0002) {
 		z.Versions = (z.Versions)[:zb0002]
 	} else if zb0002 > 1024 {
 		z.Versions = make([]FileInfo, 1024)
@@ -3193,7 +3157,7 @@ func (z *FileInfoVersions) DecodeMsg(dc *msgp.Reader) (err error) {
 		err = msgp.WrapError(err, "FreeVersions")
 		return
 	}
-	if cap(z.FreeVersions) >= int(zb0003) {
+	if uint64(cap(z.FreeVersions)) >= uint64(zb0003) {
 		z.FreeVersions = (z.FreeVersions)[:zb0003]
 	} else if zb0003 > 1024 {
 		z.FreeVersions = make([]FileInfo, 1024)
@@ -3333,7 +3297,7 @@ func (z *FileInfoVersions) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(msgp.ErrShortBytes, "Versions")
 		return
 	}
-	if cap(z.Versions) >= int(zb0002) {
+	if uint64(cap(z.Versions)) >= uint64(zb0002) {
 		z.Versions = (z.Versions)[:zb0002]
 	} else if zb0002 > 1024 {
 		z.Versions = make([]FileInfo, 1024)
@@ -3367,7 +3331,7 @@ func (z *FileInfoVersions) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(msgp.ErrShortBytes, "FreeVersions")
 		return
 	}
-	if cap(z.FreeVersions) >= int(zb0003) {
+	if uint64(cap(z.FreeVersions)) >= uint64(zb0003) {
 		z.FreeVersions = (z.FreeVersions)[:zb0003]
 	} else if zb0003 > 1024 {
 		z.FreeVersions = make([]FileInfo, 1024)
@@ -3433,7 +3397,7 @@ func (z *FilesInfo) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Files")
 				return
 			}
-			if cap(z.Files) >= int(zb0002) {
+			if uint64(cap(z.Files)) >= uint64(zb0002) {
 				z.Files = (z.Files)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Files = make([]FileInfo, 1024)
@@ -3556,7 +3520,7 @@ func (z *FilesInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Files")
 				return
 			}
-			if cap(z.Files) >= int(zb0002) {
+			if uint64(cap(z.Files)) >= uint64(zb0002) {
 				z.Files = (z.Files)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Files = make([]FileInfo, 1024)
@@ -3633,7 +3597,7 @@ func (z *ListDirResult) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Entries")
 				return
 			}
-			if cap(z.Entries) >= int(zb0002) {
+			if uint64(cap(z.Entries)) >= uint64(zb0002) {
 				z.Entries = (z.Entries)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Entries = make([]string, 1024)
@@ -3733,24 +3697,12 @@ func (z *ListDirResult) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Entries")
 				return
 			}
-			if cap(z.Entries) >= int(zb0002) {
+			if uint64(cap(z.Entries)) >= uint64(zb0002) {
 				z.Entries = (z.Entries)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.Entries = make([]string, 1024)
 			} else {
 				z.Entries = make([]string, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.Entries) {
-					if za0001 == cap(z.Entries) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.Entries = append(make([]string, 0, 2*za0001), z.Entries...)
-						} else {
-							z.Entries = append(make([]string, 0, zb0002), z.Entries...)
-						}
-					}
-					z.Entries = (z.Entries)[:za0001+1]
-				}
+			for za0001 := range z.Entries {
 				z.Entries[za0001], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Entries", za0001)
@@ -3803,7 +3755,7 @@ func (z *LocalDiskIDs) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "IDs")
 				return
 			}
-			if cap(z.IDs) >= int(zb0002) {
+			if uint64(cap(z.IDs)) >= uint64(zb0002) {
 				z.IDs = (z.IDs)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.IDs = make([]string, 1024)
@@ -3903,24 +3855,12 @@ func (z *LocalDiskIDs) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "IDs")
 				return
 			}
-			if cap(z.IDs) >= int(zb0002) {
+			if uint64(cap(z.IDs)) >= uint64(zb0002) {
 				z.IDs = (z.IDs)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.IDs = make([]string, 1024)
 			} else {
 				z.IDs = make([]string, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.IDs) {
-					if za0001 == cap(z.IDs) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.IDs = append(make([]string, 0, 2*za0001), z.IDs...)
-						} else {
-							z.IDs = append(make([]string, 0, zb0002), z.IDs...)
-						}
-					}
-					z.IDs = (z.IDs)[:za0001+1]
-				}
+			for za0001 := range z.IDs {
 				z.IDs[za0001], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "IDs", za0001)
@@ -4547,7 +4487,7 @@ func (z *ReadPartsReq) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Paths")
 				return
 			}
-			if cap(z.Paths) >= int(zb0002) {
+			if uint64(cap(z.Paths)) >= uint64(zb0002) {
 				z.Paths = (z.Paths)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Paths = make([]string, 1024)
@@ -4647,24 +4587,12 @@ func (z *ReadPartsReq) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Paths")
 				return
 			}
-			if cap(z.Paths) >= int(zb0002) {
+			if uint64(cap(z.Paths)) >= uint64(zb0002) {
 				z.Paths = (z.Paths)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.Paths = make([]string, 1024)
 			} else {
 				z.Paths = make([]string, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.Paths) {
-					if za0001 == cap(z.Paths) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.Paths = append(make([]string, 0, 2*za0001), z.Paths...)
-						} else {
-							z.Paths = append(make([]string, 0, zb0002), z.Paths...)
-						}
-					}
-					z.Paths = (z.Paths)[:za0001+1]
-				}
+			for za0001 := range z.Paths {
 				z.Paths[za0001], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Paths", za0001)
@@ -4717,7 +4645,7 @@ func (z *ReadPartsResp) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Infos")
 				return
 			}
-			if cap(z.Infos) >= int(zb0002) {
+			if uint64(cap(z.Infos)) >= uint64(zb0002) {
 				z.Infos = (z.Infos)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Infos = make([]*ObjectPartInfo, 1024)
@@ -4844,7 +4772,7 @@ func (z *ReadPartsResp) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Infos")
 				return
 			}
-			if cap(z.Infos) >= int(zb0002) {
+			if uint64(cap(z.Infos)) >= uint64(zb0002) {
 				z.Infos = (z.Infos)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Infos = make([]*ObjectPartInfo, 1024)
@@ -6298,7 +6226,7 @@ func (z *VolsInfo) DecodeMsg(dc *msgp.Reader) (err error) {
 		err = msgp.WrapError(err)
 		return
 	}
-	if cap((*z)) >= int(zb0002) {
+	if uint64(cap((*z))) >= uint64(zb0002) {
 		(*z) = (*z)[:zb0002]
 	} else if zb0002 > 1024 {
 		(*z) = make(VolsInfo, 1024)
@@ -6403,7 +6331,7 @@ func (z *VolsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(msgp.ErrShortBytes)
 		return
 	}
-	if cap((*z)) >= int(zb0002) {
+	if uint64(cap((*z))) >= uint64(zb0002) {
 		(*z) = (*z)[:zb0002]
 	} else if zb0002 > 1024 {
 		(*z) = make(VolsInfo, 1024)

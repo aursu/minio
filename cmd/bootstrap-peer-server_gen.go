@@ -37,7 +37,7 @@ func (z *ServerSystemConfig) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "CmdLines")
 				return
 			}
-			if cap(z.CmdLines) >= int(zb0002) {
+			if uint64(cap(z.CmdLines)) >= uint64(zb0002) {
 				z.CmdLines = (z.CmdLines)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.CmdLines = make([]string, 1024)
@@ -236,24 +236,12 @@ func (z *ServerSystemConfig) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "CmdLines")
 				return
 			}
-			if cap(z.CmdLines) >= int(zb0002) {
+			if uint64(cap(z.CmdLines)) >= uint64(zb0002) {
 				z.CmdLines = (z.CmdLines)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.CmdLines = make([]string, 1024)
 			} else {
 				z.CmdLines = make([]string, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.CmdLines) {
-					if za0001 == cap(z.CmdLines) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.CmdLines = append(make([]string, 0, 2*za0001), z.CmdLines...)
-						} else {
-							z.CmdLines = append(make([]string, 0, zb0002), z.CmdLines...)
-						}
-					}
-					z.CmdLines = (z.CmdLines)[:za0001+1]
-				}
+			for za0001 := range z.CmdLines {
 				z.CmdLines[za0001], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "CmdLines", za0001)

@@ -78,8 +78,8 @@ github.com/aursu/console v1.7.7-0.20261202232637-e5e512c34909 h1:3h6fEaPoOUWdqwS
 github.com/aursu/console v1.7.7-0.20261202232637-e5e512c34909/go.mod h1:gY+mO3eJOTpQuZ34A8NLOYX53OGqZi1N4sYj9zeNRLk=
 github.com/aursu/mc v0.0.0-20261201135256-80b0637a726c h1:BhBs1wUf3ayqAhWO3t6/wsWSYJ1H1GEn6fpsoNW7Ho0=
 github.com/aursu/mc v0.0.0-20261201135256-80b0637a726c/go.mod h1:jADldMabDY4lN4/yr8LjIcVRJFucBWq27h4jUahtZjg=
-github.com/aursu/msgp v1.6.5-aursu.1 h1:HjuPRsR3iu+UewU/3aU/vjDDRUBnOxwCqAbKP70Xgs8=
-github.com/aursu/msgp v1.6.5-aursu.1/go.mod h1:RSp0LW9oSxFut3KzESt5Voq4GVWyS+PSulT77roAqEA=
+github.com/aursu/msgp v1.6.5-aursu.2 h1:2KSmLtln9pbukBmsN+JZFUXSl8k1Ij7eQdiVrZ2VgYE=
+github.com/aursu/msgp v1.6.5-aursu.2/go.mod h1:RSp0LW9oSxFut3KzESt5Voq4GVWyS+PSulT77roAqEA=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1/go.mod h1:uYgXzlJ7ZpABp8OJ+exZzJJhRNQ2ASbcXHWsFqH8hp8=
 github.com/aymanbagabas/go-udiff v0.2.0 h1:TK0fH4MteXUDspT88n8CKzvK0X9O2xu9yQjWpi6yML8=

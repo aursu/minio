@@ -363,24 +363,12 @@ func (z *currentScannerCycle) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "cycleCompleted")
 				return
 			}
-			if cap(z.cycleCompleted) >= int(zb0002) {
+			if uint64(cap(z.cycleCompleted)) >= uint64(zb0002) {
 				z.cycleCompleted = (z.cycleCompleted)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.cycleCompleted = make([]time.Time, 1024)
 			} else {
 				z.cycleCompleted = make([]time.Time, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.cycleCompleted) {
-					if za0001 == cap(z.cycleCompleted) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.cycleCompleted = append(make([]time.Time, 0, 2*za0001), z.cycleCompleted...)
-						} else {
-							z.cycleCompleted = append(make([]time.Time, 0, zb0002), z.cycleCompleted...)
-						}
-					}
-					z.cycleCompleted = (z.cycleCompleted)[:za0001+1]
-				}
+			for za0001 := range z.cycleCompleted {
 				z.cycleCompleted[za0001], bts, err = msgp.ReadTimeBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "cycleCompleted", za0001)
