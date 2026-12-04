@@ -21,6 +21,7 @@
 package loginlimit
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/netip"
@@ -105,8 +106,10 @@ type accountState struct {
 }
 
 // Limiter enforces Limits. It is safe for concurrent use. Its state is in
-// memory and per server: a restart, or a change of the configuration that
-// holds its limits, forgets it.
+// memory: a restart, or a change of the configuration that holds its
+// limits, forgets it. The servers of a cluster share their failures and
+// successes through SetPublisher and Apply; without them each server
+// counts only the logins it receives.
 type Limiter struct {
 	limits          Limits
 	now             func() time.Time
@@ -121,9 +124,75 @@ type Limiter struct {
 	// pair, not per loginState: a success deletes the state, and the
 	// attempts it wakes keep their places for the attempt that comes next.
 	waiting map[loginKey]int
+	// publish, if set, is given every local failure, and every local
+	// success of an account and address with failures, for the other
+	// servers (SetPublisher).
+	publish func(Event)
 }
 
 const minSweep = 1024
+
+// EventKind is the result an Event reports.
+type EventKind uint8
+
+// The results the servers of a cluster share.
+const (
+	EventFailed EventKind = iota + 1
+	EventSucceeded
+)
+
+// Event is the result of a login on another server of the cluster, for
+// Apply: a failure, or a success that clears the failures of the account
+// at the address. Addr is the address as the limiter counts it (IPv6 per
+// /64).
+type Event struct {
+	Kind    EventKind
+	Account string
+	Addr    string
+}
+
+// errInvalidEvent is Apply's answer to an event it cannot apply.
+var errInvalidEvent = errors.New("invalid login limit event")
+
+// SetPublisher makes the limiter give publish every failure it records
+// itself, and every success of an account and address with failures, so
+// that the other servers of the cluster can Apply them. publish is called
+// with the limiter's lock held: it must not block, and must not call a
+// limiter.
+func (l *Limiter) SetPublisher(publish func(Event)) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.publish = publish
+}
+
+// Apply applies the result of a login on another server: a failure counts
+// as one here, with its waits and lockouts, and a success clears the
+// failures of the account at the address, as Failed and Succeeded do. It
+// differs from them in three ways: it does not end an attempt in flight
+// here, which reports its own result; it does not describe a lockout,
+// which the server where the failure happened logs; and it does not
+// publish. It refuses an event it cannot apply.
+func (l *Limiter) Apply(e Event) error {
+	if e.Account == "" || e.Addr == "" || (e.Kind != EventFailed && e.Kind != EventSucceeded) {
+		return errInvalidEvent
+	}
+	if !l.anyLimit() {
+		return nil
+	}
+	k := l.key(e.Account, e.Addr)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e.Kind == EventFailed {
+		l.countFailureLocked(k, l.now())
+		return nil
+	}
+	l.clearFailuresLocked(k)
+	return nil
+}
 
 // New returns a Limiter that enforces limits, with no state yet.
 func New(limits Limits) *Limiter {
@@ -332,16 +401,32 @@ func (l *Limiter) Failed(account, addr string) (lockout string) {
 	return l.failedLocked(k, now)
 }
 
-// failedLocked is Failed, with l.mu held.
+// failedLocked is Failed, with l.mu held: it ends the attempt in flight,
+// counts the failure and publishes it.
 func (l *Limiter) failedLocked(k loginKey, now time.Time) (lockout string) {
+	if st := l.state[k]; st != nil {
+		st.release()
+	}
+	lockout = l.countFailureLocked(k, now)
+	if l.publish != nil {
+		l.publish(Event{Kind: EventFailed, Account: k.account, Addr: k.addr})
+	}
+	return lockout
+}
+
+// countFailureLocked counts a failure of k at now against every limit,
+// with l.mu held, and describes the lockout it starts, if any.
+func (l *Limiter) countFailureLocked(k loginKey, now time.Time) (lockout string) {
 	account := k.account
 	if l.pairLimit() {
 		st := l.state[k]
 		if st == nil {
+			// A server that only receives the failures of others (Apply)
+			// adds states here, never in attemptLocked: sweep here too.
+			l.sweepLocked(now)
 			st = &loginState{}
 			l.state[k] = st
 		}
-		st.release()
 		st.failures++
 		if st.failures >= l.limits.MaxFailures {
 			st.failures = 0
@@ -409,12 +494,41 @@ func (l *Limiter) Succeeded(account, addr string) {
 	l.succeededLocked(k)
 }
 
-// succeededLocked is Succeeded, with l.mu held.
+// succeededLocked is Succeeded, with l.mu held: it ends the attempt in
+// flight, clears the failures and, when there were any, publishes the
+// success.
 func (l *Limiter) succeededLocked(k loginKey) {
-	if st := l.state[k]; st != nil {
+	st := l.state[k]
+	if st != nil {
 		st.release()
 	}
-	delete(l.state, k)
+	_, failedAtAddress := l.addresses[k.addr].failedAccount(k.account)
+	hadFailures := failedAtAddress || (st != nil && (st.failures > 0 || !st.next.IsZero()))
+	l.clearFailuresLocked(k)
+	if hadFailures && l.publish != nil {
+		l.publish(Event{Kind: EventSucceeded, Account: k.account, Addr: k.addr})
+	}
+}
+
+// failedAccount reports whether account failed at the address; as may be
+// nil.
+func (as *addressState) failedAccount(account string) (time.Time, bool) {
+	if as == nil {
+		return time.Time{}, false
+	}
+	at, ok := as.failed[account]
+	return at, ok
+}
+
+// clearFailuresLocked forgets the failures of k, with l.mu held. An
+// attempt still in flight keeps its state, without the failures, so that
+// the attempts waiting for it are woken when it reports.
+func (l *Limiter) clearFailuresLocked(k loginKey) {
+	if st := l.state[k]; st != nil && st.inFlight {
+		st.failures, st.next = 0, time.Time{}
+	} else {
+		delete(l.state, k)
+	}
 	if as := l.addresses[k.addr]; as != nil {
 		delete(as.failed, k.account)
 	}

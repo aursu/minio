@@ -56,6 +56,15 @@ type Config struct {
 	limiter *loginlimit.Limiter
 }
 
+// LoginLimiter returns the limiter of LDAP logins, nil when LDAP is not
+// configured, so that the servers of a cluster can share its results.
+func (l *Config) LoginLimiter() *loginlimit.Limiter {
+	if l == nil {
+		return nil
+	}
+	return l.limiter
+}
+
 // Enabled returns if LDAP is enabled.
 func (l *Config) Enabled() bool {
 	return l.LDAP.Enabled

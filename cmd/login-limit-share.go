@@ -1,0 +1,219 @@
+// Copyright (c) 2015-2026 MinIO, Inc.
+//
+// This file is part of MinIO Object Storage stack
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/minio/minio/internal/grid"
+	"github.com/minio/minio/internal/loginlimit"
+)
+
+// The servers of a cluster share the results of logins, so that the login
+// limits count for the cluster as one server would: a guesser behind a
+// load balancer gets login_max_failures in all, not that many per server.
+// Every server sends the failures it records, and the successes that clear
+// failures, to the others in batches; the others apply them (Apply).
+//
+// Sharing is best effort and never stands in the way of a login: events
+// are queued without blocking, a full queue drops them, a peer that is
+// down or slow misses them, and each server then counts what it saw, as it
+// did before. Errors are logged once per peer and cause.
+
+const (
+	// loginLimitShareInterval is how often the queued events are sent.
+	loginLimitShareInterval = 100 * time.Millisecond
+	// loginLimitShareMaxEvents bounds the queue, and the events a server
+	// applies from one batch.
+	loginLimitShareMaxEvents = 10000
+	// loginLimitShareTimeout bounds the call to one peer.
+	loginLimitShareTimeout = 2 * time.Second
+)
+
+// loginLimitBatch is the events of one interval, per limiter.
+type loginLimitBatch struct {
+	LDAP    []loginlimit.Event `json:"ldap,omitempty"`
+	Builtin []loginlimit.Event `json:"builtin,omitempty"`
+}
+
+func (b *loginLimitBatch) len() int { return len(b.LDAP) + len(b.Builtin) }
+
+var (
+	loginLimitBatchPool = grid.NewJSONPool[loginLimitBatch]()
+	loginLimitEventsRPC = grid.NewSingleHandler[*grid.JSON[loginLimitBatch], grid.NoPayload](grid.HandlerLoginLimitEvents, loginLimitBatchPool.NewJSON, grid.NewNoPayload).IgnoreNilConn()
+)
+
+// loginLimitShare queues the events of this server's limiters and sends
+// them to the other servers.
+type loginLimitShare struct {
+	mu      sync.Mutex
+	pending loginLimitBatch
+	dropped int
+
+	// droppedLog and invalidLog report the events dropped from a full
+	// queue and the invalid events received.
+	droppedLog, invalidLog countLog
+}
+
+// countLogInterval is how often a countLog writes a line at most.
+const countLogInterval = time.Minute
+
+// countLog logs a count at most once per countLogInterval, with the total
+// since its last line. A count in the text of a log-once message would
+// make every different count a new line.
+type countLog struct {
+	mu       sync.Mutex
+	total    int
+	loggedAt time.Time
+}
+
+// add counts n and, when the interval has passed, logs the total with
+// format, which takes the total.
+func (c *countLog) add(ctx context.Context, n int, format string) {
+	c.mu.Lock()
+	c.total += n
+	now := time.Now()
+	if now.Sub(c.loggedAt) < countLogInterval {
+		c.mu.Unlock()
+		return
+	}
+	total := c.total
+	c.total, c.loggedAt = 0, now
+	c.mu.Unlock()
+	peersLogIf(ctx, fmt.Errorf(format, total))
+}
+
+var globalLoginLimitShare = &loginLimitShare{}
+
+// publishLDAP and publishBuiltin queue an event of the identity_ldap or the
+// identity_builtin limiter. They are the limiters' publishers, called with
+// a limiter's lock held: they take only s.mu, and never block.
+func (s *loginLimitShare) publishLDAP(e loginlimit.Event)    { s.queue(&s.pending.LDAP, e) }
+func (s *loginLimitShare) publishBuiltin(e loginlimit.Event) { s.queue(&s.pending.Builtin, e) }
+
+func (s *loginLimitShare) queue(events *[]loginlimit.Event, e loginlimit.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending.len() >= loginLimitShareMaxEvents {
+		s.dropped++
+		return
+	}
+	*events = append(*events, e)
+}
+
+// take returns the queued events and the number dropped since the last
+// take, and empties the queue.
+func (s *loginLimitShare) take() (batch loginLimitBatch, dropped int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	batch, dropped = s.pending, s.dropped
+	s.pending, s.dropped = loginLimitBatch{}, 0
+	return batch, dropped
+}
+
+// run sends the queued events every interval until ctx ends. A batch is
+// sent to all peers at once, and the next one waits for it, so that a slow
+// peer does not pile up calls.
+func (s *loginLimitShare) run(ctx context.Context) {
+	ticker := time.NewTicker(loginLimitShareInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		batch, dropped := s.take()
+		if dropped > 0 {
+			s.droppedLog.add(ctx, dropped, "login limits: %d events not shared, the queue was full")
+		}
+		if batch.len() > 0 {
+			s.send(ctx, &batch)
+		}
+	}
+}
+
+// send sends batch to every peer.
+func (s *loginLimitShare) send(ctx context.Context, batch *loginLimitBatch) {
+	if globalNotificationSys == nil {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, client := range globalNotificationSys.peerClients {
+		if client == nil {
+			continue
+		}
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, loginLimitShareTimeout)
+			defer cancel()
+			if _, err := loginLimitEventsRPC.Call(ctx, client.gridConn(), loginLimitBatchPool.NewJSONWith(batch)); err != nil {
+				peersLogOnceIf(ctx, fmt.Errorf("login limits: sharing with %s: %w", client, err), "login-limit-share-"+client.String())
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// errLoginLimitBatch is the answer to a batch that cannot be applied.
+var errLoginLimitBatch = errors.New("login limits: invalid batch")
+
+// applyLoginLimitBatch applies the events another server sent. An event
+// the limiters refuse is skipped and logged; a batch larger than any
+// server sends is refused whole.
+func applyLoginLimitBatch(ctx context.Context, batch *loginLimitBatch) error {
+	if batch == nil || batch.len() > loginLimitShareMaxEvents {
+		return errLoginLimitBatch
+	}
+	var ldapLimiter *loginlimit.Limiter
+	if globalIAMSys != nil {
+		globalIAMSys.Lock()
+		ldapLimiter = globalIAMSys.LDAPConfig.LoginLimiter()
+		globalIAMSys.Unlock()
+	}
+	builtinLimiter := globalBuiltinLoginLimiter.get()
+	invalid := 0
+	for _, e := range batch.LDAP {
+		if ldapLimiter.Apply(e) != nil {
+			invalid++
+		}
+	}
+	for _, e := range batch.Builtin {
+		if builtinLimiter.Apply(e) != nil {
+			invalid++
+		}
+	}
+	if invalid > 0 {
+		globalLoginLimitShare.invalidLog.add(ctx, invalid, "login limits: %d invalid events received")
+	}
+	return nil
+}
+
+// startLoginLimitShare makes the limiters share their results with the
+// other servers of a distributed deployment, and starts sending them. The
+// identity_ldap limiter is connected when IAM loads its configuration.
+func startLoginLimitShare(ctx context.Context) {
+	if !globalIsDistErasure {
+		return
+	}
+	globalBuiltinLoginLimiter.setPublisher(globalLoginLimitShare.publishBuiltin)
+	go globalLoginLimitShare.run(ctx)
+}
