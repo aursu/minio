@@ -82,31 +82,38 @@ type loginLimitShare struct {
 const countLogInterval = time.Minute
 
 // countLog logs a count at most once per countLogInterval, with the total
-// since its last line. A count in the text of a log-once message would
-// make every different count a new line.
+// since its last line, as a warning. A count in the text of a log-once
+// message would make every different count a new line.
 type countLog struct {
+	format string // the line, which takes the total
+
 	mu       sync.Mutex
 	total    int
 	loggedAt time.Time
 }
 
-// add counts n and, when the interval has passed, logs the total with
-// format, which takes the total.
-func (c *countLog) add(ctx context.Context, n int, format string) {
+// add counts n and, when the interval has passed, logs the total. add with
+// n 0 logs what was counted since the last line, if anything was: run
+// calls it every interval, so that the count of a burst is logged within
+// countLogInterval, not with the next burst.
+func (c *countLog) add(ctx context.Context, n int) {
 	c.mu.Lock()
 	c.total += n
 	now := time.Now()
-	if now.Sub(c.loggedAt) < countLogInterval {
+	if c.total == 0 || now.Sub(c.loggedAt) < countLogInterval {
 		c.mu.Unlock()
 		return
 	}
 	total := c.total
 	c.total, c.loggedAt = 0, now
 	c.mu.Unlock()
-	peersLogIf(ctx, fmt.Errorf(format, total))
+	peersLogIf(ctx, fmt.Errorf(c.format, total), logger.WarningKind)
 }
 
-var globalLoginLimitShare = &loginLimitShare{}
+var globalLoginLimitShare = &loginLimitShare{
+	droppedLog: countLog{format: "login limits: %d events not shared, the queue was full"},
+	invalidLog: countLog{format: "login limits: %d invalid events received"},
+}
 
 // publishLDAP and publishBuiltin queue an event of the identity_ldap or the
 // identity_builtin limiter. They are the limiters' publishers, called with
@@ -147,9 +154,8 @@ func (s *loginLimitShare) run(ctx context.Context) {
 		case <-ticker.C:
 		}
 		batch, dropped := s.take()
-		if dropped > 0 {
-			s.droppedLog.add(ctx, dropped, "login limits: %d events not shared, the queue was full")
-		}
+		s.droppedLog.add(ctx, dropped)
+		s.invalidLog.add(ctx, 0)
 		if batch.len() > 0 {
 			s.send(ctx, &batch)
 		}
@@ -170,7 +176,7 @@ func (s *loginLimitShare) send(ctx context.Context, batch *loginLimitBatch) {
 			ctx, cancel := context.WithTimeout(ctx, loginLimitShareTimeout)
 			defer cancel()
 			if _, err := loginLimitEventsRPC.Call(ctx, client.gridConn(), loginLimitBatchPool.NewJSONWith(batch)); err != nil {
-				peersLogOnceIf(ctx, fmt.Errorf("login limits: sharing with %s: %w", client, err), "login-limit-share-"+client.String())
+				peersLogOnceIf(ctx, fmt.Errorf("login limits: sharing with %s: %w", client, err), "login-limit-share-"+client.String(), logger.WarningKind)
 			}
 		})
 	}
@@ -206,7 +212,7 @@ func applyLoginLimitBatch(ctx context.Context, batch *loginLimitBatch) error {
 		}
 	}
 	if invalid > 0 {
-		globalLoginLimitShare.invalidLog.add(ctx, invalid, "login limits: %d invalid events received")
+		globalLoginLimitShare.invalidLog.add(ctx, invalid)
 	}
 	return nil
 }
@@ -220,10 +226,10 @@ func initLoginLimitLogging(ctx context.Context) {
 }
 
 // loginLimitOverflowLogger logs a full table of the limiter of subsystem
-// to the server log.
+// to the server log, as a warning: logins go on, untracked.
 func loginLimitOverflowLogger(ctx context.Context, subsystem string) func(error) {
 	return func(err error) {
-		logger.LogIf(ctx, "login-limits", fmt.Errorf("%s: %w", subsystem, err))
+		logger.LogIf(ctx, "login-limits", fmt.Errorf("%s: %w", subsystem, err), logger.WarningKind)
 	}
 }
 

@@ -120,23 +120,29 @@ func TestBuiltinLoginLimiterPublisherKept(t *testing.T) {
 }
 
 // A count is logged at once, then only collected until the interval has
-// passed, so that a different count does not make a new line each time.
+// passed, so that a different count does not make a new line each time;
+// the tick logs what was collected once the interval has passed.
 func TestCountLog(t *testing.T) {
-	var c countLog
+	c := countLog{format: "test: %d"}
 	ctx := context.Background()
-	c.add(ctx, 5, "test: %d")
+	c.add(ctx, 0)
+	if !c.loggedAt.IsZero() {
+		t.Fatal("logged with nothing counted")
+	}
+	c.add(ctx, 5)
 	if c.total != 0 || c.loggedAt.IsZero() {
 		t.Fatalf("first count: total %d, logged at %v; want logged at once", c.total, c.loggedAt)
 	}
-	c.add(ctx, 7, "test: %d")
-	c.add(ctx, 9, "test: %d")
+	c.add(ctx, 7)
+	c.add(ctx, 9)
+	c.add(ctx, 0)
 	if c.total != 16 {
 		t.Fatalf("within the interval: total %d, want 16 collected", c.total)
 	}
 	c.loggedAt = c.loggedAt.Add(-countLogInterval)
-	c.add(ctx, 1, "test: %d")
+	c.add(ctx, 0) // the tick after the interval, with no new count
 	if c.total != 0 {
-		t.Fatalf("after the interval: total %d, want logged", c.total)
+		t.Fatalf("after the interval: total %d, want the tail logged", c.total)
 	}
 }
 

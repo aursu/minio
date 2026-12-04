@@ -192,6 +192,62 @@ func TestBoundFullRecheckedSoon(t *testing.T) {
 	}
 }
 
+// Lockouts that end one by one do not cost a scan per new key: a scan that
+// freed less than a batch is not repeated before maxFullWait.
+func TestBoundEndsOneByOne(t *testing.T) {
+	limits := Limits{BackoffFactor: 1, MaxFailures: 1, Lockout: time.Hour}
+	l, c := testLimiter(limits)
+	l.maxEntries = 100 // a batch of 10
+	for i := range 100 {
+		fail(t, l, dn, fmt.Sprintf("192.0.2.%d", i)) // the lockouts end 10 ms apart
+		c.advance(10 * time.Millisecond)
+	}
+	c.advance(time.Hour - time.Second) // the first has just ended
+	scans := l.fullScans
+	for i := range 100 { // one ends with each new key, for a second
+		fail(t, l, dn, fmt.Sprintf("198.51.100.%d", i))
+		c.advance(10 * time.Millisecond)
+	}
+	if n := l.fullScans - scans; n > 2 {
+		t.Fatalf("%d scans in a second, want at most 2", n)
+	}
+	if n := len(l.state); n > l.maxEntries {
+		t.Fatalf("%d states, bound %d", n, l.maxEntries)
+	}
+}
+
+// A scan that sweeps less than a batch evicts the rest of the batch, so
+// that the next keys are added without a scan.
+func TestBoundScanFreesABatch(t *testing.T) {
+	l, c := testLimiter(defaultLimits)
+	l.maxEntries = 100 // a batch of 10
+	for i := range 5 { // swept by the time the table is full
+		fail(t, l, dn, fmt.Sprintf("192.0.2.%d", i))
+	}
+	c.advance(time.Hour)
+	for i := range 95 { // no wait left, not swept yet
+		fail(t, l, dn, fmt.Sprintf("198.51.100.%d", i))
+	}
+	c.advance(time.Minute)
+	scans := l.fullScans
+	fail(t, l, dn, "203.0.113.0")
+	if n := len(l.state); n != 91 {
+		t.Fatalf("%d states after one scan, want 91: 5 swept, 5 evicted, 1 added", n)
+	}
+	if !l.bounds[tablePairs].fullUntil.IsZero() {
+		t.Fatal("a scan that freed a batch left the table full")
+	}
+	for i := 1; i < 10; i++ {
+		fail(t, l, dn, fmt.Sprintf("203.0.113.%d", i))
+	}
+	if n := l.fullScans - scans; n != 1 {
+		t.Fatalf("%d scans for 10 new keys, want 1", n)
+	}
+	if n := len(l.state); n != 100 {
+		t.Fatalf("%d states, want the 100 of a full table", n)
+	}
+}
+
 // A logger that blocks does not hold the limiter: it runs outside the
 // lock.
 func TestBoundLoggerOutsideLock(t *testing.T) {

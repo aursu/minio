@@ -34,9 +34,10 @@ const maxEntries = 50000
 // guesser filling it does not cost a scan of the table per attempt.
 const evictBatch = 10
 
-// maxFullWait is how long a full table is left unscanned at most. Its
-// entries can stop holding before the earliest end of what they hold: an
-// attempt in flight reports, a shared success clears a wait.
+// maxFullWait is how long a full table is left unscanned after a scan that
+// freed less than a batch. A table whose waits and lockouts end one by one
+// would otherwise be scanned for every new key, each scan freeing one, and
+// a scan of a full table takes milliseconds under the limiter's lock.
 const maxFullWait = time.Second
 
 // overflowLogInterval is how often a full table is logged at most.
@@ -75,14 +76,14 @@ func (l *Limiter) SetOverflowLogger(log func(error)) {
 
 // roomLocked reports whether table t, of n entries, can take a new one,
 // with l.mu held. A full table is first swept; then evict drops its oldest
-// entries that hold no wait or lockout, a tenth of the table at most, and
-// returns when the first of those that hold one ends. When nothing can go,
-// the key is not added to this table: its attempt is allowed, and the
-// other tables still count it if they have room (fail open, as when
-// sharing fails); the table is logged. It is not scanned again before the
-// first end or maxFullWait, whichever comes first: a guesser filling it
-// does not cost a scan per attempt.
-func (l *Limiter) roomLocked(t table, n func() int, now time.Time, evict func(now time.Time, count int) (nextFree time.Time)) bool {
+// entries that hold no wait or lockout, so that the scan frees a tenth of
+// the table if it can. A scan that freed that much is not needed again
+// before as many new keys have come. One that freed less is not repeated
+// before maxFullWait, whether it made room or not: until then a new key
+// that finds the table full is not added to it. Its attempt is allowed,
+// and the other tables still count it if they have room (fail open, as
+// when sharing fails); the table is logged.
+func (l *Limiter) roomLocked(t table, n func() int, now time.Time, evict func(now time.Time, count int)) bool {
 	if n() < l.maxEntries {
 		return true
 	}
@@ -92,22 +93,22 @@ func (l *Limiter) roomLocked(t table, n func() int, now time.Time, evict func(no
 		return false
 	}
 	l.fullScans++
+	before, batch := n(), max(1, l.maxEntries/evictBatch)
 	// One call counts a failure in up to three tables, all at the same
 	// now: a sweep at that now has left nothing for the next to drop.
 	if !l.sweptAt.Equal(now) {
 		l.nextSweep = 0 // sweep now
 		l.sweepLocked(now)
 	}
-	if n() < l.maxEntries {
-		return true
+	if freed := before - n(); freed < batch {
+		evict(now, batch-freed)
 	}
-	nextFree := evict(now, max(1, l.maxEntries/evictBatch))
-	if n() < l.maxEntries {
+	if before-n() >= batch {
 		return true
 	}
 	b.fullUntil = now.Add(maxFullWait)
-	if !nextFree.IsZero() && nextFree.Before(b.fullUntil) {
-		b.fullUntil = nextFree
+	if n() < l.maxEntries {
+		return true
 	}
 	l.logOverflowLocked(t, now)
 	return false
@@ -127,34 +128,30 @@ func (l *Limiter) logOverflowLocked(t table, now time.Time) {
 }
 
 // evictOldest deletes from m at most count of its entries that hold no
-// wait or lockout at now, oldest first, and returns when the first of the
-// others ends. age returns an entry's time and the end of what it holds.
-func evictOldest[K comparable, V any](m map[K]V, now time.Time, count int, age func(V) (at, holdsUntil time.Time)) (nextFree time.Time) {
+// wait or lockout at now, oldest first. age returns an entry's time and the
+// end of what it holds.
+func evictOldest[K comparable, V any](m map[K]V, now time.Time, count int, age func(V) (at, holdsUntil time.Time)) {
 	type candidate struct {
 		key K
 		at  time.Time
 	}
 	// Not sized to the table: a table full of waits and lockouts, the
-	// case scanned again and again, has no candidates at all.
+	// case scanned most, has no candidates at all.
 	var candidates []candidate
 	for k, v := range m {
-		at, holdsUntil := age(v)
-		if !now.Before(holdsUntil) {
+		if at, holdsUntil := age(v); !now.Before(holdsUntil) {
 			candidates = append(candidates, candidate{k, at})
-		} else if nextFree.IsZero() || holdsUntil.Before(nextFree) {
-			nextFree = holdsUntil
 		}
 	}
 	slices.SortFunc(candidates, func(a, b candidate) int { return a.at.Compare(b.at) })
 	for _, c := range candidates[:min(count, len(candidates))] {
 		delete(m, c.key)
 	}
-	return nextFree
 }
 
 func (l *Limiter) roomForPairLocked(now time.Time) bool {
-	return l.roomLocked(tablePairs, func() int { return len(l.state) }, now, func(now time.Time, count int) time.Time {
-		return evictOldest(l.state, now, count, func(st *loginState) (time.Time, time.Time) {
+	return l.roomLocked(tablePairs, func() int { return len(l.state) }, now, func(now time.Time, count int) {
+		evictOldest(l.state, now, count, func(st *loginState) (time.Time, time.Time) {
 			holds := st.next
 			if st.inFlight && st.busyUntil.After(holds) {
 				holds = st.busyUntil
@@ -165,8 +162,8 @@ func (l *Limiter) roomForPairLocked(now time.Time) bool {
 }
 
 func (l *Limiter) roomForAddressLocked(now time.Time) bool {
-	return l.roomLocked(tableAddresses, func() int { return len(l.addresses) }, now, func(now time.Time, count int) time.Time {
-		return evictOldest(l.addresses, now, count, func(as *addressState) (time.Time, time.Time) {
+	return l.roomLocked(tableAddresses, func() int { return len(l.addresses) }, now, func(now time.Time, count int) {
+		evictOldest(l.addresses, now, count, func(as *addressState) (time.Time, time.Time) {
 			var last time.Time
 			for _, at := range as.failed {
 				if at.After(last) {
@@ -179,8 +176,8 @@ func (l *Limiter) roomForAddressLocked(now time.Time) bool {
 }
 
 func (l *Limiter) roomForAccountLocked(now time.Time) bool {
-	return l.roomLocked(tableAccounts, func() int { return len(l.accounts) }, now, func(now time.Time, count int) time.Time {
-		return evictOldest(l.accounts, now, count, func(ac *accountState) (time.Time, time.Time) {
+	return l.roomLocked(tableAccounts, func() int { return len(l.accounts) }, now, func(now time.Time, count int) {
+		evictOldest(l.accounts, now, count, func(ac *accountState) (time.Time, time.Time) {
 			var last time.Time
 			if n := len(ac.failures); n > 0 {
 				last = ac.failures[n-1]
