@@ -26,6 +26,9 @@ import (
 
 // cluster returns n limiters on one clock, each publishing its results to
 // the others as the servers of a cluster do, and the events published.
+// It delivers an event at once, inside the publisher, with the sender's
+// lock held: for tests where one server acts at a time. queuedCluster
+// delivers the way the servers do, later.
 func cluster(t *testing.T, n int, limits Limits) ([]*Limiter, *clock, *[]Event) {
 	t.Helper()
 	c := &clock{t: time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)}
@@ -48,6 +51,81 @@ func cluster(t *testing.T, n int, limits Limits) ([]*Limiter, *clock, *[]Event) 
 		})
 	}
 	return nodes, c, &published
+}
+
+// queuedCluster returns n limiters on one clock that queue the events
+// they publish, and deliver, which applies the queued events to the other
+// servers, as a batch every 100 ms does.
+func queuedCluster(t *testing.T, n int, limits Limits) ([]*Limiter, *clock, func()) {
+	t.Helper()
+	c := &clock{t: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+	nodes := make([]*Limiter, n)
+	queues := make([][]Event, n)
+	for i := range nodes {
+		nodes[i] = New(limits)
+		nodes[i].now = c.now
+		nodes[i].SetPublisher(func(e Event) { queues[i] = append(queues[i], e) })
+	}
+	deliver := func() {
+		for i := range queues {
+			events := queues[i]
+			queues[i] = nil
+			for _, e := range events {
+				for j, peer := range nodes {
+					if j != i {
+						if err := peer.Apply(e); err != nil {
+							t.Errorf("Apply(%+v): %v", e, err)
+						}
+					}
+				}
+			}
+		}
+	}
+	return nodes, c, deliver
+}
+
+// Two servers that lock a pair out within one interval each receive the
+// other's failure during their own lockout: the lockout stays, it is not
+// replaced by the wait after one failure.
+func TestClusterLockoutKept(t *testing.T) {
+	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 3, Lockout: time.Hour}
+	nodes, c, deliver := queuedCluster(t, 2, limits)
+	for range 2 {
+		fail(t, nodes[0], dn, addr)
+		deliver()
+		c.advance(time.Second)
+	}
+	if !fail(t, nodes[0], dn, addr) || !fail(t, nodes[1], dn, addr) {
+		t.Fatal("the third failure did not lock out on both servers")
+	}
+	deliver()
+	for i, node := range nodes {
+		if ok, wait := node.Attempt(dn, addr); ok || wait != time.Hour {
+			t.Fatalf("server %d: ok %v, wait %v; want the lockout of an hour", i, ok, wait)
+		}
+	}
+}
+
+// An attempt in flight that fails after shared failures have locked its
+// pair out keeps the lockout, on its server and on the others.
+func TestLateFailureKeepsLockout(t *testing.T) {
+	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 3, Lockout: time.Hour}
+	nodes, c, deliver := queuedCluster(t, 2, limits)
+	if ok, _ := nodes[1].Attempt(dn, addr); !ok { // in flight
+		t.Fatal("attempt refused")
+	}
+	for range 3 {
+		fail(t, nodes[0], dn, addr)
+		deliver()
+		c.advance(time.Second)
+	}
+	nodes[1].Failed(dn, addr)
+	deliver()
+	for i, node := range nodes {
+		if ok, wait := node.Attempt(dn, addr); ok || wait < time.Hour-3*time.Second {
+			t.Fatalf("server %d: ok %v, wait %v; want the lockout", i, ok, wait)
+		}
+	}
 }
 
 // A guesser whose attempts a load balancer spreads over the servers gets

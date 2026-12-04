@@ -433,8 +433,11 @@ func (l *Limiter) countFailureLocked(k loginKey, now time.Time) (lockout string)
 			st.next = now.Add(l.limits.Lockout)
 			lockout = fmt.Sprintf("%s from %s locked out for %v after %d failures",
 				account, k.addr, l.limits.Lockout, l.limits.MaxFailures)
-		} else {
-			st.next = now.Add(l.waitAfter(st.failures))
+		} else if next := now.Add(l.waitAfter(st.failures)); next.After(st.next) {
+			// A failure never shortens a wait or lockout in force: one
+			// shared by another server, or reported by an attempt that was
+			// in flight, can arrive during a lockout.
+			st.next = next
 		}
 	}
 	if l.addressLimit() {
