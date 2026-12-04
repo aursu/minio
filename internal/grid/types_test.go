@@ -18,7 +18,9 @@
 package grid
 
 import (
+	"errors"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/tinylib/msgp/msgp"
@@ -164,5 +166,36 @@ func TestMarshalUnmarshalBytesNil(t *testing.T) {
 	}
 	if !reflect.DeepEqual(v, v2) {
 		t.Errorf("MSS: %v != %v", v, v2)
+	}
+}
+
+// The decoders written by hand refuse a header that claims more elements
+// than bytes are left, before they allocate: an 8-byte message claiming
+// 2^22 strings allocated 64 MiB.
+func TestHandWrittenClaims(t *testing.T) {
+	claim := func(prefix []byte) []byte { return append(prefix, 0x00, 0x40, 0x00, 0x00) } // 2^22
+	aoMSS := NewArrayOf[*MSS](NewMSS)
+	cases := []struct {
+		name      string
+		msg       []byte
+		unmarshal func([]byte) ([]byte, error)
+	}{
+		{"URLValues, the values of a key", claim([]byte{0x81, 0xa1, 'k', 0xdd}), func(b []byte) ([]byte, error) { u := NewURLValues(); return u.UnmarshalMsg(b) }},
+		{"URLValues, the keys", claim([]byte{0xdf}), func(b []byte) ([]byte, error) { u := NewURLValues(); return u.UnmarshalMsg(b) }},
+		{"MSS into a nil map", claim([]byte{0xdf}), func(b []byte) ([]byte, error) { var m MSS; return m.UnmarshalMsg(b) }},
+		{"Array", claim([]byte{0xdd}), func(b []byte) ([]byte, error) { return aoMSS.New().UnmarshalMsg(b) }},
+	}
+	for _, c := range cases {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		_, err := c.unmarshal(c.msg)
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, msgp.ErrShortBytes) {
+			t.Errorf("%s: error %v, want %v", c.name, err, msgp.ErrShortBytes)
+		}
+		if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
+			t.Errorf("%s: allocated %d bytes for a message of %d", c.name, n, len(c.msg))
+		}
 	}
 }

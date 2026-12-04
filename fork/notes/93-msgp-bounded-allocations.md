@@ -17,6 +17,13 @@ Date: 2026-12-04.
   build).
 - Field names need no regeneration: the 164 `dc.ReadMapKeyPtr()` calls
   in our `*_gen.go` get the fix from the runtime.
+- The decoders written by hand in `internal/grid/types.go` (`MSS`,
+  `URLValues`, `Array`) refuse a header that claims more elements than
+  bytes are left, and reserve at most 1024 for a map or a pooled slice
+  (`claimFits`, `maxClaimHint`). Measured before: 5 bytes claiming a map
+  of 2^22 made `MSS` allocate 336 MB, 8 bytes made `URLValues` (the
+  request of three peer calls) allocate 64 MiB, 5 bytes made `Array`
+  allocate 32 MiB.
 
 ## Why
 
@@ -84,9 +91,30 @@ doubling; measured in aursu/msgp with 264-byte elements: 5000 elements
 +27 % (`UnmarshalMsg`) and +16 % (`DecodeMsg`), 50000 elements +28 % and
 +16 %, 2.2 times the allocations. Dense primitives pay more: 100000
 `int64` +60 % (`UnmarshalMsg`) and +42 % (`DecodeMsg`) into a new slice,
-+14 % into a reused one, +4–7 % at 1000; we decode no large primitive
-slices on a hot path. A string or bin object above 1 MiB costs up to
-twice its size in allocations (4 MiB: 0.33 → 1.09 ms).
++14 % into a reused one, +4–7 % at 1000. A string or bin object above
+1 MiB costs up to twice its size in allocations (4 MiB: 0.33 → 1.09 ms).
+
+On our hot path that is an object of more than 1024 parts: its xl.meta
+holds five part slices, three of them primitive, decoded on every read
+of the object's metadata on every drive, and its `FileInfo` comes back
+from the peers with a slice of parts. Measured (media-gw, `UnmarshalMsg`,
+`master` → this change):
+
+| parts | `xlMetaV2Object` | `FileInfo` |
+|---|---|---|
+| 1000 | 32.6 → 32.5 µs | 69 → 73 µs |
+| 1025 | 33 → 40 µs (+18 %) | 71 → 91 µs (+29 %) |
+| 5000 | 158 → 204 µs (+29 %) | 338 → 478 µs (+41 %) |
+| 10000 | 313 → 411 µs (+31 %) | 686 → 986 µs (+44 %) |
+
+with 1.8–2.2 times the bytes allocated. The cost is the four or five
+allocations and copies of the growth, not the loop: slicing to the new
+capacity at once instead of by one element changes nothing (54.2 against
+54.4 µs for 10000 `int64`). It can be won back in `UnmarshalMsg`, where
+the message is already in memory and the bytes-left check bounds the
+claim: a slice of a base type can be made at the claimed length at once
+(at most 24 bytes per byte received). That is a change of the generator,
+for the next tag of the fork.
 
 ## Alternatives rejected (decided with Alexander, 2026-12-03/04)
 
@@ -114,8 +142,16 @@ twice its size in allocations (4 MiB: 0.33 → 1.09 ms).
   the `docs/debugging` tools), 32-bit platforms (a claim above 2^31
   panics `DecodeMsg` of a slice on 386 and arm, as on `master`; both are
   in `buildscripts/cross-compile.sh`).
-- The generated code of our dependencies (madmin-go, minio/pkg, kms-go)
-  gets the runtime half of the fix, not the generator half.
+- The generated code of our dependencies gets the runtime half of the
+  fix, not the generator half. Only madmin-go has any (minio/pkg and
+  kms-go have none), and one of its types reaches us from the peers with
+  a map: `madmin.TimedErrStats.ErrCounts`, in the replies of the bucket
+  and site replication statistics calls. Note 98.
+- Other decoders written by hand allocate by a count read from the data:
+  the version count of xl.meta (`cmd/xl-storage-format-v2.go`, also
+  from the peers), the inline data of xl.meta
+  (`cmd/xl-storage-meta-inline.go`) and `dataUsageHashMap`
+  (`cmd/data-usage-cache.go`, also in the scanner's reply). Note 98.
 
 ## Tests
 
@@ -124,6 +160,15 @@ twice its size in allocations (4 MiB: 0.33 → 1.09 ms).
   large values, long map keys, large slices and maps; on `v1.6.5` they
   allocate 4 295 004 584 bytes for an 8-byte message and are killed at a
   2 GiB limit. Its CI: Go 1.24, 1.25, 1.26 and the linters pass.
+- `cmd/msgp-claims_test.go`, `TestMsgpClaims`: messages of 6 to 180
+  bytes claim 2^20 elements or a 64 MiB string in the generated decoders
+  of xl.meta, `FileInfo`, `FileInfoVersions`, `DeleteBulkReq` (a field
+  name too) and `dsync.LockArgs`; a decode may allocate 4 MiB at most.
+  It holds the fork in place: without the replace, `go generate` and the
+  other tests pass, this one fails (master: 8 MiB to 612 MiB per
+  message).
+- `internal/grid/types_test.go`, `TestHandWrittenClaims`: the same for
+  `MSS`, `URLValues` and `Array`; fails without their change.
 - Here, with the fork (media-gw, golang:1.27.4): `go build ./...`;
   `go generate ./...` leaves the tree as committed (`make check-gen` in
   CI); every `internal/...` package (50) passes; in `cmd`, the generated
@@ -136,3 +181,39 @@ Found on the way, not changed: `TestErasureEncode` and
 divide by zero` in `internal/ringbuffer`): `globalBytePoolCap` is set up
 by other tests, so alone they get a buffer of no length. They pass in the
 full run CI makes.
+
+## Review (2026-12-04)
+
+A review of this change, checked against the code and measured.
+
+**Changed:** the decoders written by hand in `internal/grid` (found in
+the check, not by the review); the test that holds the fork in place;
+the cost on objects of more than 1024 parts, which the sentence "we
+decode no large primitive slices on a hot path" got wrong.
+
+**Not changed:**
+
+- **Slicing to the new capacity at once:** measured, no gain (Cost).
+- **A panic on 32-bit platforms:** as on `master`, and listed above; in
+  `UnmarshalMsg` this change removes it (the bytes-left check). The fix
+  of `DecodeMsg` goes into the next tag of the fork.
+- **"`v1.6.5-aursu.1` sorts before `v1.6.5`, so vulnerability scanners
+  report the advisories of older versions":** govulncheck looks the
+  module up by the replacement's path, `github.com/aursu/msgp`, which no
+  advisory names. The real effect is the opposite: an advisory for
+  tinylib/msgp will not be reported for us. Whoever updates the fork
+  reads tinylib/msgp's advisories. A version above `v1.6.5` would be a
+  pre-release of a version upstream has not published.
+- **A byte budget per element type instead of 1024 elements:** the
+  largest element we decode from the network is `FileInfo`, about
+  584 bytes, so 1024 of them reserve 0.6 MiB; not worth generated code
+  that no longer builds against upstream.
+- **The error text of a short message changed, a decoded slice left at
+  1024 zero values:** the text is the same (`WrapError` returns
+  `ErrShortBytes` unwrapped); `master` left the whole claimed length.
+- **The pooled reader keeps a buffer grown by a long field name, `Skip`
+  overflows the stack on deep nesting:** a long field name does not grow
+  the buffer (`readFullGrow`); `Skip` stops at 100000 levels with
+  `ErrRecursion` (measured at a million, amd64 and 386).
+- **A tighter check for maps (two bytes a pair):** the hint is capped at
+  1024 anyway.
