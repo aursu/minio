@@ -36,16 +36,19 @@ import (
 // failures, to the others in batches; the others apply them (Apply).
 //
 // Sharing is best effort and never stands in the way of a login: events
-// are queued without blocking, a full queue drops them, a peer that is
+// are queued without blocking, a full queue (one per limiter) drops them, a peer that is
 // down or slow misses them, and each server then counts what it saw, as it
 // did before. Errors are logged once per peer and cause.
 
 const (
 	// loginLimitShareInterval is how often the queued events are sent.
 	loginLimitShareInterval = 100 * time.Millisecond
-	// loginLimitShareMaxEvents bounds the queue, and the events a server
-	// applies from one batch.
+	// loginLimitShareMaxEvents bounds the events a server applies from
+	// one batch.
 	loginLimitShareMaxEvents = 10000
+	// loginLimitShareMaxQueue bounds the queue of each limiter, so that a
+	// flood of failures in one does not drop the events of the other.
+	loginLimitShareMaxQueue = loginLimitShareMaxEvents / 2
 	// loginLimitShareTimeout bounds the call to one peer.
 	loginLimitShareTimeout = 2 * time.Second
 )
@@ -114,7 +117,7 @@ func (s *loginLimitShare) publishBuiltin(e loginlimit.Event) { s.queue(&s.pendin
 func (s *loginLimitShare) queue(events *[]loginlimit.Event, e loginlimit.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pending.len() >= loginLimitShareMaxEvents {
+	if len(*events) >= loginLimitShareMaxQueue {
 		s.dropped++
 		return
 	}

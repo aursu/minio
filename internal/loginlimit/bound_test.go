@@ -217,3 +217,107 @@ func TestBoundLoggerOutsideLock(t *testing.T) {
 		t.Fatal("the limiter waited for a blocked logger")
 	}
 }
+
+// A full address table evicts the address with the oldest failure that is
+// not locked out, and keeps every address lockout; when only lockouts are
+// left, a new address is not tracked.
+func TestBoundAddressTable(t *testing.T) {
+	limits := Limits{MaxAccountsPerAddress: 2, AddressLockout: time.Hour}
+	l, c := testLimiter(limits)
+	l.maxEntries = 10
+	at := func(i int) string { return fmt.Sprintf("192.0.2.%d", i) }
+	for i := range 5 { // locked out: two accounts failed there
+		fail(t, l, "user1", at(i))
+		fail(t, l, "user2", at(i))
+	}
+	for i := 5; i < 10; i++ { // one failure each, the oldest first
+		fail(t, l, "user1", at(i))
+		c.advance(time.Second)
+	}
+	fail(t, l, "user1", at(200))
+	if n := len(l.addresses); n != 10 {
+		t.Fatalf("%d addresses, want the bound of 10", n)
+	}
+	if l.addresses[at(5)] != nil || l.addresses[at(6)] == nil || l.addresses[at(200)] == nil {
+		t.Fatal("want the address with the oldest failure evicted, the next and the new one kept")
+	}
+
+	for _, i := range []int{6, 7, 8, 9, 200} { // now every address is locked out
+		fail(t, l, "user2", at(i))
+	}
+	fail(t, l, "user1", at(201))
+	fail(t, l, "user2", at(201))
+	if ok, _ := l.Attempt("user3", at(201)); !ok {
+		t.Fatal("an untracked address was refused")
+	}
+	for _, i := range []int{0, 1, 2, 3, 4, 6, 7, 8, 9, 200} {
+		if ok, _ := l.Attempt("user3", at(i)); ok {
+			t.Fatalf("the lockout of address %s was evicted", at(i))
+		}
+	}
+}
+
+// The account table does the same with the account lockouts.
+func TestBoundAccountTable(t *testing.T) {
+	limits := Limits{MaxFailuresPerAccount: 2, AccountWindow: time.Hour}
+	l, c := testLimiter(limits)
+	l.maxEntries = 10
+	user := func(i int) string { return fmt.Sprintf("user%d", i) }
+	for i := range 5 { // locked out: two failures
+		fail(t, l, user(i), "192.0.2.1")
+		fail(t, l, user(i), "192.0.2.2")
+	}
+	for i := 5; i < 10; i++ { // one failure each, the oldest first
+		fail(t, l, user(i), "192.0.2.1")
+		c.advance(time.Second)
+	}
+	fail(t, l, user(200), "192.0.2.1")
+	if n := len(l.accounts); n != 10 {
+		t.Fatalf("%d accounts, want the bound of 10", n)
+	}
+	if l.accounts[user(5)] != nil || l.accounts[user(6)] == nil || l.accounts[user(200)] == nil {
+		t.Fatal("want the account with the oldest failure evicted, the next and the new one kept")
+	}
+
+	for _, i := range []int{6, 7, 8, 9, 200} { // now every account is locked out
+		fail(t, l, user(i), "192.0.2.2")
+	}
+	fail(t, l, user(201), "192.0.2.1")
+	fail(t, l, user(201), "192.0.2.2")
+	if ok, _ := l.Attempt(user(201), "192.0.2.3"); !ok {
+		t.Fatal("an untracked account was refused")
+	}
+	for _, i := range []int{0, 1, 2, 3, 4, 6, 7, 8, 9, 200} {
+		if ok, _ := l.Attempt(user(i), "192.0.2.3"); ok {
+			t.Fatalf("the lockout of account %s was evicted", user(i))
+		}
+	}
+}
+
+// One failure that finds all three tables full of lockouts scans each
+// table for room, and sweeps them once, not once per table.
+func TestBoundSweepsOncePerCall(t *testing.T) {
+	limits := Limits{
+		BackoffFactor: 1, MaxFailures: 1, Lockout: time.Hour,
+		MaxAccountsPerAddress: 1, AddressLockout: time.Hour,
+		MaxFailuresPerAccount: 1, AccountWindow: time.Hour,
+	}
+	l, c := testLimiter(limits)
+	l.maxEntries = 10
+	for i := range 10 {
+		if err := l.Apply(Event{Kind: EventFailed, Account: fmt.Sprintf("user%d", i), Addr: fmt.Sprintf("192.0.2.%d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(l.state) != 10 || len(l.addresses) != 10 || len(l.accounts) != 10 {
+		t.Fatalf("tables of %d, %d and %d entries, want 10 each", len(l.state), len(l.addresses), len(l.accounts))
+	}
+	c.advance(time.Second)
+	scans, sweeps := l.fullScans, l.sweeps
+	if err := l.Apply(Event{Kind: EventFailed, Account: "user200", Addr: "192.0.2.200"}); err != nil {
+		t.Fatal(err)
+	}
+	if scans, sweeps = l.fullScans-scans, l.sweeps-sweeps; scans != 3 || sweeps != 1 {
+		t.Fatalf("%d scans and %d sweeps, want 3 and 1", scans, sweeps)
+	}
+}

@@ -297,7 +297,7 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 				iamLogIf(ctx, fmt.Errorf("Unable to load LDAP configuration (LDAP configuration will be disabled!): %w", err), logger.WarningKind)
 			} else {
 				ldapInit = true
-				ldapConfig.LoginLimiter().SetOverflowLogger(loginLimitOverflowLogger(GlobalContext, "identity_ldap"))
+				ldapConfig.LoginLimiter().SetOverflowLogger(loginLimitOverflowLogger(ctx, "identity_ldap"))
 				if globalIsDistErasure {
 					// Share the LDAP login results with the other servers.
 					ldapConfig.LoginLimiter().SetPublisher(globalLoginLimitShare.publishLDAP)

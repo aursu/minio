@@ -218,3 +218,24 @@ func TestApplySweeps(t *testing.T) {
 		t.Fatalf("%d states kept from expired shared failures, want at most %d", n, 2*minSweep)
 	}
 }
+
+// An IPv6 client counts per /64 on every server: a failure is shared with
+// the address as counted, and counting that again gives the same key.
+func TestClusterIPv6Network(t *testing.T) {
+	nodes, c, published := cluster(t, 2, defaultLimits)
+	fail(t, nodes[0], dn, "2001:db8:1:2::1")
+	if e := (*published)[0]; e.Addr != "2001:db8:1:2::/64" {
+		t.Fatalf("shared address %q, want the /64", e.Addr)
+	}
+	if k := nodes[1].key(dn, "2001:db8:1:2::/64"); k != nodes[1].key(dn, "2001:db8:1:2::1") {
+		t.Fatalf("the key of a counted address is %+v, not the key itself", k)
+	}
+	wantWait(t, nodes[1], dn, "2001:db8:1:2:ffff::99", time.Second)
+	wantWait(t, nodes[1], dn, "2001:db8:1:3::1", 0)
+
+	// The next failure, of another host of the network on the other
+	// server, is the second of the same row on both.
+	c.advance(time.Second)
+	fail(t, nodes[1], dn, "2001:db8:1:2:ffff::99")
+	wantWait(t, nodes[0], dn, "2001:db8:1:2::1", 2*time.Second)
+}

@@ -92,8 +92,12 @@ func (l *Limiter) roomLocked(t table, n func() int, now time.Time, evict func(no
 		return false
 	}
 	l.fullScans++
-	l.nextSweep = 0 // sweep now
-	l.sweepLocked(now)
+	// One call counts a failure in up to three tables, all at the same
+	// now: a sweep at that now has left nothing for the next to drop.
+	if !l.sweptAt.Equal(now) {
+		l.nextSweep = 0 // sweep now
+		l.sweepLocked(now)
+	}
 	if n() < l.maxEntries {
 		return true
 	}
@@ -130,7 +134,9 @@ func evictOldest[K comparable, V any](m map[K]V, now time.Time, count int, age f
 		key K
 		at  time.Time
 	}
-	candidates := make([]candidate, 0, len(m))
+	// Not sized to the table: a table full of waits and lockouts, the
+	// case scanned again and again, has no candidates at all.
+	var candidates []candidate
 	for k, v := range m {
 		at, holdsUntil := age(v)
 		if !now.Before(holdsUntil) {

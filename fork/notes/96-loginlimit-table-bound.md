@@ -67,6 +67,27 @@ A first version without `fullUntil` scanned the full table on every new
 key under the limiter's lock; the same 200000-address run did not finish
 in 10 minutes.
 
+### The worst case of each table (2026-12-04)
+
+The bound is on the keys; what a key holds is bounded by the limits. An
+address holds at most `login_max_accounts_per_address` − 1 accounts and
+an account at most `login_max_failures_per_account` − 1 failure times:
+reaching the limit starts the lockout and empties the list (an address
+already locked out that got 10000 more accounts never held more than 9).
+With the defaults (10 and 100), tables full of entries one short of
+their limit:
+
+| table | entries | heap |
+|---|---|---|
+| addresses, 9 accounts each | 50000 × 9 | 56.6 MiB |
+| accounts, 99 failures each | 50000 × 99 | 201.5 MiB |
+
+The account table needs 50000 *known* accounts (an unknown one is not
+counted) and 4.95 million failures within `login_account_window`: out of
+reach for built-in accounts, possible against a large LDAP directory. It
+grows in proportion to `login_max_failures_per_account` (about 41 bytes
+per failure kept), which the documentation now says.
+
 ## Alternatives rejected
 
 - **A configuration key for the bound:** no deployment needs to tune it;
@@ -86,6 +107,12 @@ that blocks does not hold the limiter. Mutations caught: no bound on the
 pair table, lockouts evicted, log not throttled, no `fullUntil` guard
 (200 extra scans), no 1 s cap, logger called under the lock. The package
 passes under `-race`; lint 0 issues.
+
+Added 2026-12-04: the address table and the account table each evict
+their oldest entry that is not locked out, keep every lockout, and leave
+a new key untracked when only lockouts are left
+(`TestBoundAddressTable`, `TestBoundAccountTable`); a failure that finds
+all three tables full sweeps once (`TestBoundSweepsOncePerCall`).
 
 ## Review (2026-12-03)
 
@@ -109,3 +136,46 @@ Not changed: a second forced sweep when two tables are full in one call
 (it runs only while a batch is evicted; then 5000 inserts pass without
 one — 1.8 million attempts took 2.5 s), and the test-only `fullScans`
 field. The #137 points of that review are in note 92.
+
+## Review (2026-12-04)
+
+A third review of the series. Each point was checked against the code
+and, where it was about cost or memory, measured.
+
+**Changed:**
+
+- **A sweep per full table in one call** (left as it was on 2026-12-03):
+  a failure that found all three tables full of lockouts swept all three
+  tables three times, then scanned each for entries to evict. A sweep is
+  skipped now when one already ran at the same `now` (`sweptAt`), which
+  within one call has left nothing to drop.
+- **`candidates` sized to the table** (added on 2026-12-03): a table
+  full of lockouts has no candidates, and the 2.8 MB were allocated for
+  nothing at every scan. It grows by `append` now.
+
+  Measured, 50000 lockouts in each of the three tables, one new key
+  after `maxFullWait` (the work done under the lock, at most once a
+  second):
+
+  | | median |
+  |---|---|
+  | before | 17 ms |
+  | one sweep per call | 9.7 ms |
+  | and no preallocation | 7.5 ms |
+
+  The runs of the table above: 200000 × 1 took 0.83 s before and 0.59 s
+  after, 200000 × 9 2.38 s and 1.72 s. With 10 ms between addresses, so
+  that waits end and batches are evicted (380 scans in 1.8 million
+  attempts): 14.5 s before, 14.7–15.0 s after — the price of growing
+  `candidates` when most of a table can go.
+
+**Not changed:**
+
+- **"The lists inside an address or an account grow without bound, also
+  during a lockout":** they are emptied each time they reach their limit
+  (see the worst case above). Not adding to them during a lockout would
+  change nothing.
+- **Empty address entries after a success** stay until the next sweep,
+  which drops them, and are the first to be evicted.
+- The points on sharing (the order of events, the queue, IPv6) are in
+  note 92.

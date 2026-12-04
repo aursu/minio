@@ -120,6 +120,8 @@ type Limiter struct {
 	addresses map[string]*addressState
 	accounts  map[string]*accountState
 	nextSweep int
+	sweptAt   time.Time // when sweepLocked last went through the tables
+	sweeps    int       // how often it did, for the tests
 	// waiting counts the attempts of a pair waiting in Attempt. It is per
 	// pair, not per loginState: a success deletes the state, and the
 	// attempts it wakes keep their places for the attempt that comes next.
@@ -217,7 +219,10 @@ func New(limits Limits) *Limiter {
 
 // key returns the key for account at addr. IPv6 addresses count per /64,
 // the smallest network a client is usually given, so that a client cannot
-// start afresh by changing its address within its own network.
+// start afresh by changing its address within its own network. A key's
+// address gives the same key again: the servers of a cluster share
+// addresses as counted (Event.Addr), and a /64 is not an address to
+// parse, so it is kept as it is.
 func (l *Limiter) key(account, addr string) loginKey {
 	if a, err := netip.ParseAddr(addr); err == nil {
 		if a = a.Unmap(); a.Is6() {
@@ -619,4 +624,6 @@ func (l *Limiter) sweepLocked(now time.Time) {
 		}
 	}
 	l.nextSweep = max(minSweep, 2*l.size())
+	l.sweptAt = now
+	l.sweeps++
 }
