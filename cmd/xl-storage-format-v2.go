@@ -849,6 +849,11 @@ func decodeXLHeaders(buf []byte) (versions int, headerV, metaV uint8, b []byte, 
 	if versions < 0 {
 		return 0, 0, 0, buf, fmt.Errorf("decodeXLHeaders: Negative version count %d", versions)
 	}
+	// Each version is two bin objects, at least two bytes each: a count
+	// the rest of buf cannot hold is not reserved for (note 98).
+	if versions > len(buf)/4 {
+		return 0, 0, 0, buf, fmt.Errorf("decodeXLHeaders: %d versions in %d bytes", versions, len(buf))
+	}
 	return versions, hdrVer, metaVer, buf, nil
 }
 
@@ -1114,6 +1119,9 @@ func (x *xlMetaV2) loadLegacy(buf []byte) error {
 			zb0002, bts, err = msgp.ReadArrayHeaderBytes(bts)
 			if err != nil {
 				return msgp.WrapError(err, "Versions")
+			}
+			if uint64(zb0002) > uint64(len(bts)) { // every version takes a byte at least
+				return msgp.WrapError(msgp.ErrShortBytes, "Versions")
 			}
 			if cap(x.versions) >= int(zb0002) {
 				x.versions = x.versions[:zb0002]

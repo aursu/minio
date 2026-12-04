@@ -130,8 +130,8 @@ func (x *xlMetaInlineData) repair() {
 	}
 
 	// Remove all current data
-	keys := make([][]byte, 0, sz)
-	vals := make([][]byte, 0, sz)
+	keys := make([][]byte, 0, inlineHint(sz))
+	vals := make([][]byte, 0, inlineHint(sz))
 	for range sz {
 		var key, val []byte
 		key, buf, err = msgp.ReadMapKeyZC(buf)
@@ -165,7 +165,7 @@ func (x xlMetaInlineData) list() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	keys := make([]string, 0, sz)
+	keys := make([]string, 0, inlineHint(sz))
 	for i := range sz {
 		var key []byte
 		key, buf, err = msgp.ReadMapKeyZC(buf)
@@ -226,8 +226,8 @@ func (x xlMetaInlineData) entries() int {
 func (x *xlMetaInlineData) replace(key string, value []byte) {
 	in := x.afterVersion()
 	sz, buf, _ := msgp.ReadMapHeaderBytes(in)
-	keys := make([][]byte, 0, sz+1)
-	vals := make([][]byte, 0, sz+1)
+	keys := make([][]byte, 0, inlineHint(sz)+1)
+	vals := make([][]byte, 0, inlineHint(sz)+1)
 
 	// Version plus header...
 	plSize := 1 + msgp.MapHeaderSize
@@ -271,8 +271,8 @@ func (x *xlMetaInlineData) replace(key string, value []byte) {
 func (x *xlMetaInlineData) rename(oldKey, newKey string) bool {
 	in := x.afterVersion()
 	sz, buf, _ := msgp.ReadMapHeaderBytes(in)
-	keys := make([][]byte, 0, sz)
-	vals := make([][]byte, 0, sz)
+	keys := make([][]byte, 0, inlineHint(sz))
+	vals := make([][]byte, 0, inlineHint(sz))
 
 	// Version plus header...
 	plSize := 1 + msgp.MapHeaderSize
@@ -314,8 +314,8 @@ func (x *xlMetaInlineData) rename(oldKey, newKey string) bool {
 func (x *xlMetaInlineData) remove(keys ...string) bool {
 	in := x.afterVersion()
 	sz, buf, _ := msgp.ReadMapHeaderBytes(in)
-	newKeys := make([][]byte, 0, sz)
-	newVals := make([][]byte, 0, sz)
+	newKeys := make([][]byte, 0, inlineHint(sz))
+	newVals := make([][]byte, 0, inlineHint(sz))
 	var removeKey func(s []byte) bool
 
 	// Copy if big number of compares...
@@ -400,4 +400,11 @@ func xlMetaV2TrimData(buf []byte) []byte {
 	}
 
 	return buf[:ends]
+}
+
+// inlineHint bounds the capacity reserved for the entries of inline data
+// by the count in its map header, which xl.meta from a drive or a peer
+// carries (note 98); more grows as the entries are read.
+func inlineHint(sz uint32) uint32 {
+	return min(sz, 1024)
 }

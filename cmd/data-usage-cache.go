@@ -1227,7 +1227,7 @@ func (z *dataUsageHashMap) DecodeMsg(dc *msgp.Reader) (err error) {
 		*z = nil
 		return err
 	}
-	*z = make(dataUsageHashMap, zb0002)
+	*z = make(dataUsageHashMap, min(zb0002, 1024)) // the count is a claim (note 98)
 	for i := uint32(0); i < zb0002; i++ {
 		{
 			var zb0003 string
@@ -1281,7 +1281,7 @@ func (z *dataUsageHashMap) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		*z = nil
 		return bts, nil
 	}
-	*z = make(dataUsageHashMap, zb0002)
+	*z = make(dataUsageHashMap, min(zb0002, 1024)) // the count is a claim (note 98)
 	for i := uint32(0); i < zb0002; i++ {
 		{
 			var zb0003 string
