@@ -63,7 +63,10 @@ func (b *loginLimitBatch) len() int { return len(b.LDAP) + len(b.Builtin) }
 
 var (
 	loginLimitBatchPool = grid.NewJSONPool[loginLimitBatch]()
-	loginLimitEventsRPC = grid.NewSingleHandler[*grid.JSON[loginLimitBatch], grid.NoPayload](grid.HandlerLoginLimitEvents, loginLimitBatchPool.NewJSON, grid.NewNoPayload).IgnoreNilConn()
+	// send passes one batch to a Call per peer, in parallel; a Call must not
+	// put it into the pool when it returns, which NewSingleHandler sets up
+	// for a request that is a grid.Recycler, as *grid.JSON is (note 104).
+	loginLimitEventsRPC = grid.NewSingleHandler[*grid.JSON[loginLimitBatch], grid.NoPayload](grid.HandlerLoginLimitEvents, loginLimitBatchPool.NewJSON, grid.NewNoPayload).AllowCallRequestPool(false).IgnoreNilConn()
 )
 
 // loginLimitShare queues the events of this server's limiters and sends

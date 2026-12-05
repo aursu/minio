@@ -417,13 +417,17 @@ func (l *Limiter) Failed(account, addr string) (lockout string) {
 	return l.failedLocked(k, now)
 }
 
-// failedLocked is Failed, with l.mu held: it ends the attempt in flight,
-// counts the failure and publishes it.
+// failedLocked is Failed, with l.mu held: it counts the failure, ends the
+// attempt in flight and publishes the failure. It counts first: expired
+// keeps the failures of a state whose attempt is in flight, so an attempt
+// that outlasts Lockout does not make its own failure the first of a new
+// row.
 func (l *Limiter) failedLocked(k loginKey, now time.Time) (lockout string) {
-	if st := l.state[k]; st != nil {
+	st := l.state[k]
+	lockout = l.countFailureLocked(k, now)
+	if st != nil {
 		st.release()
 	}
-	lockout = l.countFailureLocked(k, now)
 	if l.publish != nil {
 		l.publish(Event{Kind: EventFailed, Account: k.account, Addr: k.addr})
 	}
