@@ -31,13 +31,19 @@ source: they carry the dependencies of `aursu/operator` `master` (Go 1.23;
 13 reachable `govulncheck` findings on 2026-11-30). The default MinIO and KES images the Operator names
 (`quay.io/minio/minio:RELEASE.2025-04-08T15-41-24Z`, `quay.io/minio/kes`)
 are not pullable: a Tenant must set `spec.image` to a fork release.
+2026-12-05: the fork builds its own Operator, aursu/operator tags
+`v7.1.1-aursu.<N>`, images `ghcr.io/aursu/minio/operator` and
+`ghcr.io/aursu/minio/operator-sidecar` at the same tag (`v7.1.1-aursu.5`
+checked); its new Tenants default to a fork release. Install guide:
+aursu/operator `fork/install.md`. The copies above stay the reference for
+the upstream Operator.
 
 **The fork's own server releases** (since 2026-11-24) are a different
 repository path: `ghcr.io/aursu/minio:RELEASE.<time>.aursu.<N>` and
 `:latest`, public, amd64, built and pushed by
 `.github/workflows/release-image.yml` on a release tag (note 18), with the
 full console and `mc` inside. Releases and their digests are in the
-per-release reports (`fork/reports/06`–`09` for `aursu.1`–`aursu.4`). Use
+per-release reports (`fork/reports/06`–`13` for `aursu.1`–`aursu.8`, 2026-12-05). Use
 them, not the copy above, wherever the fork's server is meant; the copy
 above stays the reference for the last official upstream image.
 
