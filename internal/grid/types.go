@@ -393,17 +393,17 @@ func (u *URLValues) UnmarshalMsg(bts []byte) (o []byte, err error) {
 			err = msgp.WrapError(err, zb0001)
 			return o, err
 		}
-		if cap(zb0002) >= int(zb0005) {
-			zb0002 = zb0002[:zb0005]
-		} else {
-			zb0002 = make([]string, zb0005)
-		}
-		for zb0003 := range zb0002 {
-			zb0002[zb0003], bts, err = msgp.ReadStringBytes(bts)
+		// The count is declared by the peer: reserve no more than
+		// maxClaimHint before the strings decode.
+		zb0002 = make([]string, 0, min(zb0005, maxClaimHint))
+		for zb0003 := range zb0005 {
+			var v string
+			v, bts, err = msgp.ReadStringBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, zb0001, zb0003)
 				return o, err
 			}
+			zb0002 = append(zb0002, v)
 		}
 		(*u)[zb0001] = zb0002
 	}
