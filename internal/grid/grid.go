@@ -169,10 +169,12 @@ func readMessageInto(dst []byte, r *wsutil.Reader, control wsutil.FrameHandlerFu
 // defined to read from src until EOF, it does not treat an EOF from Read
 // as an error to be reported.
 //
-// When b is full, it doubles, but never beyond the want bytes still to come:
-// want is the length a frame header claims, trusted as far as its data
-// arrives. append grows a large slice by 1.25x, which made a 64 MiB frame
-// cost five times the time and allocations of a buffer of its full size.
+// When b is full, it asks for as much room again, but never for more than
+// the want bytes still to come: want is the length a frame header claims,
+// trusted as far as its data arrives. The runtime rounds a large request up,
+// so a step grows the buffer about 2.4 times. Growth by append(b, 0), 1.25x
+// a step, made a 64 MiB frame cost five times the time and allocations of a
+// buffer of its full size.
 func readAllInto(b []byte, r *wsutil.Reader, want int64) ([]byte, error) {
 	read := int64(0)
 	for {

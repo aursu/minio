@@ -11,8 +11,9 @@ Date: 2026-12-05. The transport-level case of note 93 (msgpack) and note
   `handleMessages` (`connection.go`); the code is the same except one
   line. It reserves a buffer for a frame by the length in the frame header,
   as before, but no more than `frameHintMax`, 1 MiB.
-- **`readAllInto`** grows the buffer by doubling, never beyond the bytes
-  the frame still claims, instead of `append(b, 0)`.
+- **`readAllInto`** grows the buffer by asking for as much room again as
+  it holds, never for more than the bytes the frame still claims, instead
+  of `append(b, 0)`.
 
 ## Why
 
@@ -41,8 +42,8 @@ allocation"); only the grid's own reader, written for buffer reuse, did.
 
 The growth change: with the hint capped, a frame above 1 MiB grows while
 it arrives, and `append` grows a large slice by 1.25x. That cost a 64 MiB
-frame 4.7x the time and 5.5x the allocations of `master`. Doubling up to
-the claimed rest brings it to the numbers below.
+frame 4.7x the time and 5.5x the allocations of `master`. Asking for as
+much room again, up to the claimed rest, brings it to the numbers below.
 
 ## Cost
 
@@ -57,10 +58,26 @@ alternating, 8 runs each, medians):
 | 64 MiB | 10.4 ms, 75 MB | 11.2 ms, 152 MB |
 
 Frames up to 1 MiB are unchanged. The writer merges messages into frames
-of up to 32 KiB, so a larger frame is one large payload. Such a frame costs
-up to twice its size in allocations while it arrives, bounded by the data
-received, not by the claim. How often the grid carries frames above 1 MiB
-was not measured.
+of up to 32 KiB, so a larger frame is one large payload. Such a frame grows
+while it arrives: `slices.Grow` asks the runtime for twice the capacity,
+and the runtime rounds that up, so each step is about 2.4x (1,179,648 →
+2,883,584 → 7,045,120 → 17,203,200 → 42,008,576 bytes). The last step asks
+only for the bytes still claimed. The worst case is a frame just above a
+step (same container, `master` reserving 1.125x the claim at once):
+
+| frame, bytes | allocated, branch | x frame | `master` x frame |
+|---|---|---|---|
+| 1,179,649 | 2,662,432 | 2.26 | 1.13 |
+| 2,883,585 | 7,675,904 | 2.66 | 1.13 |
+| 7,045,121 | 19,922,944 | 2.83 | 1.13 |
+| 17,203,201 | 49,823,744 | 2.90 | 1.13 |
+| 42,008,577 | 122,839,040 | 2.92 | 1.13 |
+
+So a frame above 1 MiB costs up to three times its size in allocations,
+bounded by the data received, not by the claim. Exact doubling would not
+lower the worst case: the earlier steps already add up to about twice the
+frame before the last one reserves the frame itself. How often the grid
+carries frames above 1 MiB was not measured.
 
 ## Alternatives rejected
 
@@ -73,6 +90,19 @@ was not measured.
   exact buffer for them, and a false claim still reserves at most
   1.125 MiB.
 - **Growth by `append`**: see Why.
+
+## Review claims not taken (2026-12-05)
+
+Measured on media-gw before the merge:
+- *An extra reallocation and copy of the whole frame when the buffer ends
+  exactly full*: `wsutil.Reader.Read` returns the last bytes of a frame
+  together with `io.EOF` (gobwas/ws v1.5.0 `wsutil/reader.go`), and
+  `readAllInto` returns as soon as `read == want`. With `cap == want` on
+  entry, over `bytes.Reader`, TCP and `net.Pipe`, the backing array stays
+  the same.
+- *Frames of 0 to 7 bytes allocate twice*: the same count on `master`.
+- *One large frame pins its buffer for the connection's life*:
+  `handleMessages` drops a buffer above 128 KiB before each message.
 
 ## Not covered
 
