@@ -857,6 +857,34 @@ func decodeXLHeaders(buf []byte) (versions int, headerV, metaV uint8, b []byte, 
 	return versions, hdrVer, metaVer, buf, nil
 }
 
+// A drive or a peer supplies xl.meta: the version count it declares
+// reserved 14 (indexed) to 56 (legacy) times the buffer before the first
+// version proved it (fork/notes/100-xlmeta-versions-growth.md). The reserve
+// is now the count, but no more than the bytes hold at these sizes:
+const (
+	// xlIndexedVersionMin is the smallest indexed version: two bin
+	// headers and a header of version 1 (a 16-byte ID, an int, two uint8s).
+	xlIndexedVersionMin = 26
+	// xlLegacyVersionHint: a legacy version takes one byte at least (an
+	// empty map), a real one hundreds; past the reserve they grow once.
+	xlLegacyVersionHint = 32
+)
+
+// versionsHint is the capacity reserved for the versions xl.meta declares
+// before they decode: no more than size bytes hold at least bytes each.
+func versionsHint(versions, size, least int) int {
+	return min(versions, size/least)
+}
+
+// appendVersion appends v to versions, growing them at most once beyond
+// the reserve to the want versions declared in all.
+func appendVersion(versions []xlMetaV2ShallowVersion, v xlMetaV2ShallowVersion, want int) []xlMetaV2ShallowVersion {
+	if len(versions) == cap(versions) {
+		versions = slices.Grow(versions, max(want-len(versions), 1))
+	}
+	return append(versions, v)
+}
+
 // decodeVersions will decode a number of versions from a buffer
 // and perform a callback for each version in order, newest first.
 // Return errDoneForNow to stop processing and return nil.
@@ -967,10 +995,10 @@ func (x *xlMetaV2) loadIndexed(buf xlMetaBuf, data xlMetaInlineData) error {
 	if err != nil {
 		return err
 	}
-	if cap(x.versions) < versions {
-		x.versions = make([]xlMetaV2ShallowVersion, 0, versions+1)
+	if hint := versionsHint(versions, len(buf), xlIndexedVersionMin); cap(x.versions) < hint {
+		x.versions = make([]xlMetaV2ShallowVersion, 0, hint+1)
 	}
-	x.versions = x.versions[:versions]
+	x.versions = x.versions[:min(versions, cap(x.versions))]
 	x.data = data
 	x.metaV = metaV
 	if err = x.data.validate(); err != nil {
@@ -978,6 +1006,11 @@ func (x *xlMetaV2) loadIndexed(buf xlMetaBuf, data xlMetaInlineData) error {
 		storageLogIf(GlobalContext, fmt.Errorf("xlMetaV2.loadIndexed: data validation failed: %v. %d entries after repair", err, x.data.entries()))
 	}
 	return decodeVersions(buf, versions, func(i int, hdr, meta []byte) error {
+		if i == len(x.versions) {
+			// Past the reserve; appended before it is decoded, getIdx(i)
+			// below reads it.
+			x.versions = appendVersion(x.versions, xlMetaV2ShallowVersion{}, versions)
+		}
 		ver := &x.versions[i]
 		_, err = ver.header.unmarshalV(headerV, hdr)
 		if err != nil {
@@ -1123,12 +1156,11 @@ func (x *xlMetaV2) loadLegacy(buf []byte) error {
 			if uint64(zb0002) > uint64(len(bts)) { // every version takes a byte at least
 				return msgp.WrapError(msgp.ErrShortBytes, "Versions")
 			}
-			if cap(x.versions) >= int(zb0002) {
-				x.versions = x.versions[:zb0002]
-			} else {
-				x.versions = make([]xlMetaV2ShallowVersion, zb0002, zb0002+1)
+			if hint := versionsHint(int(zb0002), len(bts), xlLegacyVersionHint); cap(x.versions) < hint {
+				x.versions = make([]xlMetaV2ShallowVersion, 0, hint+1)
 			}
-			for za0001 := range x.versions {
+			x.versions = x.versions[:0]
+			for za0001 := range int(zb0002) {
 				start := len(allMeta) - len(bts)
 				bts, err = tmp.unmarshalV(1, bts)
 				if err != nil {
@@ -1136,10 +1168,10 @@ func (x *xlMetaV2) loadLegacy(buf []byte) error {
 				}
 				end := len(allMeta) - len(bts)
 				// We reference the marshaled data, so we don't have to re-marshal.
-				x.versions[za0001] = xlMetaV2ShallowVersion{
+				x.versions = appendVersion(x.versions, xlMetaV2ShallowVersion{
 					header: tmp.header(),
 					meta:   allMeta[start:end],
-				}
+				}, int(zb0002))
 			}
 		default:
 			bts, err = msgp.Skip(bts)
