@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/klauspost/compress/s2"
 	"github.com/tinylib/msgp/msgp"
 )
 
@@ -54,6 +55,13 @@ func TestMsgpHandDecoderClaims(t *testing.T) {
 	half := append(appendIndexedV1(nil, len(junk)/2/xlIndexedVersionMin), junk[:len(junk)/2]...)
 	indexedHalf := append(msgp.AppendInt(msgp.AppendUint8(msgp.AppendUint8(nil, 1), xlMetaVersion), len(half)/4), half...)
 
+	// Legacy versions that decode, one byte each (empty maps), two more
+	// than the reserve holds, then junk up to the declared count: the
+	// growth past the reserve follows the versions decoded, not the count.
+	prefixLen := claimElements/xlLegacyVersionHint + 2
+	legacyPrefix := append(bytes.Clone(legacy), bytes.Repeat([]byte{0x80}, prefixLen)...)
+	legacyPrefix = append(legacyPrefix, bytes.Repeat([]byte{0xc1}, claimElements-prefixLen)...)
+
 	inline := func() xlMetaInlineData { return xlMetaInlineData(map32([]byte{xlMetaInlineDataVer})) }
 
 	cases := []struct {
@@ -65,6 +73,9 @@ func TestMsgpHandDecoderClaims(t *testing.T) {
 		{"xl.meta, legacy, Versions over junk", func() error { var x xlMetaV2; return x.loadLegacy(legacyJunk) }},
 		{"xl.meta, indexed, the version count over junk", func() error { var x xlMetaV2; return x.loadIndexed(indexedJunk, nil) }},
 		{"xl.meta, indexed, smallest versions then junk", func() error { var x xlMetaV2; return x.loadIndexed(indexedHalf, nil) }},
+		{"xl.meta, legacy, decodable versions then junk", func() error { var x xlMetaV2; return x.loadLegacy(legacyPrefix) }},
+		{"xl.meta, indexed, ListVersions over junk", func() error { _, err := xlMetaBuf(indexedJunk).ListVersions("", "", false); return err }},
+		{"metacache stream, forwardTo, a name of 4 GiB", func() error { return metacacheForwardTo(t, 0xfffffeff) }},
 		{"inline data, list", func() error { _, err := inline().list(); return err }},
 		{"inline data, repair", func() error { x := inline(); x.repair(); return nil }},
 		{"inline data, replace", func() error { x := inline(); x.replace("k", []byte("v")); return nil }},
@@ -76,14 +87,82 @@ func TestMsgpHandDecoderClaims(t *testing.T) {
 		}},
 		{"dataUsageHashMap, UnmarshalMsg", func() error { var m dataUsageHashMap; _, err := m.UnmarshalMsg(array32(nil)); return err }},
 	}
+	budgets := map[string]uint64{
+		// The reserve (1/32 of the bytes, 56 each: 1.75x) and one doubling
+		// past it (3.5x) for the versions that did decode.
+		"xl.meta, legacy, decodable versions then junk": 2 * claimBudget,
+	}
 	for _, c := range cases {
 		var err error
-		if n := allocated(func() { err = c.decode() }); n > claimBudget {
+		budget, ok := budgets[c.name]
+		if !ok {
+			budget = claimBudget
+		}
+		if n := allocated(func() { err = c.decode() }); n > budget {
 			t.Errorf("%s: allocated %d bytes (error %v)", c.name, n, err)
 		}
 	}
 	if _, _, _, _, err := decodeXLHeaders(indexed); err == nil {
 		t.Error("decodeXLHeaders took 2^20 versions in 0 bytes")
+	}
+}
+
+// metacacheForwardTo runs forwardTo on a metacache stream whose first
+// entry declares a name of size bytes and holds none.
+func metacacheForwardTo(t *testing.T, size uint32) error {
+	t.Helper()
+	raw := binary.BigEndian.AppendUint32([]byte{metacacheStreamVersion, 0xc3, 0xdb}, size)
+	var buf bytes.Buffer
+	w := s2.NewWriter(&buf)
+	if _, err := w.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := newMetacacheReader(&buf)
+	defer r.Close()
+	return r.forwardTo("x")
+}
+
+// A name length the stream declares near 2^32 overflowed the reserve
+// (sz+256 in uint32) and made the reader slice past it.
+func TestMetacacheForwardToNameLength(t *testing.T) {
+	for _, size := range []uint32{0xffffffff, 0xffffff00, 0xfffffeff, 1 << 31} {
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("name of %d bytes: panic %v", size, p)
+				}
+			}()
+			if err := metacacheForwardTo(t, size); err == nil {
+				t.Errorf("name of %d bytes in an empty stream: no error", size)
+			}
+		}()
+	}
+}
+
+// xlMetaV2.ListVersions makes a FileInfo, 584 bytes, per version: legacy
+// versions of one byte that do not convert must not make it reserve for
+// all of them first.
+func TestXLMetaListVersionsReserve(t *testing.T) {
+	const n = 1 << 16
+	b := append([]byte("XL2 1   "), 0x81)
+	b = msgp.AppendArrayHeader(msgp.AppendString(b, "Versions"), n)
+	b = append(b, bytes.Repeat([]byte{0x80}, n)...)
+	var x xlMetaV2
+	if err := x.loadLegacy(b); err != nil {
+		t.Fatal(err)
+	}
+	if len(x.versions) != n {
+		t.Fatalf("loaded %d versions, want %d", len(x.versions), n)
+	}
+	var err error
+	if a := allocated(func() { _, err = x.ListVersions("", "", false) }); a > claimBudget {
+		t.Errorf("ListVersions allocated %d bytes (error %v)", a, err)
+	}
+	if err == nil {
+		t.Error("empty legacy versions listed without an error")
 	}
 }
 

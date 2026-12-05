@@ -18,6 +18,7 @@
 package grid
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
 	"runtime"
@@ -181,6 +182,9 @@ func TestHandWrittenClaims(t *testing.T) {
 		unmarshal func([]byte) ([]byte, error)
 	}{
 		{"URLValues, the values of a key", claim([]byte{0x81, 0xa1, 'k', 0xdd}), func(b []byte) ([]byte, error) { u := NewURLValues(); return u.UnmarshalMsg(b) }},
+		// The values of a key claimed and backed by bytes that are not
+		// strings: claimFits passes, the first value fails.
+		{"URLValues, the values of a key over junk", append(claim([]byte{0x81, 0xa1, 'k', 0xdd}), bytes.Repeat([]byte{0xc0}, 1<<22)...), func(b []byte) ([]byte, error) { u := NewURLValues(); return u.UnmarshalMsg(b) }},
 		{"URLValues, the keys", claim([]byte{0xdf}), func(b []byte) ([]byte, error) { u := NewURLValues(); return u.UnmarshalMsg(b) }},
 		{"MSS into a nil map", claim([]byte{0xdf}), func(b []byte) ([]byte, error) { var m MSS; return m.UnmarshalMsg(b) }},
 		{"Array", claim([]byte{0xdd}), func(b []byte) ([]byte, error) { return aoMSS.New().UnmarshalMsg(b) }},
@@ -191,8 +195,10 @@ func TestHandWrittenClaims(t *testing.T) {
 		runtime.ReadMemStats(&before)
 		_, err := c.unmarshal(c.msg)
 		runtime.ReadMemStats(&after)
-		if !errors.Is(err, msgp.ErrShortBytes) {
+		if len(c.msg) < 1<<20 && !errors.Is(err, msgp.ErrShortBytes) {
 			t.Errorf("%s: error %v, want %v", c.name, err, msgp.ErrShortBytes)
+		} else if err == nil {
+			t.Errorf("%s: no error", c.name)
 		}
 		if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
 			t.Errorf("%s: allocated %d bytes for a message of %d", c.name, n, len(c.msg))

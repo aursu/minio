@@ -86,3 +86,11 @@ On media-gw: vet; the xl.meta, xl-storage, metacache, data usage and msgp
 tests in `cmd` (six `TestXLStorage*` permission tests fail as root, on the
 code before as well, and pass as an ordinary user); `golangci-lint` 0
 issues.
+
+## Correction (2026-12-06)
+
+The single growth to the declared count is reached by more than a file of
+real one-byte versions, as said above. `len/32 + 2` empty legacy versions
+followed by junk reach it too: 57.8x on 1 MiB. Note 103 replaces the
+single growth with doubling, never beyond the count (6.1x on the same
+input).
