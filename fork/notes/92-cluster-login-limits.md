@@ -292,3 +292,10 @@ pair during its lockout replaced the lockout with the short wait of the
 next failure: a guesser with parallel tries got 90 tries on one pair in
 the first hour on three servers, as many as without sharing, and 42 with
 the fix. It is on master since #137; note 97.
+
+## Correction (2026-12-06)
+
+The item "one batch shared by parallel `Call`s races with the pool" under
+"Not changed" was wrong. `NewSingleHandler` sets `callReuseReq` for a
+`*grid.JSON` request, so `Call` puts the batch into the pool when it
+returns. Fixed in note 104.

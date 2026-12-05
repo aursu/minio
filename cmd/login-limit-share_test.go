@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minio/minio/internal/grid"
 	"github.com/minio/minio/internal/loginlimit"
 )
 
@@ -168,6 +169,36 @@ func TestLoginLimitBatchPoolReuse(t *testing.T) {
 				t.Fatalf("second batch: %+v; want only its own event", *got)
 			}
 			out.Recycle()
+		}
+	}
+}
+
+// A Call returns the batch it sent to nobody: send passes one batch to a
+// Call per peer in parallel, and a batch put into the pool would be taken,
+// zeroed and filled by a batch another server sends while other Calls
+// still read it.
+func TestLoginLimitCallKeepsBatch(t *testing.T) {
+	g, err := grid.SetupTestGrid(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Cleanup()
+	if err = loginLimitEventsRPC.Register(g.Managers[1], func(*grid.JSON[loginLimitBatch]) (grid.NoPayload, *grid.RemoteErr) {
+		return grid.NewNoPayload(), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	conn := g.Managers[0].Connection(g.Hosts[1])
+	batch := &loginLimitBatch{Builtin: []loginlimit.Event{{Kind: loginlimit.EventFailed, Account: "user", Addr: "192.0.2.1"}}}
+	for range 20 {
+		if _, err = loginLimitEventsRPC.Call(t.Context(), conn, loginLimitBatchPool.NewJSONWith(batch)); err != nil {
+			t.Fatal(err)
+		}
+		if loginLimitBatchPool.NewJSON().Value() == batch {
+			t.Fatal("the batch sent was put into the pool and handed out again")
+		}
+		if batch.len() != 1 {
+			t.Fatalf("the batch sent changed: %+v", *batch)
 		}
 	}
 }
