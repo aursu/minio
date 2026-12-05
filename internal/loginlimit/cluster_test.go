@@ -43,7 +43,7 @@ func cluster(t *testing.T, n int, limits Limits) ([]*Limiter, *clock, *[]Event) 
 			published = append(published, e)
 			for j, peer := range nodes {
 				if j != i {
-					if err := peer.Apply(e); err != nil {
+					if _, err := peer.Apply(e); err != nil {
 						t.Errorf("Apply(%+v): %v", e, err)
 					}
 				}
@@ -55,8 +55,10 @@ func cluster(t *testing.T, n int, limits Limits) ([]*Limiter, *clock, *[]Event) 
 
 // queuedCluster returns n limiters on one clock that queue the events
 // they publish, and deliver, which applies the queued events to the other
-// servers, as a batch every 100 ms does.
-func queuedCluster(t *testing.T, n int, limits Limits) ([]*Limiter, *clock, func()) {
+// servers, as a batch every 100 ms does, and returns the lockouts that
+// Apply described. The queues have no lock: for tests that act from one
+// goroutine.
+func queuedCluster(t *testing.T, n int, limits Limits) ([]*Limiter, *clock, func() []string) {
 	t.Helper()
 	c := &clock{t: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
 	nodes := make([]*Limiter, n)
@@ -66,20 +68,24 @@ func queuedCluster(t *testing.T, n int, limits Limits) ([]*Limiter, *clock, func
 		nodes[i].now = c.now
 		nodes[i].SetPublisher(func(e Event) { queues[i] = append(queues[i], e) })
 	}
-	deliver := func() {
+	deliver := func() (lockouts []string) {
 		for i := range queues {
 			events := queues[i]
 			queues[i] = nil
 			for _, e := range events {
 				for j, peer := range nodes {
 					if j != i {
-						if err := peer.Apply(e); err != nil {
+						lockout, err := peer.Apply(e)
+						if err != nil {
 							t.Errorf("Apply(%+v): %v", e, err)
+						} else if lockout != "" {
+							lockouts = append(lockouts, lockout)
 						}
 					}
 				}
 			}
 		}
+		return lockouts
 	}
 	return nodes, c, deliver
 }
@@ -122,10 +128,138 @@ func TestLateFailureKeepsLockout(t *testing.T) {
 	nodes[1].Failed(dn, addr)
 	deliver()
 	for i, node := range nodes {
-		if ok, wait := node.Attempt(dn, addr); ok || wait < time.Hour-3*time.Second {
-			t.Fatalf("server %d: ok %v, wait %v; want the lockout", i, ok, wait)
+		// The lockout started with the third failure, a second earlier.
+		if ok, wait := node.Attempt(dn, addr); ok || wait != time.Hour-time.Second {
+			t.Fatalf("server %d: ok %v, wait %v; want the lockout, %v left", i, ok, wait, time.Hour-time.Second)
 		}
 	}
+}
+
+// An attempt in flight past inFlightTimeout no longer holds its pair: the
+// next attempt goes ahead. When the first then fails and locks out, the
+// failure of the second keeps the lockout.
+func TestTimedOutAttemptKeepsLockout(t *testing.T) {
+	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 3, Lockout: time.Hour}
+	l, c := testLimiter(limits)
+	for range 2 {
+		fail(t, l, dn, addr)
+		c.advance(time.Second)
+	}
+	if ok, _ := l.Attempt(dn, addr); !ok {
+		t.Fatal("first attempt refused")
+	}
+	c.advance(l.inFlightTimeout)
+	if ok, wait := l.Attempt(dn, addr); !ok {
+		t.Fatalf("attempt after the first timed out refused, wait %v", wait)
+	}
+	if l.Failed(dn, addr) == "" {
+		t.Fatal("the third failure did not lock out")
+	}
+	if lockout := l.Failed(dn, addr); lockout != "" {
+		t.Fatalf("the fourth failure started another lockout: %s", lockout)
+	}
+	wantWait(t, l, dn, addr, time.Hour)
+}
+
+// A pair lockout resets the count of failures; failures during the
+// lockout count again from 0 and are kept after it. On one server none
+// arrive, as an attempt during a lockout is refused; shared failures do,
+// at most one per other server and burst (note 97).
+func TestFailuresDuringLockoutCarried(t *testing.T) {
+	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 3, Lockout: time.Hour}
+	l, c := testLimiter(limits)
+	for range 2 {
+		fail(t, l, dn, addr)
+		c.advance(time.Second)
+	}
+	if !fail(t, l, dn, addr) {
+		t.Fatal("the third failure did not lock out")
+	}
+	for range 2 {
+		if lockout, err := l.Apply(Event{Kind: EventFailed, Account: dn, Addr: addr}); err != nil || lockout != "" {
+			t.Fatalf("shared failure during the lockout: lockout %q, err %v", lockout, err)
+		}
+	}
+	wantWait(t, l, dn, addr, time.Hour)
+	c.advance(time.Hour)
+	if !fail(t, l, dn, addr) {
+		t.Fatal("the first failure after the lockout, the third counted, did not lock out")
+	}
+}
+
+// Shared failures that reach login_max_failures during a lockout start it
+// again from now: it is never shortened, it may be lengthened.
+func TestLockoutRestartedDuringLockout(t *testing.T) {
+	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 3, Lockout: time.Hour}
+	l, c := testLimiter(limits)
+	for range 2 {
+		fail(t, l, dn, addr)
+		c.advance(time.Second)
+	}
+	if !fail(t, l, dn, addr) {
+		t.Fatal("the third failure did not lock out")
+	}
+	c.advance(10 * time.Minute)
+	var lockout string
+	for range 3 {
+		var err error
+		if lockout, err = l.Apply(Event{Kind: EventFailed, Account: dn, Addr: addr}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if lockout == "" {
+		t.Fatal("the third shared failure during the lockout was not described")
+	}
+	wantWait(t, l, dn, addr, time.Hour)
+}
+
+// A guesser whose failures a load balancer spreads so that no server
+// reaches login_max_failures alone is locked out by the shared failures;
+// Apply describes the lockout on the servers where it starts, for their
+// logs.
+func TestApplyDescribesLockout(t *testing.T) {
+	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 3, Lockout: time.Hour}
+	nodes, _, deliver := queuedCluster(t, 3, limits)
+	for i, node := range nodes {
+		if fail(t, node, dn, addr) {
+			t.Fatalf("server %d locked out after its only failure", i)
+		}
+	}
+	if lockouts := deliver(); len(lockouts) != 3 {
+		t.Fatalf("lockouts described by Apply: %q; want one on each server", lockouts)
+	}
+	for _, node := range nodes {
+		wantWait(t, node, dn, addr, time.Hour)
+	}
+}
+
+// A shared failure forgets failures older than login_lockout after their
+// wait, as a local one does, also before the sweep has dropped them.
+func TestApplyForgetsExpiredFailures(t *testing.T) {
+	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 3, Lockout: time.Hour}
+	nodes, c, deliver := queuedCluster(t, 2, limits)
+	for range 2 {
+		fail(t, nodes[0], dn, addr)
+		deliver()
+		c.advance(time.Second)
+	}
+	c.advance(10 * time.Hour)
+	if fail(t, nodes[0], dn, addr) {
+		t.Fatal("a failure 10 hours after the last two locked out")
+	}
+	if lockouts := deliver(); len(lockouts) != 0 {
+		t.Fatalf("the shared failure locked out: %q", lockouts)
+	}
+	for i, node := range nodes {
+		node.mu.Lock()
+		st := node.state[node.key(dn, addr)]
+		failures := st.failures
+		node.mu.Unlock()
+		if failures != 1 {
+			t.Fatalf("server %d counts %d failures; want 1, the old ones forgotten", i, failures)
+		}
+	}
+	wantWait(t, nodes[1], dn, addr, time.Second)
 }
 
 // A guesser whose attempts a load balancer spreads over the servers gets
@@ -232,7 +366,7 @@ func TestApplyKeepsAttemptInFlight(t *testing.T) {
 	waitForWaiting(t, l, dn, addr, 1)
 
 	for _, kind := range []EventKind{EventFailed, EventSucceeded} {
-		if err := l.Apply(Event{Kind: kind, Account: dn, Addr: addr}); err != nil {
+		if _, err := l.Apply(Event{Kind: kind, Account: dn, Addr: addr}); err != nil {
 			t.Fatal(err)
 		}
 		l.mu.Lock()
@@ -265,7 +399,7 @@ func TestApplyInvalid(t *testing.T) {
 		{Kind: EventFailed, Addr: addr},
 		{Kind: EventFailed, Account: dn},
 	} {
-		if err := l.Apply(e); !errors.Is(err, errInvalidEvent) {
+		if _, err := l.Apply(e); !errors.Is(err, errInvalidEvent) {
 			t.Fatalf("Apply(%+v): %v, want errInvalidEvent", e, err)
 		}
 	}
@@ -274,7 +408,7 @@ func TestApplyInvalid(t *testing.T) {
 	}
 	var none *Limiter
 	none.SetPublisher(func(Event) {})
-	if err := none.Apply(Event{Kind: EventFailed, Account: dn, Addr: addr}); err != nil {
+	if _, err := none.Apply(Event{Kind: EventFailed, Account: dn, Addr: addr}); err != nil {
 		t.Fatalf("nil limiter: %v", err)
 	}
 }
@@ -285,7 +419,7 @@ func TestApplySweeps(t *testing.T) {
 	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 10, Lockout: time.Minute}
 	l, c := testLimiter(limits)
 	for i := range 5000 {
-		if err := l.Apply(Event{Kind: EventFailed, Account: dn, Addr: fmt.Sprintf("2001:db8:%x::1", i)}); err != nil {
+		if _, err := l.Apply(Event{Kind: EventFailed, Account: dn, Addr: fmt.Sprintf("2001:db8:%x::1", i)}); err != nil {
 			t.Fatal(err)
 		}
 		if i%100 == 99 {

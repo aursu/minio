@@ -179,27 +179,28 @@ func (l *Limiter) SetPublisher(publish func(Event)) {
 // Apply applies the result of a login on another server: a failure counts
 // as one here, with its waits and lockouts, and a success clears the
 // failures of the account at the address, as Failed and Succeeded do. It
-// differs from them in three ways: it does not end an attempt in flight
-// here, which reports its own result; it does not describe a lockout,
-// which the server where the failure happened logs; and it does not
-// publish. It refuses an event it cannot apply.
-func (l *Limiter) Apply(e Event) error {
+// differs from them in two ways: it does not end an attempt in flight
+// here, which reports its own result; and it does not publish. When a
+// shared failure starts a lockout here, Apply describes it, for the server
+// log, as Failed does: the failures of a guesser that a load balancer
+// spreads over the servers may reach a limit on none of them alone, so no
+// other server logs it. It refuses an event it cannot apply.
+func (l *Limiter) Apply(e Event) (lockout string, err error) {
 	if e.Account == "" || e.Addr == "" || (e.Kind != EventFailed && e.Kind != EventSucceeded) {
-		return errInvalidEvent
+		return "", errInvalidEvent
 	}
 	if !l.anyLimit() {
-		return nil
+		return "", nil
 	}
 	k := l.key(e.Account, e.Addr)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if e.Kind == EventFailed {
-		l.countFailureLocked(k, l.now())
-		return nil
+		return l.countFailureLocked(k, l.now()), nil
 	}
 	l.clearFailuresLocked(k)
-	return nil
+	return "", nil
 }
 
 // New returns a Limiter that enforces limits, with no state yet.
@@ -440,6 +441,11 @@ func (l *Limiter) countFailureLocked(k loginKey, now time.Time) (lockout string)
 			l.sweepLocked(now)
 			st = &loginState{}
 			l.state[k] = st
+		} else if l.expired(st, now) {
+			// Not swept yet: its failures are forgotten, as attemptLocked
+			// forgets them for a local attempt. A shared failure (Apply)
+			// meets such a state without an attempt here.
+			st.failures, st.next = 0, time.Time{}
 		}
 		st.failures++
 		if st.failures >= l.limits.MaxFailures {

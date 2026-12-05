@@ -186,8 +186,9 @@ func (s *loginLimitShare) send(ctx context.Context, batch *loginLimitBatch) {
 // errLoginLimitBatch is the answer to a batch that cannot be applied.
 var errLoginLimitBatch = errors.New("login limits: invalid batch")
 
-// applyLoginLimitBatch applies the events another server sent. An event
-// the limiters refuse is skipped and logged; a batch larger than any
+// applyLoginLimitBatch applies the events another server sent. A lockout
+// that a shared failure starts here is logged, as a local one is; an event
+// the limiters refuse is skipped and counted; a batch larger than any
 // server sends is refused whole.
 func applyLoginLimitBatch(ctx context.Context, batch *loginLimitBatch) error {
 	if batch == nil || batch.len() > loginLimitShareMaxEvents {
@@ -199,18 +200,19 @@ func applyLoginLimitBatch(ctx context.Context, batch *loginLimitBatch) error {
 		ldapLimiter = globalIAMSys.LDAPConfig.LoginLimiter()
 		globalIAMSys.Unlock()
 	}
-	builtinLimiter := globalBuiltinLoginLimiter.get()
 	invalid := 0
-	for _, e := range batch.LDAP {
-		if ldapLimiter.Apply(e) != nil {
-			invalid++
+	apply := func(limiter *loginlimit.Limiter, subsystem string, events []loginlimit.Event) {
+		for _, e := range events {
+			lockout, err := limiter.Apply(e)
+			if err != nil {
+				invalid++
+			} else if lockout != "" {
+				authNLogIf(ctx, fmt.Errorf("%s login limits: %s (failures shared by the other servers)", subsystem, lockout), logger.WarningKind)
+			}
 		}
 	}
-	for _, e := range batch.Builtin {
-		if builtinLimiter.Apply(e) != nil {
-			invalid++
-		}
-	}
+	apply(ldapLimiter, "identity_ldap", batch.LDAP)
+	apply(globalBuiltinLoginLimiter.get(), "identity_builtin", batch.Builtin)
 	if invalid > 0 {
 		globalLoginLimitShare.invalidLog.add(ctx, invalid)
 	}
