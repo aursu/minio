@@ -153,7 +153,7 @@ of base types no longer do.
 
 - The grid frame reader reserves by the length in the websocket frame
   header (`internal/grid/connection.go`): the same class at the transport
-  level, a separate change (note 94).
+  level, bounded since by note 94.
 - In aursu/msgp, listed in its note 01, none reached here: msgpack
   extensions (also through `ReadIntf`; we have neither extensions nor
   `any` fields), `msgp/setof`, slices of elements of a large fixed size
