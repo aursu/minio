@@ -16,3 +16,7 @@ PutObjectFanOut(ctx context.Context, bucket string, fanOutContent io.Reader, fan
 
 
 
+
+## Metadata of a fan-out entry
+
+The `metadata` of an entry takes user metadata (`x-amz-meta-*`, `x-minio-meta-*`) and keys without a system prefix. A key starting with `x-amz-` or `x-minio-` otherwise (for example `x-amz-object-lock-mode` or `x-minio-internal-*`) refuses the whole request with `InvalidArgument`, before any object is written. The entry fields `retention` and `retainUntil` are not applied; set retention with `PutObjectRetention` after the upload.

@@ -40,6 +40,28 @@ type fanOutOptions struct {
 	MD5Hex   string
 }
 
+// fanOutReservedMetadataKey returns the first key of an entry's metadata that
+// the client may not set: a key starting with "x-amz-" or "x-minio-" other
+// than user metadata ("x-amz-meta-", "x-minio-meta-"), compared without case.
+// fanOutPutObject stores an entry's metadata as given, and the server reads
+// such keys from it as its own state: "x-minio-internal-*" (encryption,
+// compression, archive index) and "x-amz-object-lock-*" (retention, legal
+// hold). A plain PUT never takes them from a client: the reserved ones are
+// refused (containsReservedMetadata), the others are parsed from their
+// headers with their own permission checks. Keys without such a prefix are
+// left alone, as before.
+func fanOutReservedMetadataKey(metadata map[string]string) (string, bool) {
+	for k := range metadata {
+		if stringsHasPrefixFold(k, "x-amz-meta-") || stringsHasPrefixFold(k, "x-minio-meta-") {
+			continue
+		}
+		if stringsHasPrefixFold(k, "x-amz-") || stringsHasPrefixFold(k, "x-minio-") {
+			return k, true
+		}
+	}
+	return "", false
+}
+
 // fanOutPutObject takes an input source reader and fans out multiple PUT operations
 // based on the incoming fan-out request, a context cancellation by the caller
 // would ensure all fan-out operations are canceled.

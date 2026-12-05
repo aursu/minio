@@ -1026,6 +1026,13 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 						writeErrorResponse(ctx, w, apiErr, r.URL)
 						return
 					}
+					if key, ok := fanOutReservedMetadataKey(m.UserMetadata); ok {
+						part.Close()
+						apiErr := errorCodes.ToAPIErr(ErrUnsupportedMetadata)
+						apiErr.Description = fmt.Sprintf("%s (fan-out entry %q: %q)", apiErr.Description, m.Key, key)
+						writeErrorResponse(ctx, w, apiErr, r.URL)
+						return
+					}
 					fanOutEntries = append(fanOutEntries, m)
 				}
 				part.Close()
