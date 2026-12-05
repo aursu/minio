@@ -1,120 +1,145 @@
-# 102 — PostPolicy fan-out refuses system metadata keys
+# 102 — PostPolicy fan-out: metadata by allowlist, a permission per key, a bounded list
 
-Date: 2026-12-05.
+Date: 2026-12-05, revised 2026-12-06 after a review of the first version
+of this change (#149).
 
 ## What
 
-- `cmd/post-policy-fan-out.go`: new `fanOutReservedMetadataKey`. It
-  returns the first key of a fan-out entry's `metadata` that starts with
-  `x-amz-` or `x-minio-` and is not user metadata (`x-amz-meta-`,
-  `x-minio-meta-`). Case is ignored.
-- `cmd/bucket-handlers.go` (`PostPolicyBucketHandler`, where it decodes
-  `x-minio-fanout-list`): an entry with such a key refuses the whole
-  request with `InvalidArgument` ("Your metadata headers are not
-  supported.", `ErrUnsupportedMetadata`, the error a plain PUT with a
-  reserved header gets). The description names the entry and the key. No
-  entry is written: the check runs while the list is decoded, before the
-  signature check and before any write.
-- `docs/extensions/fan-out/README.md`: new section on what an entry's
-  `metadata` takes.
+`cmd/post-policy-fan-out.go` and `cmd/bucket-handlers.go`
+(`PostPolicyBucketHandler`). A fan-out request is refused as a whole,
+before any entry is written, when:
+
+1. **an entry's `metadata` has a key outside the allowlist**: user metadata
+   (`x-amz-meta-*`, `x-minio-meta-*`, kept as given) and the entity headers
+   `content-type`, `cache-control`, `content-language`, `content-encoding`,
+   `content-disposition`, `expires` (`fanOutMetadataHeaders`; stored under
+   their lower-case names, as `extractMetadataFromMime` stores them for a
+   plain POST). The error is `InvalidArgument` (`ErrUnsupportedMetadata`,
+   what a plain PUT with a reserved header gets), naming the first refused
+   key in sorted order, cut at 64 bytes;
+2. **the signer lacks `s3:PutObjectFanOut` on an entry's key**: the
+   permission is now checked for the form's key and for every entry's key
+   (`AccessDenied`);
+3. **the `x-minio-fanout-list` field is larger than the memory a form value
+   may take** (the per-part budget of about 20 MiB that every other form
+   field is read within), or appears twice (`MalformedPOSTRequest`). Its
+   size now counts in `headerLen` as the other fields do.
+
+`fanOutPutObject` stores the metadata `fanOutMetadata` returns. The doc
+`docs/extensions/fan-out/README.md` lists these limits.
 
 ## Why
 
-`fanOutPutObject` copies an entry's `metadata` into `UserDefined` as
-given (`maps.Copy(userDefined, req.UserMetadata)`), and the erasure layer
-stores `UserDefined` as it is. The server reads some keys there as its own
-state, not as the client's:
+`fanOutPutObject` copied an entry's `metadata` into `UserDefined` as
+given, and the erasure layer stores `UserDefined` as it is. Two kinds of
+key do harm there; a plain PUT stores neither from a client
+(`extractMetadata` keeps only user metadata and `supportedHeaders`):
 
-- **`x-minio-internal-*`**: encryption, compression, actual size, the
-  archive index that zipindex decodes.
-- **`x-amz-object-lock-mode`, `-retain-until-date`, `-legal-hold`**: an
-  object's retention and legal hold, read by
-  `objectlock.GetObjectRetentionMeta` and `GetObjectLegalHoldMeta`.
+- **keys the server reads as its own state**: `x-minio-internal-*`
+  (encryption, compression, actual size, the archive index zipindex
+  decodes) and `x-amz-object-lock-*` (retention, legal hold);
+- **keys sent back as response headers**: `setObjectHeaders` writes every
+  key of `UserDefined` that is not internal or user metadata with
+  `w.Header().Set(k, v)` on GET and HEAD. A `Set-Cookie`,
+  `Access-Control-Allow-Origin`, `Strict-Transport-Security` or
+  `X-Accel-Redirect` stored with an object is served with it.
 
-A plain PUT never takes them from a client:
+The permission was checked only for the form's own key
+(`ObjectName: object`), and `fanOutPutObject` checks none, so a user
+allowed fan-out under one prefix could write any key of the bucket. The
+list was decoded straight from the request with no limit, before the
+signature is checked.
 
-- reserved headers are refused (`containsReservedMetadata`);
-- metadata is extracted only through `extractMetadata`;
-- object-lock headers go through `checkPutObjectLockAllowed`, with the
-  `s3:PutObjectRetention` and `s3:PutObjectLegalHold` permissions.
+Measured on `master` (`9b5700bfd`) with the tests below and a probe, in
+the test environment (`ErasureSD` and `Erasure`):
 
-Fan-out needs only a signed POST policy and `s3:PutObjectFanOut`.
-
-Measured on `master` (`9b5700bfd`), with the test below and a probe, both
-in the test environment (`ErasureSD` and `Erasure`):
-
-- an entry with `X-Minio-Internal-archive-type` and `-archive-info` was
-  stored with them (200);
+- entries with the archive keys, with `Set-Cookie` and
+  `Access-Control-Allow-Origin`, and with a bare `color` key were all
+  stored (200);
 - in a bucket with object lock, an entry with `X-Amz-Object-Lock-Mode:
   COMPLIANCE` and `X-Amz-Object-Lock-Retain-Until-Date:
-  2999-01-01T00:00:00Z` was stored with that retention. Deleting its
-  version as the root user then failed: `InvalidRequest`, "Object is WORM
-  protected and cannot be overwritten". So a user allowed fan-out but not
-  `s3:PutObjectRetention` could pin objects in a bucket with object lock
-  until 2999, and nobody could delete them;
-- in a list of two entries where only the second carried a reserved key,
-  both were written.
+  2999-01-01T00:00:00Z` was stored with that retention, and deleting its
+  version as the root user failed: `InvalidRequest`, "Object is WORM
+  protected and cannot be overwritten";
+- a user allowed `s3:PutObjectFanOut` on `allowed/*` only wrote
+  `admin/secret`;
+- a list of 21 MiB was accepted;
+- `Content-Type` given in an entry's metadata was stored under that
+  spelling, which the object layer does not read (it reads
+  `content-type`): the object got `application/octet-stream`;
+- in a list where only the second entry was bad, both were written.
 
-An independent review (Fable, 2026-12-05, single node on the build server)
-found this path and showed it for the archive keys. It also showed that
-the archive keys make `GET` with `x-minio-extract: true` fail with 500 on
-such an object. Upstream MinIO has the same code.
-
-**What the rule allows.** Prefixes are a deny list on purpose. The two
-families are the server's namespaces, and a family-wide rule also covers
-keys added later. Keys without a system prefix (`Content-Language`,
-`color`) are stored and returned as before, so clients that send them keep
-working. `x-amz-tagging` is also refused; it was always overwritten by the
-entry's `tags`.
+**History of this change.** The first version (2026-12-05) refused only
+`x-amz-*` and `x-minio-*` keys other than user metadata and let the
+others through, so that clients sending bare keys kept working. A review
+of #149 (2026-12-06) showed that the keys let through are response
+headers, and found the per-key permission gap and the unbounded list.
+All three were confirmed by the tests on `master` above. The first
+finding, on the archive keys, came from an independent review (Fable,
+2026-12-05). Upstream MinIO has the same code.
 
 minio-go's `PutObjectFanOut` encodes each `PutObjectFanOutEntry` as
-given. Its `retention` and `retainUntil` fields are separate JSON fields,
-not metadata keys, so SDK clients that set them are not refused. The
-server never applied those fields, before or after this change; the doc
-now says so.
+given; its `retention` and `retainUntil` are separate JSON fields, not
+metadata keys, and the server never applied them, before or after this
+change.
 
 ## Alternatives rejected
 
-- **Dropping the keys silently and writing the rest:** the client would
-  believe its metadata was stored. A plain PUT refuses reserved metadata,
-  and fan-out now does the same.
-- **Filtering with `extractMetadata`'s rule** (only `x-amz-meta-`,
-  `x-minio-meta-` and a fixed header list): it would also drop the keys
-  without a prefix that fan-out stores and returns today. Fan-out would
-  change for clients that never touched a system key.
-- **Refusing only `x-minio-internal-*`:** leaves the object-lock keys,
-  shown above to pin objects, and the other `x-amz-` keys the server
-  interprets.
-- **Applying retention through `checkPutObjectLockAllowed` per entry:**
-  that is a feature fan-out never had. Out of scope for a fix.
+- **The denylist of the first version** (refuse `x-amz-*` / `x-minio-*`,
+  keep the rest): keeps bare keys working, but every bare key is a
+  response header; see above.
+- **Dropping refused keys silently and writing the rest:** the client
+  would believe its metadata was stored. A plain PUT refuses reserved
+  metadata; fan-out now does the same.
+- **Storing `x-amz-storage-class` and the replication status from
+  `supportedHeaders`:** a plain PUT validates the storage class on its
+  own and takes the replication status only from replication. Fan-out
+  never validated them.
+- **Checking the entries against the POST policy's `$key` conditions:**
+  minio-go signs a policy with `eq $key <random>` and lists the real keys
+  only in `x-minio-fanout-list`, so every SDK fan-out would be refused.
+  The policy constrains the form; the signer's permissions now constrain
+  every entry. This is written in the doc.
+- **A smaller list limit (the 1 MiB of `maxFormFieldSize`):** about 7000
+  small entries. The per-part memory budget bounds the list as it bounds
+  every form part, without picking a new number.
 
 ## Not covered
 
-- What each `x-minio-internal-*` key other than the archive ones does when
-  planted (encryption, compression, actual size, replication, tiering) was
-  not tried one by one. The rule refuses all of them, so the fix does not
-  depend on the answer. It would only measure how bad the hole was.
-- zipindex's own decoding of a hostile archive index stays as found. It
-  goes with msgp `aursu.3`, together with the `containsReservedMetadata`
-  early return.
+- A bucket's default retention and hard quota are not applied to POST
+  uploads, fan-out or not (`PostPolicyBucketHandler` calls neither
+  `checkPutObjectLockAllowed` nor `enforceBucketQuotaHard`). That is
+  inherited from upstream and separate from this change.
+- What each `x-minio-internal-*` key does when planted was not tried one
+  by one; the allowlist refuses all of them.
+- zipindex's own decoding of a hostile archive index goes with msgp
+  `aursu.3`, together with the `containsReservedMetadata` early return.
 
 ## Tests
 
 `cmd/post-policy-fan-out_test.go`:
 
-- `TestFanOutReservedMetadataKey`: the key rule, case-insensitive, for
-  `x-minio-internal-*`, `x-minio-replication-*`, `x-amz-object-lock-*`,
-  `x-amz-server-side-encryption`, `x-amz-tagging` (refused), and
-  `x-amz-meta-*`, `x-minio-meta-*`, `Content-Type`, a bare key (allowed).
-- `TestPostPolicyFanOutReservedMetadata`, through the PostPolicy handler:
-  - the archive keys, the object-lock keys, and a list whose second entry
-    is reserved get 400 `InvalidArgument`, and none of their objects
-    exists;
-  - an entry with `X-Amz-Meta-*`, `X-Minio-Meta-*` and `Content-Language`
-    is written with all three.
+- `TestFanOutMetadata`: the allowlist, case-insensitive, with the stored
+  names, for internal, replication, object-lock, encryption,
+  storage-class and tagging keys, for `Set-Cookie`,
+  `Access-Control-Allow-Origin`, `X-Content-Type-Options`,
+  `X-Accel-Redirect`, `ETag` and a bare key (refused), and the first
+  refused key in sorted order.
+- `TestPostPolicyFanOut`, through the handler:
+  - the archive keys, the object-lock keys, response headers, a bare key,
+    and a list whose second entry is bad get 400 `InvalidArgument`, and
+    none of their objects exists;
+  - a user allowed fan-out under `allowed/` gets 403 for a list with one
+    entry outside it, and neither entry exists; a list inside it is
+    written;
+  - a list of 21 MiB gets 400 `MalformedPOSTRequest`;
+  - an entry with `X-Amz-Meta-*`, `X-Minio-Meta-*`, `Content-Type` and
+    `Content-Language` is written with all four, its `ContentType` is
+    `text/plain`, and GET returns the type and the user metadata.
 
-  On `master` it fails: all three refused cases are written, with 200.
+  On `master` it fails on every refused case, the 403, the 21 MiB list
+  and the content type.
 
 On the build server (`golang:1.27.4`, `GOTOOLCHAIN=local`): `go vet
-./cmd/`, golangci-lint v2.15.0 on `./cmd/...`, and the PostPolicy tests in
-`cmd`.
+./cmd/`, golangci-lint v2.15.0 on `./cmd/...` 0 issues, the PostPolicy
+tests in `cmd`.

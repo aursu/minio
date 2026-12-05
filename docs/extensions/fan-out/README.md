@@ -17,6 +17,9 @@ PutObjectFanOut(ctx context.Context, bucket string, fanOutContent io.Reader, fan
 
 
 
-## Metadata of a fan-out entry
+## Limits of a fan-out request
 
-The `metadata` of an entry takes user metadata (`x-amz-meta-*`, `x-minio-meta-*`) and keys without a system prefix. A key starting with `x-amz-` or `x-minio-` otherwise (for example `x-amz-object-lock-mode` or `x-minio-internal-*`) refuses the whole request with `InvalidArgument`, before any object is written. The entry fields `retention` and `retainUntil` are not applied; set retention with `PutObjectRetention` after the upload.
+- **Metadata.** The `metadata` of an entry takes user metadata (`x-amz-meta-*`, `x-minio-meta-*`) and the headers `Content-Type`, `Cache-Control`, `Content-Language`, `Content-Encoding`, `Content-Disposition` and `Expires`. Any other key refuses the whole request with `InvalidArgument`, before any object is written.
+- **Permissions.** The signer of the POST policy needs `s3:PutObjectFanOut` on the form's `key` and on the key of every entry; one key without it refuses the whole request with `AccessDenied`.
+- **Size.** One `x-minio-fanout-list` per request, of at most about 20 MiB (the memory a form field may take).
+- **Not applied:** the entry fields `retention` and `retainUntil`; set retention with `PutObjectRetention` after the upload. The conditions of the POST policy constrain the form's own fields, not the entries.
