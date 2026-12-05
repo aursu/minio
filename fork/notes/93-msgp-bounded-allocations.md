@@ -5,8 +5,8 @@ Date: 2026-12-04.
 ## What
 
 - `go.mod`: `replace github.com/tinylib/msgp => github.com/aursu/msgp
-  v1.6.5-aursu.1`, the fork of tinylib/msgp `v1.6.5` with one change
-  (aursu/msgp #1, its note 01). The `tool` line stays, so `go generate`
+  v1.6.5-aursu.2`, the fork of tinylib/msgp `v1.6.5` (aursu/msgp #1 and
+  #2, its note 01; `aursu.1` until 2026-12-04). The `tool` line stays, so `go generate`
   installs the fork's generator.
 - The 22 generated files with slices or maps are regenerated (of 37 with
   a `go:generate msgp` line). Only loops and allocation lines change: 100
@@ -87,7 +87,7 @@ legitimate message is refused, whatever its length.
 ## Cost
 
 Unchanged up to 1024 elements and 1 MiB. Above, a slice grows by
-doubling; measured in aursu/msgp with 264-byte elements: 5000 elements
+doubling; measured in aursu/msgp with 272-byte elements: 5000 elements
 +27 % (`UnmarshalMsg`) and +16 % (`DecodeMsg`), 50000 elements +28 % and
 +16 %, 2.2 times the allocations. Dense primitives pay more: 100000
 `int64` +60 % (`UnmarshalMsg`) and +42 % (`DecodeMsg`) into a new slice,
@@ -107,7 +107,7 @@ from the peers with a slice of parts. Measured (media-gw, `UnmarshalMsg`,
 | 5000 | 158 → 204 µs (+29 %) | 338 → 478 µs (+41 %) |
 | 10000 | 313 → 411 µs (+31 %) | 686 → 986 µs (+44 %) |
 
-with 1.8–2.2 times the bytes allocated. The cost is the four or five
+with 1.8–2.2 times the bytes allocated (`v1.6.5-aursu.1`). The cost is the four or five
 allocations and copies of the growth, not the loop: slicing to the new
 capacity at once instead of by one element changes nothing (54.2 against
 54.4 µs for 10000 `int64`). It can be won back in `UnmarshalMsg`, where
@@ -115,6 +115,25 @@ the message is already in memory and the bytes-left check bounds the
 claim: a slice of a base type can be made at the claimed length at once
 (at most 24 bytes per byte received). That is a change of the generator,
 for the next tag of the fork.
+
+**`v1.6.5-aursu.2` does it** (aursu/msgp #2): `UnmarshalMsg` makes a
+slice of a small base type (numbers, strings, `[]byte`, `time.Time`, …)
+at its claimed length at once, after the bytes-left check, at most
+24 bytes per byte received plus the allocator's rounding. Regenerated
+here: 17 files. Measured again (media-gw, the three `cmd` test binaries
+run interleaved on four pinned CPUs, medians of 10; `FileInfo` with
+`GOGC=400`, since its 3 MB per decode made the collector's pace dominate):
+
+| parts | `xlMetaV2Object`: master / aursu.1 / aursu.2 | `FileInfo`: master / aursu.1 / aursu.2 |
+|---|---|---|
+| 1000 | 33.7 / 34.0 / 32.3 µs | 69.6 / 74.6 / 72.1 µs |
+| 1025 | 34.6 / 41.4 / 33.5 µs | 71.6 / 92.6 / 84.8 µs |
+| 5000 | 160 / 217 / 160 µs | 335 / 523 / 435 µs |
+| 10000 | 325 / 435 / 311 µs | 672 / 1008 / 888 µs |
+
+xl.meta decodes as on `master` again. `FileInfo` keeps part of the cost:
+its `Parts` is a slice of structs, which grows by doubling; its slices
+of base types no longer do.
 
 ## Alternatives rejected (decided with Alexander, 2026-12-03/04)
 

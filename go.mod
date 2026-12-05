@@ -291,4 +291,4 @@ replace github.com/minio/console => github.com/aursu/console v1.7.7-0.2026120223
 
 replace github.com/minio/mc => github.com/aursu/mc v0.0.0-20261201135256-80b0637a726c
 
-replace github.com/tinylib/msgp => github.com/aursu/msgp v1.6.5-aursu.1
+replace github.com/tinylib/msgp => github.com/aursu/msgp v1.6.5-aursu.2

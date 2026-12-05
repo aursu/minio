@@ -2062,7 +2062,7 @@ func (z *ResyncTargetsInfo) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Targets")
 				return
 			}
-			if cap(z.Targets) >= int(zb0002) {
+			if uint64(cap(z.Targets)) >= uint64(zb0002) {
 				z.Targets = (z.Targets)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Targets = make([]ResyncTarget, 1024)
@@ -2166,7 +2166,7 @@ func (z *ResyncTargetsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Targets")
 				return
 			}
-			if cap(z.Targets) >= int(zb0002) {
+			if uint64(cap(z.Targets)) >= uint64(zb0002) {
 				z.Targets = (z.Targets)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Targets = make([]ResyncTarget, 1024)

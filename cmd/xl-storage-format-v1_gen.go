@@ -274,7 +274,7 @@ func (z *ErasureInfo) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Distribution")
 				return
 			}
-			if cap(z.Distribution) >= int(zb0002) {
+			if uint64(cap(z.Distribution)) >= uint64(zb0002) {
 				z.Distribution = (z.Distribution)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Distribution = make([]int, 1024)
@@ -305,7 +305,7 @@ func (z *ErasureInfo) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Checksums")
 				return
 			}
-			if cap(z.Checksums) >= int(zb0003) {
+			if uint64(cap(z.Checksums)) >= uint64(zb0003) {
 				z.Checksums = (z.Checksums)[:zb0003]
 			} else if zb0003 > 1024 {
 				z.Checksums = make([]ChecksumInfo, 1024)
@@ -527,24 +527,12 @@ func (z *ErasureInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Distribution")
 				return
 			}
-			if cap(z.Distribution) >= int(zb0002) {
+			if uint64(cap(z.Distribution)) >= uint64(zb0002) {
 				z.Distribution = (z.Distribution)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.Distribution = make([]int, 1024)
 			} else {
 				z.Distribution = make([]int, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.Distribution) {
-					if za0001 == cap(z.Distribution) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.Distribution = append(make([]int, 0, 2*za0001), z.Distribution...)
-						} else {
-							z.Distribution = append(make([]int, 0, zb0002), z.Distribution...)
-						}
-					}
-					z.Distribution = (z.Distribution)[:za0001+1]
-				}
+			for za0001 := range z.Distribution {
 				z.Distribution[za0001], bts, err = msgp.ReadIntBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Distribution", za0001)
@@ -562,7 +550,7 @@ func (z *ErasureInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Checksums")
 				return
 			}
-			if cap(z.Checksums) >= int(zb0003) {
+			if uint64(cap(z.Checksums)) >= uint64(zb0003) {
 				z.Checksums = (z.Checksums)[:zb0003]
 			} else if zb0003 > 1024 {
 				z.Checksums = make([]ChecksumInfo, 1024)
@@ -1521,7 +1509,7 @@ func (z *xlMetaV1Object) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Parts")
 				return
 			}
-			if cap(z.Parts) >= int(zb0004) {
+			if uint64(cap(z.Parts)) >= uint64(zb0004) {
 				z.Parts = (z.Parts)[:zb0004]
 			} else if zb0004 > 1024 {
 				z.Parts = make([]ObjectPartInfo, 1024)
@@ -1863,7 +1851,7 @@ func (z *xlMetaV1Object) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Parts")
 				return
 			}
-			if cap(z.Parts) >= int(zb0004) {
+			if uint64(cap(z.Parts)) >= uint64(zb0004) {
 				z.Parts = (z.Parts)[:zb0004]
 			} else if zb0004 > 1024 {
 				z.Parts = make([]ObjectPartInfo, 1024)

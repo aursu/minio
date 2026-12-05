@@ -861,7 +861,7 @@ func (z *xlMetaV2Object) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "ErasureDist")
 				return
 			}
-			if cap(z.ErasureDist) >= int(zb0003) {
+			if uint64(cap(z.ErasureDist)) >= uint64(zb0003) {
 				z.ErasureDist = (z.ErasureDist)[:zb0003]
 			} else if zb0003 > 1024 {
 				z.ErasureDist = make([]uint8, 1024)
@@ -902,7 +902,7 @@ func (z *xlMetaV2Object) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "PartNumbers")
 				return
 			}
-			if cap(z.PartNumbers) >= int(zb0005) {
+			if uint64(cap(z.PartNumbers)) >= uint64(zb0005) {
 				z.PartNumbers = (z.PartNumbers)[:zb0005]
 			} else if zb0005 > 1024 {
 				z.PartNumbers = make([]int, 1024)
@@ -941,7 +941,7 @@ func (z *xlMetaV2Object) DecodeMsg(dc *msgp.Reader) (err error) {
 					err = msgp.WrapError(err, "PartETags")
 					return
 				}
-				if z.PartETags != nil && cap(z.PartETags) >= int(zb0006) {
+				if z.PartETags != nil && uint64(cap(z.PartETags)) >= uint64(zb0006) {
 					z.PartETags = (z.PartETags)[:zb0006]
 				} else if zb0006 > 1024 {
 					z.PartETags = make([]string, 1024)
@@ -973,7 +973,7 @@ func (z *xlMetaV2Object) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "PartSizes")
 				return
 			}
-			if cap(z.PartSizes) >= int(zb0007) {
+			if uint64(cap(z.PartSizes)) >= uint64(zb0007) {
 				z.PartSizes = (z.PartSizes)[:zb0007]
 			} else if zb0007 > 1024 {
 				z.PartSizes = make([]int64, 1024)
@@ -1012,7 +1012,7 @@ func (z *xlMetaV2Object) DecodeMsg(dc *msgp.Reader) (err error) {
 					err = msgp.WrapError(err, "PartActualSizes")
 					return
 				}
-				if z.PartActualSizes != nil && cap(z.PartActualSizes) >= int(zb0008) {
+				if z.PartActualSizes != nil && uint64(cap(z.PartActualSizes)) >= uint64(zb0008) {
 					z.PartActualSizes = (z.PartActualSizes)[:zb0008]
 				} else if zb0008 > 1024 {
 					z.PartActualSizes = make([]int64, 1024)
@@ -1044,7 +1044,7 @@ func (z *xlMetaV2Object) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "PartIndices")
 				return
 			}
-			if cap(z.PartIndices) >= int(zb0009) {
+			if uint64(cap(z.PartIndices)) >= uint64(zb0009) {
 				z.PartIndices = (z.PartIndices)[:zb0009]
 			} else if zb0009 > 1024 {
 				z.PartIndices = make([][]byte, 1024)
@@ -1672,24 +1672,12 @@ func (z *xlMetaV2Object) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "ErasureDist")
 				return
 			}
-			if cap(z.ErasureDist) >= int(zb0003) {
+			if uint64(cap(z.ErasureDist)) >= uint64(zb0003) {
 				z.ErasureDist = (z.ErasureDist)[:zb0003]
-			} else if zb0003 > 1024 {
-				z.ErasureDist = make([]uint8, 1024)
 			} else {
 				z.ErasureDist = make([]uint8, zb0003)
 			}
-			for za0003 := 0; uint32(za0003) < zb0003; za0003++ {
-				if za0003 == len(z.ErasureDist) {
-					if za0003 == cap(z.ErasureDist) {
-						if uint64(zb0003) > 2*uint64(za0003) {
-							z.ErasureDist = append(make([]uint8, 0, 2*za0003), z.ErasureDist...)
-						} else {
-							z.ErasureDist = append(make([]uint8, 0, zb0003), z.ErasureDist...)
-						}
-					}
-					z.ErasureDist = (z.ErasureDist)[:za0003+1]
-				}
+			for za0003 := range z.ErasureDist {
 				z.ErasureDist[za0003], bts, err = msgp.ReadUint8Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "ErasureDist", za0003)
@@ -1717,24 +1705,12 @@ func (z *xlMetaV2Object) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "PartNumbers")
 				return
 			}
-			if cap(z.PartNumbers) >= int(zb0005) {
+			if uint64(cap(z.PartNumbers)) >= uint64(zb0005) {
 				z.PartNumbers = (z.PartNumbers)[:zb0005]
-			} else if zb0005 > 1024 {
-				z.PartNumbers = make([]int, 1024)
 			} else {
 				z.PartNumbers = make([]int, zb0005)
 			}
-			for za0004 := 0; uint32(za0004) < zb0005; za0004++ {
-				if za0004 == len(z.PartNumbers) {
-					if za0004 == cap(z.PartNumbers) {
-						if uint64(zb0005) > 2*uint64(za0004) {
-							z.PartNumbers = append(make([]int, 0, 2*za0004), z.PartNumbers...)
-						} else {
-							z.PartNumbers = append(make([]int, 0, zb0005), z.PartNumbers...)
-						}
-					}
-					z.PartNumbers = (z.PartNumbers)[:za0004+1]
-				}
+			for za0004 := range z.PartNumbers {
 				z.PartNumbers[za0004], bts, err = msgp.ReadIntBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "PartNumbers", za0004)
@@ -1756,24 +1732,12 @@ func (z *xlMetaV2Object) UnmarshalMsg(bts []byte) (o []byte, err error) {
 					err = msgp.WrapError(msgp.ErrShortBytes, "PartETags")
 					return
 				}
-				if z.PartETags != nil && cap(z.PartETags) >= int(zb0006) {
+				if z.PartETags != nil && uint64(cap(z.PartETags)) >= uint64(zb0006) {
 					z.PartETags = (z.PartETags)[:zb0006]
-				} else if zb0006 > 1024 {
-					z.PartETags = make([]string, 1024)
 				} else {
 					z.PartETags = make([]string, zb0006)
 				}
-				for za0005 := 0; uint32(za0005) < zb0006; za0005++ {
-					if za0005 == len(z.PartETags) {
-						if za0005 == cap(z.PartETags) {
-							if uint64(zb0006) > 2*uint64(za0005) {
-								z.PartETags = append(make([]string, 0, 2*za0005), z.PartETags...)
-							} else {
-								z.PartETags = append(make([]string, 0, zb0006), z.PartETags...)
-							}
-						}
-						z.PartETags = (z.PartETags)[:za0005+1]
-					}
+				for za0005 := range z.PartETags {
 					z.PartETags[za0005], bts, err = msgp.ReadStringBytes(bts)
 					if err != nil {
 						err = msgp.WrapError(err, "PartETags", za0005)
@@ -1792,24 +1756,12 @@ func (z *xlMetaV2Object) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "PartSizes")
 				return
 			}
-			if cap(z.PartSizes) >= int(zb0007) {
+			if uint64(cap(z.PartSizes)) >= uint64(zb0007) {
 				z.PartSizes = (z.PartSizes)[:zb0007]
-			} else if zb0007 > 1024 {
-				z.PartSizes = make([]int64, 1024)
 			} else {
 				z.PartSizes = make([]int64, zb0007)
 			}
-			for za0006 := 0; uint32(za0006) < zb0007; za0006++ {
-				if za0006 == len(z.PartSizes) {
-					if za0006 == cap(z.PartSizes) {
-						if uint64(zb0007) > 2*uint64(za0006) {
-							z.PartSizes = append(make([]int64, 0, 2*za0006), z.PartSizes...)
-						} else {
-							z.PartSizes = append(make([]int64, 0, zb0007), z.PartSizes...)
-						}
-					}
-					z.PartSizes = (z.PartSizes)[:za0006+1]
-				}
+			for za0006 := range z.PartSizes {
 				z.PartSizes[za0006], bts, err = msgp.ReadInt64Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "PartSizes", za0006)
@@ -1831,24 +1783,12 @@ func (z *xlMetaV2Object) UnmarshalMsg(bts []byte) (o []byte, err error) {
 					err = msgp.WrapError(msgp.ErrShortBytes, "PartActualSizes")
 					return
 				}
-				if z.PartActualSizes != nil && cap(z.PartActualSizes) >= int(zb0008) {
+				if z.PartActualSizes != nil && uint64(cap(z.PartActualSizes)) >= uint64(zb0008) {
 					z.PartActualSizes = (z.PartActualSizes)[:zb0008]
-				} else if zb0008 > 1024 {
-					z.PartActualSizes = make([]int64, 1024)
 				} else {
 					z.PartActualSizes = make([]int64, zb0008)
 				}
-				for za0007 := 0; uint32(za0007) < zb0008; za0007++ {
-					if za0007 == len(z.PartActualSizes) {
-						if za0007 == cap(z.PartActualSizes) {
-							if uint64(zb0008) > 2*uint64(za0007) {
-								z.PartActualSizes = append(make([]int64, 0, 2*za0007), z.PartActualSizes...)
-							} else {
-								z.PartActualSizes = append(make([]int64, 0, zb0008), z.PartActualSizes...)
-							}
-						}
-						z.PartActualSizes = (z.PartActualSizes)[:za0007+1]
-					}
+				for za0007 := range z.PartActualSizes {
 					z.PartActualSizes[za0007], bts, err = msgp.ReadInt64Bytes(bts)
 					if err != nil {
 						err = msgp.WrapError(err, "PartActualSizes", za0007)
@@ -1867,24 +1807,12 @@ func (z *xlMetaV2Object) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "PartIndices")
 				return
 			}
-			if cap(z.PartIndices) >= int(zb0009) {
+			if uint64(cap(z.PartIndices)) >= uint64(zb0009) {
 				z.PartIndices = (z.PartIndices)[:zb0009]
-			} else if zb0009 > 1024 {
-				z.PartIndices = make([][]byte, 1024)
 			} else {
 				z.PartIndices = make([][]byte, zb0009)
 			}
-			for za0008 := 0; uint32(za0008) < zb0009; za0008++ {
-				if za0008 == len(z.PartIndices) {
-					if za0008 == cap(z.PartIndices) {
-						if uint64(zb0009) > 2*uint64(za0008) {
-							z.PartIndices = append(make([][]byte, 0, 2*za0008), z.PartIndices...)
-						} else {
-							z.PartIndices = append(make([][]byte, 0, zb0009), z.PartIndices...)
-						}
-					}
-					z.PartIndices = (z.PartIndices)[:za0008+1]
-				}
+			for za0008 := range z.PartIndices {
 				z.PartIndices[za0008], bts, err = msgp.ReadBytesBytes(bts, z.PartIndices[za0008])
 				if err != nil {
 					err = msgp.WrapError(err, "PartIndices", za0008)

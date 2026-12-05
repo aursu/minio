@@ -169,7 +169,7 @@ func (z *CompleteMultipartUpload) UnmarshalMsg(bts []byte) (o []byte, err error)
 				err = msgp.WrapError(msgp.ErrShortBytes, "Parts")
 				return
 			}
-			if cap(z.Parts) >= int(zb0002) {
+			if uint64(cap(z.Parts)) >= uint64(zb0002) {
 				z.Parts = (z.Parts)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Parts = make([]CompletePart, 1024)
@@ -532,7 +532,7 @@ func (z *ListMultipartsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Uploads")
 				return
 			}
-			if cap(z.Uploads) >= int(zb0002) {
+			if uint64(cap(z.Uploads)) >= uint64(zb0002) {
 				z.Uploads = (z.Uploads)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Uploads = make([]MultipartInfo, 1024)
@@ -579,24 +579,12 @@ func (z *ListMultipartsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "CommonPrefixes")
 				return
 			}
-			if cap(z.CommonPrefixes) >= int(zb0003) {
+			if uint64(cap(z.CommonPrefixes)) >= uint64(zb0003) {
 				z.CommonPrefixes = (z.CommonPrefixes)[:zb0003]
-			} else if zb0003 > 1024 {
-				z.CommonPrefixes = make([]string, 1024)
 			} else {
 				z.CommonPrefixes = make([]string, zb0003)
 			}
-			for za0002 := 0; uint32(za0002) < zb0003; za0002++ {
-				if za0002 == len(z.CommonPrefixes) {
-					if za0002 == cap(z.CommonPrefixes) {
-						if uint64(zb0003) > 2*uint64(za0002) {
-							z.CommonPrefixes = append(make([]string, 0, 2*za0002), z.CommonPrefixes...)
-						} else {
-							z.CommonPrefixes = append(make([]string, 0, zb0003), z.CommonPrefixes...)
-						}
-					}
-					z.CommonPrefixes = (z.CommonPrefixes)[:za0002+1]
-				}
+			for za0002 := range z.CommonPrefixes {
 				z.CommonPrefixes[za0002], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "CommonPrefixes", za0002)
@@ -714,7 +702,7 @@ func (z *ListObjectVersionsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) 
 				err = msgp.WrapError(msgp.ErrShortBytes, "Objects")
 				return
 			}
-			if cap(z.Objects) >= int(zb0002) {
+			if uint64(cap(z.Objects)) >= uint64(zb0002) {
 				z.Objects = (z.Objects)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Objects = make([]ObjectInfo, 1024)
@@ -749,24 +737,12 @@ func (z *ListObjectVersionsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) 
 				err = msgp.WrapError(msgp.ErrShortBytes, "Prefixes")
 				return
 			}
-			if cap(z.Prefixes) >= int(zb0003) {
+			if uint64(cap(z.Prefixes)) >= uint64(zb0003) {
 				z.Prefixes = (z.Prefixes)[:zb0003]
-			} else if zb0003 > 1024 {
-				z.Prefixes = make([]string, 1024)
 			} else {
 				z.Prefixes = make([]string, zb0003)
 			}
-			for za0002 := 0; uint32(za0002) < zb0003; za0002++ {
-				if za0002 == len(z.Prefixes) {
-					if za0002 == cap(z.Prefixes) {
-						if uint64(zb0003) > 2*uint64(za0002) {
-							z.Prefixes = append(make([]string, 0, 2*za0002), z.Prefixes...)
-						} else {
-							z.Prefixes = append(make([]string, 0, zb0003), z.Prefixes...)
-						}
-					}
-					z.Prefixes = (z.Prefixes)[:za0002+1]
-				}
+			for za0002 := range z.Prefixes {
 				z.Prefixes[za0002], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Prefixes", za0002)
@@ -868,7 +844,7 @@ func (z *ListObjectsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Objects")
 				return
 			}
-			if cap(z.Objects) >= int(zb0002) {
+			if uint64(cap(z.Objects)) >= uint64(zb0002) {
 				z.Objects = (z.Objects)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Objects = make([]ObjectInfo, 1024)
@@ -903,24 +879,12 @@ func (z *ListObjectsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Prefixes")
 				return
 			}
-			if cap(z.Prefixes) >= int(zb0003) {
+			if uint64(cap(z.Prefixes)) >= uint64(zb0003) {
 				z.Prefixes = (z.Prefixes)[:zb0003]
-			} else if zb0003 > 1024 {
-				z.Prefixes = make([]string, 1024)
 			} else {
 				z.Prefixes = make([]string, zb0003)
 			}
-			for za0002 := 0; uint32(za0002) < zb0003; za0002++ {
-				if za0002 == len(z.Prefixes) {
-					if za0002 == cap(z.Prefixes) {
-						if uint64(zb0003) > 2*uint64(za0002) {
-							z.Prefixes = append(make([]string, 0, 2*za0002), z.Prefixes...)
-						} else {
-							z.Prefixes = append(make([]string, 0, zb0003), z.Prefixes...)
-						}
-					}
-					z.Prefixes = (z.Prefixes)[:za0002+1]
-				}
+			for za0002 := range z.Prefixes {
 				z.Prefixes[za0002], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Prefixes", za0002)
@@ -1031,7 +995,7 @@ func (z *ListObjectsV2Info) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Objects")
 				return
 			}
-			if cap(z.Objects) >= int(zb0002) {
+			if uint64(cap(z.Objects)) >= uint64(zb0002) {
 				z.Objects = (z.Objects)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Objects = make([]ObjectInfo, 1024)
@@ -1066,24 +1030,12 @@ func (z *ListObjectsV2Info) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Prefixes")
 				return
 			}
-			if cap(z.Prefixes) >= int(zb0003) {
+			if uint64(cap(z.Prefixes)) >= uint64(zb0003) {
 				z.Prefixes = (z.Prefixes)[:zb0003]
-			} else if zb0003 > 1024 {
-				z.Prefixes = make([]string, 1024)
 			} else {
 				z.Prefixes = make([]string, zb0003)
 			}
-			for za0002 := 0; uint32(za0002) < zb0003; za0002++ {
-				if za0002 == len(z.Prefixes) {
-					if za0002 == cap(z.Prefixes) {
-						if uint64(zb0003) > 2*uint64(za0002) {
-							z.Prefixes = append(make([]string, 0, 2*za0002), z.Prefixes...)
-						} else {
-							z.Prefixes = append(make([]string, 0, zb0003), z.Prefixes...)
-						}
-					}
-					z.Prefixes = (z.Prefixes)[:za0002+1]
-				}
+			for za0002 := range z.Prefixes {
 				z.Prefixes[za0002], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Prefixes", za0002)
@@ -1246,7 +1198,7 @@ func (z *ListPartsInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Parts")
 				return
 			}
-			if cap(z.Parts) >= int(zb0002) {
+			if uint64(cap(z.Parts)) >= uint64(zb0002) {
 				z.Parts = (z.Parts)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Parts = make([]PartInfo, 1024)
@@ -1880,7 +1832,7 @@ func (z *ObjectInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Parts")
 				return
 			}
-			if cap(z.Parts) >= int(zb0003) {
+			if uint64(cap(z.Parts)) >= uint64(zb0003) {
 				z.Parts = (z.Parts)[:zb0003]
 			} else if zb0003 > 1024 {
 				z.Parts = make([]ObjectPartInfo, 1024)

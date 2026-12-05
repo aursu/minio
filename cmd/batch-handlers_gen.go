@@ -14,7 +14,7 @@ func (z *BatchJobPrefix) DecodeMsg(dc *msgp.Reader) (err error) {
 		err = msgp.WrapError(err)
 		return
 	}
-	if cap((*z)) >= int(zb0002) {
+	if uint64(cap((*z))) >= uint64(zb0002) {
 		(*z) = (*z)[:zb0002]
 	} else if zb0002 > 1024 {
 		(*z) = make(BatchJobPrefix, 1024)
@@ -80,24 +80,12 @@ func (z *BatchJobPrefix) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(msgp.ErrShortBytes)
 		return
 	}
-	if cap((*z)) >= int(zb0002) {
+	if uint64(cap((*z))) >= uint64(zb0002) {
 		(*z) = (*z)[:zb0002]
-	} else if zb0002 > 1024 {
-		(*z) = make(BatchJobPrefix, 1024)
 	} else {
 		(*z) = make(BatchJobPrefix, zb0002)
 	}
-	for zb0001 := 0; uint32(zb0001) < zb0002; zb0001++ {
-		if zb0001 == len((*z)) {
-			if zb0001 == cap((*z)) {
-				if uint64(zb0002) > 2*uint64(zb0001) {
-					(*z) = append(make(BatchJobPrefix, 0, 2*zb0001), (*z)...)
-				} else {
-					(*z) = append(make(BatchJobPrefix, 0, zb0002), (*z)...)
-				}
-			}
-			(*z) = (*z)[:zb0001+1]
-		}
+	for zb0001 := range *z {
 		(*z)[zb0001], bts, err = msgp.ReadStringBytes(bts)
 		if err != nil {
 			err = msgp.WrapError(err, zb0001)

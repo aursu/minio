@@ -73,7 +73,7 @@ func (z *PoolDecommissionInfo) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "QueuedBuckets")
 				return
 			}
-			if cap(z.QueuedBuckets) >= int(zb0002) {
+			if uint64(cap(z.QueuedBuckets)) >= uint64(zb0002) {
 				z.QueuedBuckets = (z.QueuedBuckets)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.QueuedBuckets = make([]string, 1024)
@@ -104,7 +104,7 @@ func (z *PoolDecommissionInfo) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "DecommissionedBuckets")
 				return
 			}
-			if cap(z.DecommissionedBuckets) >= int(zb0003) {
+			if uint64(cap(z.DecommissionedBuckets)) >= uint64(zb0003) {
 				z.DecommissionedBuckets = (z.DecommissionedBuckets)[:zb0003]
 			} else if zb0003 > 1024 {
 				z.DecommissionedBuckets = make([]string, 1024)
@@ -493,24 +493,12 @@ func (z *PoolDecommissionInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "QueuedBuckets")
 				return
 			}
-			if cap(z.QueuedBuckets) >= int(zb0002) {
+			if uint64(cap(z.QueuedBuckets)) >= uint64(zb0002) {
 				z.QueuedBuckets = (z.QueuedBuckets)[:zb0002]
-			} else if zb0002 > 1024 {
-				z.QueuedBuckets = make([]string, 1024)
 			} else {
 				z.QueuedBuckets = make([]string, zb0002)
 			}
-			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
-				if za0001 == len(z.QueuedBuckets) {
-					if za0001 == cap(z.QueuedBuckets) {
-						if uint64(zb0002) > 2*uint64(za0001) {
-							z.QueuedBuckets = append(make([]string, 0, 2*za0001), z.QueuedBuckets...)
-						} else {
-							z.QueuedBuckets = append(make([]string, 0, zb0002), z.QueuedBuckets...)
-						}
-					}
-					z.QueuedBuckets = (z.QueuedBuckets)[:za0001+1]
-				}
+			for za0001 := range z.QueuedBuckets {
 				z.QueuedBuckets[za0001], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "QueuedBuckets", za0001)
@@ -528,24 +516,12 @@ func (z *PoolDecommissionInfo) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "DecommissionedBuckets")
 				return
 			}
-			if cap(z.DecommissionedBuckets) >= int(zb0003) {
+			if uint64(cap(z.DecommissionedBuckets)) >= uint64(zb0003) {
 				z.DecommissionedBuckets = (z.DecommissionedBuckets)[:zb0003]
-			} else if zb0003 > 1024 {
-				z.DecommissionedBuckets = make([]string, 1024)
 			} else {
 				z.DecommissionedBuckets = make([]string, zb0003)
 			}
-			for za0002 := 0; uint32(za0002) < zb0003; za0002++ {
-				if za0002 == len(z.DecommissionedBuckets) {
-					if za0002 == cap(z.DecommissionedBuckets) {
-						if uint64(zb0003) > 2*uint64(za0002) {
-							z.DecommissionedBuckets = append(make([]string, 0, 2*za0002), z.DecommissionedBuckets...)
-						} else {
-							z.DecommissionedBuckets = append(make([]string, 0, zb0003), z.DecommissionedBuckets...)
-						}
-					}
-					z.DecommissionedBuckets = (z.DecommissionedBuckets)[:za0002+1]
-				}
+			for za0002 := range z.DecommissionedBuckets {
 				z.DecommissionedBuckets[za0002], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "DecommissionedBuckets", za0002)
@@ -975,7 +951,7 @@ func (z *poolMeta) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Pools")
 				return
 			}
-			if cap(z.Pools) >= int(zb0002) {
+			if uint64(cap(z.Pools)) >= uint64(zb0002) {
 				z.Pools = (z.Pools)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Pools = make([]PoolStatus, 1024)
@@ -1098,7 +1074,7 @@ func (z *poolMeta) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Pools")
 				return
 			}
-			if cap(z.Pools) >= int(zb0002) {
+			if uint64(cap(z.Pools)) >= uint64(zb0002) {
 				z.Pools = (z.Pools)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Pools = make([]PoolStatus, 1024)

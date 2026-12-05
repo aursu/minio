@@ -1443,7 +1443,7 @@ func (z *BatchReplicateFilter) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Tags")
 				return
 			}
-			if cap(z.Tags) >= int(zb0002) {
+			if uint64(cap(z.Tags)) >= uint64(zb0002) {
 				z.Tags = (z.Tags)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Tags = make([]BatchJobKV, 1024)
@@ -1474,7 +1474,7 @@ func (z *BatchReplicateFilter) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Metadata")
 				return
 			}
-			if cap(z.Metadata) >= int(zb0003) {
+			if uint64(cap(z.Metadata)) >= uint64(zb0003) {
 				z.Metadata = (z.Metadata)[:zb0003]
 			} else if zb0003 > 1024 {
 				z.Metadata = make([]BatchJobKV, 1024)
@@ -1689,7 +1689,7 @@ func (z *BatchReplicateFilter) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Tags")
 				return
 			}
-			if cap(z.Tags) >= int(zb0002) {
+			if uint64(cap(z.Tags)) >= uint64(zb0002) {
 				z.Tags = (z.Tags)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Tags = make([]BatchJobKV, 1024)
@@ -1724,7 +1724,7 @@ func (z *BatchReplicateFilter) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Metadata")
 				return
 			}
-			if cap(z.Metadata) >= int(zb0003) {
+			if uint64(cap(z.Metadata)) >= uint64(zb0003) {
 				z.Metadata = (z.Metadata)[:zb0003]
 			} else if zb0003 > 1024 {
 				z.Metadata = make([]BatchJobKV, 1024)

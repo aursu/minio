@@ -1124,7 +1124,7 @@ func (z *BucketStats) DecodeMsg(dc *msgp.Reader) (err error) {
 						err = msgp.WrapError(err, "QueueStats", "Nodes")
 						return
 					}
-					if cap(z.QueueStats.Nodes) >= int(zb0003) {
+					if uint64(cap(z.QueueStats.Nodes)) >= uint64(zb0003) {
 						z.QueueStats.Nodes = (z.QueueStats.Nodes)[:zb0003]
 					} else if zb0003 > 1024 {
 						z.QueueStats.Nodes = make([]ReplQNodeStats, 1024)
@@ -1344,7 +1344,7 @@ func (z *BucketStats) UnmarshalMsg(bts []byte) (o []byte, err error) {
 						err = msgp.WrapError(msgp.ErrShortBytes, "QueueStats", "Nodes")
 						return
 					}
-					if cap(z.QueueStats.Nodes) >= int(zb0003) {
+					if uint64(cap(z.QueueStats.Nodes)) >= uint64(zb0003) {
 						z.QueueStats.Nodes = (z.QueueStats.Nodes)[:zb0003]
 					} else if zb0003 > 1024 {
 						z.QueueStats.Nodes = make([]ReplQNodeStats, 1024)
@@ -2297,7 +2297,7 @@ func (z *ReplicationQueueStats) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Nodes")
 				return
 			}
-			if cap(z.Nodes) >= int(zb0002) {
+			if uint64(cap(z.Nodes)) >= uint64(zb0002) {
 				z.Nodes = (z.Nodes)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Nodes = make([]ReplQNodeStats, 1024)
@@ -2420,7 +2420,7 @@ func (z *ReplicationQueueStats) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(msgp.ErrShortBytes, "Nodes")
 				return
 			}
-			if cap(z.Nodes) >= int(zb0002) {
+			if uint64(cap(z.Nodes)) >= uint64(zb0002) {
 				z.Nodes = (z.Nodes)[:zb0002]
 			} else if zb0002 > 1024 {
 				z.Nodes = make([]ReplQNodeStats, 1024)
