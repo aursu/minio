@@ -21,7 +21,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/tinylib/msgp/msgp"
 )
 
@@ -40,6 +42,18 @@ func TestMsgpHandDecoderClaims(t *testing.T) {
 	// The indexed header: header and meta versions, then the count.
 	indexed := msgp.AppendInt(msgp.AppendUint8(msgp.AppendUint8(nil, xlHeaderVersion), xlMetaVersion), claimElements)
 
+	// The same counts over 1 MiB that does not decode (0xc1 is never used
+	// in msgpack): the length checks pass, the first version fails
+	// (fork/notes/100-xlmeta-versions-growth.md).
+	junk := bytes.Repeat([]byte{0xc1}, 1<<20)
+	legacyJunk := append(bytes.Clone(legacy), junk...)
+	indexedJunk := append(msgp.AppendInt(msgp.AppendUint8(msgp.AppendUint8(nil, xlHeaderVersion), xlMetaVersion), len(junk)/4), junk...)
+
+	// Real versions of the smallest kind fill half of the buffer, junk the
+	// rest: the count, a version per four bytes, is not reserved for.
+	half := append(appendIndexedV1(nil, len(junk)/2/xlIndexedVersionMin), junk[:len(junk)/2]...)
+	indexedHalf := append(msgp.AppendInt(msgp.AppendUint8(msgp.AppendUint8(nil, 1), xlMetaVersion), len(half)/4), half...)
+
 	inline := func() xlMetaInlineData { return xlMetaInlineData(map32([]byte{xlMetaInlineDataVer})) }
 
 	cases := []struct {
@@ -48,6 +62,9 @@ func TestMsgpHandDecoderClaims(t *testing.T) {
 	}{
 		{"xl.meta, legacy, Versions", func() error { var x xlMetaV2; return x.loadLegacy(legacy) }},
 		{"xl.meta, indexed, the version count", func() error { var x xlMetaV2; return x.loadIndexed(indexed, nil) }},
+		{"xl.meta, legacy, Versions over junk", func() error { var x xlMetaV2; return x.loadLegacy(legacyJunk) }},
+		{"xl.meta, indexed, the version count over junk", func() error { var x xlMetaV2; return x.loadIndexed(indexedJunk, nil) }},
+		{"xl.meta, indexed, smallest versions then junk", func() error { var x xlMetaV2; return x.loadIndexed(indexedHalf, nil) }},
 		{"inline data, list", func() error { _, err := inline().list(); return err }},
 		{"inline data, repair", func() error { x := inline(); x.repair(); return nil }},
 		{"inline data, replace", func() error { x := inline(); x.replace("k", []byte("v")); return nil }},
@@ -67,5 +84,94 @@ func TestMsgpHandDecoderClaims(t *testing.T) {
 	}
 	if _, _, _, _, err := decodeXLHeaders(indexed); err == nil {
 		t.Error("decodeXLHeaders took 2^20 versions in 0 bytes")
+	}
+}
+
+// appendIndexedV1 appends n indexed versions of the smallest kind,
+// xlIndexedVersionMin bytes each: a header of version 1 and empty metadata.
+func appendIndexedV1(b []byte, n int) []byte {
+	var hdr []byte
+	for i := range n {
+		hdr = msgp.AppendArrayHeader(hdr[:0], 4)
+		hdr = msgp.AppendBytes(hdr, make([]byte, 16))
+		hdr = msgp.AppendInt64(hdr, int64(i%100))
+		hdr = msgp.AppendUint8(hdr, uint8(DeleteType))
+		hdr = msgp.AppendUint8(hdr, 0)
+		b = msgp.AppendBytes(msgp.AppendBytes(b, hdr), nil)
+	}
+	return b
+}
+
+// The versions xl.meta declares are reserved up to what its bytes hold,
+// and grow once past that: both formats load all of them in order, into a
+// new xlMetaV2 and into one that holds fewer. Empty legacy versions, one
+// byte each, take the growth; indexed versions of the smallest kind fit
+// the reserve.
+func TestXLMetaVersionsGrowth(t *testing.T) {
+	const n = 3000
+	versions := make([]xlMetaV2Version, n)
+	for i := range versions {
+		versions[i] = xlMetaV2Version{
+			Type:             DeleteType,
+			DeleteMarker:     &xlMetaV2DeleteMarker{VersionID: uuid.New(), ModTime: time.Unix(0, int64(n-i)).UnixNano()},
+			WrittenByVersion: globalVersionUnix,
+		}
+	}
+
+	var src xlMetaV2
+	src.versions = make([]xlMetaV2ShallowVersion, 0, n)
+	legacy := msgp.AppendArrayHeader(msgp.AppendString(msgp.AppendMapHeader([]byte("XL2 1   "), 1), "Versions"), n)
+	for i := range versions {
+		meta, err := versions[i].MarshalMsg(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy = append(legacy, meta...)
+		src.versions = append(src.versions, xlMetaV2ShallowVersion{header: versions[i].header(), meta: meta})
+	}
+	src.metaV = xlMetaVersion
+	indexed, err := src.AppendTo(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	empty := msgp.AppendArrayHeader(msgp.AppendString(msgp.AppendMapHeader([]byte("XL2 1   "), 1), "Versions"), n)
+	empty = append(empty, bytes.Repeat([]byte{0x80}, n)...)
+	for _, have := range []int{0, 10} {
+		x := xlMetaV2{versions: make([]xlMetaV2ShallowVersion, have)}
+		if err := x.Load(empty); err != nil || len(x.versions) != n {
+			t.Fatalf("legacy, empty versions, %d held: %d versions, error %v; want %d", have, len(x.versions), err, n)
+		}
+	}
+
+	small := appendIndexedV1(msgp.AppendInt(msgp.AppendUint8(msgp.AppendUint8(nil, 1), xlMetaVersion), n), n)
+	if per := (len(small) - 5) / n; per != xlIndexedVersionMin {
+		t.Fatalf("the smallest indexed version takes %d bytes, want %d", per, xlIndexedVersionMin)
+	}
+	for _, have := range []int{0, 10} {
+		x := xlMetaV2{versions: make([]xlMetaV2ShallowVersion, have)}
+		if err := x.loadIndexed(small, nil); err != nil || len(x.versions) != n {
+			t.Fatalf("indexed, smallest versions, %d held: %d versions, error %v; want %d", have, len(x.versions), err, n)
+		}
+	}
+
+	for _, f := range []struct {
+		name string
+		buf  []byte
+	}{{"legacy", legacy}, {"indexed", indexed}} {
+		for _, have := range []int{0, 10} {
+			x := xlMetaV2{versions: make([]xlMetaV2ShallowVersion, have)}
+			if err := x.Load(f.buf); err != nil {
+				t.Fatalf("%s, %d held: %v", f.name, have, err)
+			}
+			if len(x.versions) != n {
+				t.Fatalf("%s, %d held: %d versions, want %d", f.name, have, len(x.versions), n)
+			}
+			for i := range x.versions {
+				if x.versions[i].header != src.versions[i].header {
+					t.Fatalf("%s, %d held: version %d is %v, want %v", f.name, have, i, x.versions[i].header, src.versions[i].header)
+				}
+			}
+		}
 	}
 }
