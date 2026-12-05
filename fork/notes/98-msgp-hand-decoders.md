@@ -73,7 +73,8 @@ where `$$` is not unescaped).
 - madmin-go's recursive types (`RPCMetrics` through
   `RealtimeMetrics`) reserve more per nesting level. We get them from the
   peers as JSON (`grid.NewJSONPool`), not msgpack; a generator fix for
-  recursion is open in aursu/msgp.
+  recursion is planned in aursu/msgp, as `v1.6.5-aursu.3` after this
+  repo's aursu.9 (no branch or PR yet, 2026-12-05).
 
 ## Tests
 

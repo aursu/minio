@@ -7,7 +7,7 @@ logins (CVE-2026-33419). The SFTP and FTP servers also check the secrets
 of the accounts MinIO keeps itself (built-in IDP users, service accounts,
 the root user), and nothing limited how often. This change gives them the
 same limits, configured in a new subsystem, `identity_builtin`. aursu.8
-waits for it.
+waits for it. 2026-12-03: released in aursu.8 (#124, report 13).
 
 ## Why
 

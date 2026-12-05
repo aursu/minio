@@ -160,7 +160,10 @@ of base types no longer do.
   (our largest is `[60]AccElem`), `msgp.Raw`, `CopyToJSON` (used only by
   the `docs/debugging` tools), 32-bit platforms (a claim above 2^31
   panics `DecodeMsg` of a slice on 386 and arm, as on `master`; both are
-  in `buildscripts/cross-compile.sh`).
+  in `buildscripts/cross-compile.sh`). 2026-12-05: the generated
+  `DecodeMsg` no longer panics there, `v1.6.5-aursu.2` checks the
+  capacity in `uint64` (aursu/msgp #2, here #143); what the msgp runtime
+  still converts to `int` on 32-bit platforms is listed in its note 01.
 - The generated code of our dependencies gets the runtime half of the
   fix, not the generator half. Only madmin-go has any (minio/pkg and
   kms-go have none), and one of its types reaches us from the peers with
@@ -216,7 +219,8 @@ decode no large primitive slices on a hot path" got wrong.
 - **Slicing to the new capacity at once:** measured, no gain (Cost).
 - **A panic on 32-bit platforms:** as on `master`, and listed above; in
   `UnmarshalMsg` this change removes it (the bytes-left check). The fix
-  of `DecodeMsg` goes into the next tag of the fork.
+  of `DecodeMsg` goes into the next tag of the fork. 2026-12-05: done in
+  `v1.6.5-aursu.2` (#143).
 - **"`v1.6.5-aursu.1` sorts before `v1.6.5`, so vulnerability scanners
   report the advisories of older versions":** govulncheck looks the
   module up by the replacement's path, `github.com/aursu/msgp`, which no
