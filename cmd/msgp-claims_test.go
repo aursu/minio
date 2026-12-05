@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/minio/madmin-go/v3"
 	"github.com/minio/minio/internal/dsync"
 	"github.com/tinylib/msgp/msgp"
 )
@@ -123,6 +124,14 @@ func TestMsgpClaims(t *testing.T) {
 			msg:    binary.BigEndian.AppendUint32([]byte{0x81, 0xdb}, claimLength),
 			newV:   func() msgpValue { return &DeleteBulkReq{} },
 			stream: true,
+		},
+		{
+			name: "BucketReplicationStats, Failed.ErrCounts (madmin-go)",
+			msg: claimMessage(t,
+				&BucketReplicationStats{Failed: madmin.TimedErrStats{ErrCounts: map[string]int{"a": 1}}},
+				&BucketReplicationStats{Failed: madmin.TimedErrStats{ErrCounts: map[string]int{"a": 1, "b": 1}}},
+				0xdf, claimElements),
+			newV: func() msgpValue { return &BucketReplicationStats{} },
 		},
 		{
 			name: "dsync LockArgs, Resources",
