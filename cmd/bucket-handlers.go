@@ -960,10 +960,11 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 	const mapEntryOverhead = 200
 
 	var (
-		reader        io.Reader
-		actualSize    int64 = -1
-		fileName      string
-		fanOutEntries = make([]minio.PutObjectFanOutEntry, 0, 100)
+		reader         io.Reader
+		actualSize     int64 = -1
+		fileName       string
+		fanOutEntries  = make([]minio.PutObjectFanOutEntry, 0, 100)
+		fanOutListRead bool
 	)
 
 	maxParts := 1000
@@ -1014,7 +1015,18 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		headerLen += int64(len(name)) + int64(len(fileName))
 		if name != "file" {
 			if http.CanonicalHeaderKey(name) == http.CanonicalHeaderKey("x-minio-fanout-list") {
-				dec := json.NewDecoder(part)
+				// The list is read before the signature is checked: one list
+				// per request, read within the memory a form value may take.
+				if fanOutListRead {
+					part.Close()
+					apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
+					apiErr.Description = fmt.Sprintf("%s (more than one x-minio-fanout-list)", apiErr.Description)
+					writeErrorResponse(ctx, w, apiErr, r.URL)
+					return
+				}
+				fanOutListRead = true
+				list := &io.LimitedReader{R: part, N: maxMemoryBytes + 1}
+				dec := json.NewDecoder(list)
 
 				// while the array contains values
 				for dec.More() {
@@ -1022,13 +1034,32 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 					if err := dec.Decode(&m); err != nil {
 						part.Close()
 						apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
+						if list.N <= 0 {
+							err = multipart.ErrMessageTooLarge
+						}
 						apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, err)
 						writeErrorResponse(ctx, w, apiErr, r.URL)
 						return
 					}
+					stored, refused, ok := fanOutMetadata(m.UserMetadata)
+					if !ok {
+						part.Close()
+						apiErr := errorCodes.ToAPIErr(ErrUnsupportedMetadata)
+						apiErr.Description = fmt.Sprintf("%s (fan-out metadata key %q)", apiErr.Description, fanOutErrorKey(refused))
+						writeErrorResponse(ctx, w, apiErr, r.URL)
+						return
+					}
+					m.UserMetadata = stored
 					fanOutEntries = append(fanOutEntries, m)
 				}
 				part.Close()
+				if list.N <= 0 {
+					apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
+					apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, multipart.ErrMessageTooLarge)
+					writeErrorResponse(ctx, w, apiErr, r.URL)
+					return
+				}
+				headerLen += maxMemoryBytes + 1 - list.N
 				continue
 			}
 
@@ -1153,38 +1184,36 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		return
 	}
 
+	// Once signature is validated, check if the user has
+	// explicit permissions for the user.
+	isAllowed := func(action policy.Action, object string) bool {
+		return globalIAMSys.IsAllowed(policy.Args{
+			AccountName:     cred.AccessKey,
+			Groups:          cred.Groups,
+			Action:          action,
+			ConditionValues: getConditionValues(r, "", cred),
+			BucketName:      bucket,
+			ObjectName:      object,
+			IsOwner:         globalActiveCred.AccessKey == cred.AccessKey,
+			Claims:          cred.Claims,
+		})
+	}
 	if len(fanOutEntries) > 0 {
-		// Once signature is validated, check if the user has
-		// explicit permissions for the user.
-		if !globalIAMSys.IsAllowed(policy.Args{
-			AccountName:     cred.AccessKey,
-			Groups:          cred.Groups,
-			Action:          policy.PutObjectFanOutAction,
-			ConditionValues: getConditionValues(r, "", cred),
-			BucketName:      bucket,
-			ObjectName:      object,
-			IsOwner:         globalActiveCred.AccessKey == cred.AccessKey,
-			Claims:          cred.Claims,
-		}) {
+		if !isAllowed(policy.PutObjectFanOutAction, object) {
 			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
 			return
 		}
-	} else {
-		// Once signature is validated, check if the user has
-		// explicit permissions for the user.
-		if !globalIAMSys.IsAllowed(policy.Args{
-			AccountName:     cred.AccessKey,
-			Groups:          cred.Groups,
-			Action:          policy.PutObjectAction,
-			ConditionValues: getConditionValues(r, "", cred),
-			BucketName:      bucket,
-			ObjectName:      object,
-			IsOwner:         globalActiveCred.AccessKey == cred.AccessKey,
-			Claims:          cred.Claims,
-		}) {
-			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
-			return
+		// Each entry writes its own key: check the permission for every
+		// one of them, not only for the form's key, before any is written.
+		for _, e := range fanOutEntries {
+			if !isAllowed(policy.PutObjectFanOutAction, e.Key) {
+				writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+				return
+			}
 		}
+	} else if !isAllowed(policy.PutObjectAction, object) {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+		return
 	}
 
 	policyBytes, err := base64.StdEncoding.DecodeString(formValues.Get("Policy"))
