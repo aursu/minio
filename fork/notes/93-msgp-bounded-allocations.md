@@ -165,7 +165,8 @@ of base types no longer do.
   fix, not the generator half. Only madmin-go has any (minio/pkg and
   kms-go have none), and one of its types reaches us from the peers with
   a map: `madmin.TimedErrStats.ErrCounts`, in the replies of the bucket
-  and site replication statistics calls. Note 98.
+  and site replication statistics calls. Bounded since by the
+  aursu/minio-madmin-go replace, note 98.
 - Other decoders written by hand allocate by a count read from the data:
   the version count of xl.meta (`cmd/xl-storage-format-v2.go`, also
   from the peers), the inline data of xl.meta

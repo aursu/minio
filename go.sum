@@ -78,6 +78,8 @@ github.com/aursu/console v1.7.7-0.20261202232637-e5e512c34909 h1:3h6fEaPoOUWdqwS
 github.com/aursu/console v1.7.7-0.20261202232637-e5e512c34909/go.mod h1:gY+mO3eJOTpQuZ34A8NLOYX53OGqZi1N4sYj9zeNRLk=
 github.com/aursu/mc v0.0.0-20261201135256-80b0637a726c h1:BhBs1wUf3ayqAhWO3t6/wsWSYJ1H1GEn6fpsoNW7Ho0=
 github.com/aursu/mc v0.0.0-20261201135256-80b0637a726c/go.mod h1:jADldMabDY4lN4/yr8LjIcVRJFucBWq27h4jUahtZjg=
+github.com/aursu/minio-madmin-go/v3 v3.0.110-aursu.1 h1:IW7JS96LUSbHPnQeP/o9P+EX2EOczUR9rgHo14yQ5xI=
+github.com/aursu/minio-madmin-go/v3 v3.0.110-aursu.1/go.mod h1:R0zyySe4kNQUkmxfkMNvvcGInMhx7ZaRqaGWp9D7e50=
 github.com/aursu/msgp v1.6.5-aursu.2 h1:2KSmLtln9pbukBmsN+JZFUXSl8k1Ij7eQdiVrZ2VgYE=
 github.com/aursu/msgp v1.6.5-aursu.2/go.mod h1:RSp0LW9oSxFut3KzESt5Voq4GVWyS+PSulT77roAqEA=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=
@@ -438,8 +440,6 @@ github.com/minio/kms-go/kes v0.3.1 h1:K3sPFAvFbJx33XlCTUBnQo8JRmSZyDvT6T2/MQ2iC3
 github.com/minio/kms-go/kes v0.3.1/go.mod h1:Q9Ct0KUAuN9dH0hSVa0eva45Jg99cahbZpPxeqR9rOQ=
 github.com/minio/kms-go/kms v0.6.0 h1:oGdGUyjfCZwRIi7em0aj4wk+oOm7+4a0lzSZny7ZIDU=
 github.com/minio/kms-go/kms v0.6.0/go.mod h1:me+0DQoVzfERHCBrGLLnhq1NCqj7a+BNWcnigSLPnpQ=
-github.com/minio/madmin-go/v3 v3.0.110 h1:FIYekj7YPc430ffpXFWiUtyut3qBt/unIAcDzJn9H5M=
-github.com/minio/madmin-go/v3 v3.0.110/go.mod h1:WOe2kYmYl1OIlY2DSRHVQ8j1v4OItARQ6jGyQqcCud8=
 github.com/minio/md5-simd v1.1.2 h1:Gdi1DZK69+ZVMoNHRXJyNcxrMA4dSxoYHZSQbirFg34=
 github.com/minio/md5-simd v1.1.2/go.mod h1:MzdKDxYpY2BT9XQFocsiZf/NKVtR7nkE4RoEpN+20RM=
 github.com/minio/minio-go/v7 v7.4.1 h1:PtU/zIOfQRWZ+QydXAZysc+xZYHdG+BBR4Z6TUvy73w=
