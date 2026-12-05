@@ -72,10 +72,12 @@ Metadata is stored in `xl.meta` files for erasure coded objects. Each disk in th
 
 ### Installing xl-meta
 
-To install, [Go](https://go.dev/dl/) must be installed. Once installed, execute this to install the binary:
+To install, [Go](https://go.dev/dl/) must be installed. Once installed, build it from a clone of this repository (`go install github.com/minio/minio/docs/debugging/xl-meta@latest` would fetch the archived upstream module):
 
 ```bash
-go install github.com/minio/minio/docs/debugging/xl-meta@latest
+git clone https://github.com/aursu/minio.git
+cd minio
+go install ./docs/debugging/xl-meta
 ```
 
 ### Using xl-meta
@@ -120,10 +122,12 @@ This file can be decrypted using the decryption tool below:
 
 To install, [Go](https://go.dev/dl/) must be installed.
 
-Once installed, execute this to install the binary:
+Once installed, build it from a clone of this repository (`inspect` is a module of its own):
 
 ```bash
-go install github.com/minio/minio/docs/debugging/inspect@latest
+git clone https://github.com/aursu/minio.git
+cd minio
+go install -C docs/debugging/inspect .
 ```
 
 ### Usage

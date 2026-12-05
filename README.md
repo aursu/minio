@@ -33,11 +33,12 @@ Support for this fork is provided on a best-effort basis through [GitHub](https:
 
 ## Distribution & Installation Options
 
-Because upstream withdrew `dl.min.io` downloads (HTTP 410) and `minio/minio` images on Docker Hub, this fork provides three supported ways to run MinIO:
+Because upstream withdrew `dl.min.io` downloads (HTTP 410) and `minio/minio` images on Docker Hub, this fork provides four supported ways to run MinIO:
 
 1. **Pull prebuilt container images** from GitHub Container Registry (`ghcr.io/aursu/minio`) — includes `minio` and [`mc`](https://github.com/aursu/mc)
-2. **Build a Docker image from source** using `Dockerfile.release` (no local Go toolchain required) or `Dockerfile` (from a local binary)
-3. **Compile from source** by cloning `https://github.com/aursu/minio`
+2. **Download a prebuilt Linux binary** from [GitHub Releases](#download-a-release-binary) (`amd64`, `arm64`; since `aursu.7`)
+3. **Build a Docker image from source** using `Dockerfile.release` (no local Go toolchain required) or `Dockerfile` (from a local binary)
+4. **Compile from source** by cloning `https://github.com/aursu/minio`
 
 See [GitHub Releases](https://github.com/aursu/minio/releases) for tagged fork releases (`RELEASE.*.aursu.*`). Upstream historical release notes remain archived at [upstream releases](https://github.com/minio/minio/releases).
 
@@ -51,7 +52,19 @@ docker run -p 9000:9000 -p 9001:9001 \
   ghcr.io/aursu/minio:latest server /data --console-address :9001
 ```
 
-Pin a specific release tag (for example, `ghcr.io/aursu/minio:RELEASE.2026-11-26T13-57-40Z.aursu.4`) in production deployments instead of `:latest`. See [Releases](https://github.com/aursu/minio/releases) for available tags.
+Pin a specific release tag (`ghcr.io/aursu/minio:RELEASE.<time>.aursu.<N>`, the tag of a [release](https://github.com/aursu/minio/releases)) in production deployments instead of `:latest`.
+
+## Download a Release Binary
+
+Every release from `aursu.7` on attaches `minio-linux-amd64` and `minio-linux-arm64` to its [GitHub Release](https://github.com/aursu/minio/releases), each with a `.sha256sum` file and a [minisign](https://jedisct1.github.io/minisign/) signature (`.minisig`). The newest release is always at `https://github.com/aursu/minio/releases/latest/download/minio-linux-<arch>`. Verify the signature with the fork's release key:
+
+```sh
+curl -fLO https://github.com/aursu/minio/releases/latest/download/minio-linux-amd64
+curl -fLO https://github.com/aursu/minio/releases/latest/download/minio-linux-amd64.minisig
+minisign -Vm minio-linux-amd64 -P RWTvgOld+/06Lrk1N2l2Xl/dlFuXqfNFB94zvnrREww9vLNQix3OIt16
+```
+
+From `aursu.8` on, a server installed from these binaries updates itself with `mc admin update ALIAS`: it reads the release information from `https://aursu.github.io/server/minio/release/<os>-<arch>/minio.sha256sum`, downloads the binary from the GitHub Release and checks its SHA-256 and its minisign signature with the same key before it replaces itself. Servers running `aursu.7` or older are replaced by hand once.
 
 ## Build Docker Image
 
@@ -136,11 +149,11 @@ For application developers, see [MinIO SDKs](https://github.com/aursu/docs/blob/
 
 There are two paths for installing MinIO onto Kubernetes infrastructure:
 
-- Use the [MinIO Operator](https://github.com/minio/operator)
+- Use the MinIO Operator: this fork's build is [`aursu/operator`](https://github.com/aursu/operator) (tags `v7.1.1-aursu.<N>`, images `ghcr.io/aursu/minio/operator` and `ghcr.io/aursu/minio/operator-sidecar`; new tenants default to a release of this fork). Install it as its [installation guide](https://github.com/aursu/operator/blob/master/fork/install.md) describes.
 - Use the community-maintained [Helm charts](helm/minio)
 
-See the [MinIO Kubernetes Documentation](https://github.com/aursu/docs/blob/main/source/operations/deployments/kubernetes.rst) for guidance on deploying using the Operator.
-The community Helm chart has instructions in its [chart README](helm/minio/README.md) (override the container image repository and tag to point at `ghcr.io/aursu/minio`).
+See the [MinIO Kubernetes Documentation](https://github.com/aursu/docs/blob/main/source/operations/deployments/kubernetes.rst) for general guidance on deploying using the Operator.
+The community Helm chart has instructions in its [chart README](helm/minio/README.md); its default image is a release of this fork (`ghcr.io/aursu/minio`).
 
 ## Test MinIO Connectivity
 

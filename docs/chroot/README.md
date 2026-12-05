@@ -9,19 +9,21 @@ Chroot allows user based namespace isolation on many standard Linux deployments.
 
 ## 2. Install MinIO in Chroot
 
-> **Note:** MinIO community edition is now distributed as source code only. Pre-compiled binaries are no longer provided for new releases.
+> **Note:** Upstream MinIO community edition no longer provides pre-compiled binaries. This fork attaches Linux binaries (`minio-linux-amd64`, `minio-linux-arm64`) to its [GitHub Releases](https://github.com/aursu/minio/releases); see the [top-level README](../../README.md#download-a-release-binary).
 
-Build MinIO from source and install it in the chroot directory:
+Build MinIO from this repository's source and install it in the chroot directory (`go install github.com/minio/minio@latest` would fetch the archived upstream module, since `go.mod` keeps the upstream module path):
 
 ```sh
 # Build MinIO from source
-go install github.com/minio/minio@latest
+git clone https://github.com/aursu/minio.git
+cd minio
+CGO_ENABLED=0 go build -tags kqueue -trimpath -o minio .
 
 # Create the bin directory in your chroot
 mkdir -p /mnt/export/${USER}/bin
 
 # Copy the built binary to the chroot directory
-cp $(go env GOPATH)/bin/minio /mnt/export/${USER}/bin/minio
+cp minio /mnt/export/${USER}/bin/minio
 chmod +x /mnt/export/${USER}/bin/minio
 ```
 
