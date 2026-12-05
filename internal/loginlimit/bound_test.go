@@ -104,7 +104,7 @@ func TestBoundApply(t *testing.T) {
 	l, _ := testLimiter(defaultLimits)
 	l.maxEntries = 10
 	for i := range 100 {
-		if err := l.Apply(Event{Kind: EventFailed, Account: dn, Addr: fmt.Sprintf("192.0.2.%d", i)}); err != nil {
+		if _, err := l.Apply(Event{Kind: EventFailed, Account: dn, Addr: fmt.Sprintf("192.0.2.%d", i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -361,7 +361,7 @@ func TestBoundSweepsOncePerCall(t *testing.T) {
 	l, c := testLimiter(limits)
 	l.maxEntries = 10
 	for i := range 10 {
-		if err := l.Apply(Event{Kind: EventFailed, Account: fmt.Sprintf("user%d", i), Addr: fmt.Sprintf("192.0.2.%d", i)}); err != nil {
+		if _, err := l.Apply(Event{Kind: EventFailed, Account: fmt.Sprintf("user%d", i), Addr: fmt.Sprintf("192.0.2.%d", i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -370,7 +370,7 @@ func TestBoundSweepsOncePerCall(t *testing.T) {
 	}
 	c.advance(time.Second)
 	scans, sweeps := l.fullScans, l.sweeps
-	if err := l.Apply(Event{Kind: EventFailed, Account: "user200", Addr: "192.0.2.200"}); err != nil {
+	if _, err := l.Apply(Event{Kind: EventFailed, Account: "user200", Addr: "192.0.2.200"}); err != nil {
 		t.Fatal(err)
 	}
 	if scans, sweeps = l.fullScans-scans, l.sweeps-sweeps; scans != 3 || sweeps != 1 {

@@ -250,7 +250,7 @@ func (e *LoginError) Cause() error { return e.cause }
 // Ordinary reports whether the cause is an unknown user, a wrong password
 // or a login refused by the limits, rather than something for an
 // administrator to look at. The start of a lockout is not ordinary: it is
-// logged once.
+// logged once on each server where it starts.
 func (e *LoginError) Ordinary() bool {
 	if errors.Is(e.cause, errLockoutStarted) {
 		return false

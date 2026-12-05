@@ -14,8 +14,13 @@ wait after the pair's failure count.
 
 A lockout resets the pair's failure count to 0. A failure that arrives
 during the lockout makes the count 1, and the wait after one failure
-(1 s by default) replaced the lockout. Locally this cannot happen: an
-attempt during a lockout is refused. Since #137 two ways reach it:
+(1 s by default) replaced the lockout. On one server this hardly
+happens: an attempt during a lockout is refused, and so is a second
+attempt of the pair while one is in flight. Two rare routes reach it
+there: an attempt in flight longer than `inFlightTimeout` (1 min; the
+LDAP bind is limited to 30 s) lets the next one through, and a pair not
+tracked by a full table (note 96) has no attempt in flight at all. Since
+#137 two common ways reach it:
 
 - **A shared failure** (`Apply`): two servers that lock a pair out within
   the same 100 ms each receive the other's failure during their own
@@ -29,6 +34,20 @@ shared failure made it 1 s. A guesser with the default limits who keeps
 two or more tries in flight got on one pair, in the first hour: 30 tries
 on one server, 90 on three servers that share, as many as on three that
 do not; 42 with this fix.
+
+Two consequences, found in the review (2026-12-04):
+
+- **A restart no longer shortens the lockouts of the others.** Before,
+  the failure of a guesser through a server that had just restarted (and
+  so forgot the pair) cut the lockout on every other server to 1 s; now
+  they keep it. The restarted server itself still starts from 0 (note 92).
+- **Failures during a lockout are carried past it.** They count from 0,
+  as the lockout reset the count, and stay after it (until a success, or
+  `login_lockout` after the last wait). Shared failures add at most one
+  per other server and burst: with at least `login_max_failures` servers,
+  the first failure after a lockout can lock out again. This follows from
+  counting them at all (the first rejected alternative below), and
+  `TestFailuresDuringLockoutCarried` pins it (note 99).
 
 The address and account lockouts are not affected: a failure there only
 adds to a list, and a new lockout starts later than the one in force.

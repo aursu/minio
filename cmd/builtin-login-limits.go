@@ -115,7 +115,9 @@ func (b *builtinLoginLimiter) get() *loginlimit.Limiter {
 //
 // A refused attempt fails like a wrong password: a distinct answer would
 // tell that the account exists, since only existing accounts are locked
-// out. The start of a lockout is logged once; refusals are not logged.
+// out. The start of a lockout is logged once on each server where it
+// starts (cmd/login-limit-share.go for the failures of other servers);
+// refusals are not logged.
 func checkBuiltinSecret(ctx context.Context, protocol string, cred auth.Credentials, password []byte, clientAddr string) bool {
 	ok, lockout := globalBuiltinLoginLimiter.get().Check(cred.AccessKey, clientAddr, func() bool {
 		return subtle.ConstantTimeCompare([]byte(cred.SecretKey), password) == 1
