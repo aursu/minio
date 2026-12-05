@@ -39,10 +39,22 @@ func (z *ServerSystemConfig) DecodeMsg(dc *msgp.Reader) (err error) {
 			}
 			if cap(z.CmdLines) >= int(zb0002) {
 				z.CmdLines = (z.CmdLines)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.CmdLines = make([]string, 1024)
 			} else {
 				z.CmdLines = make([]string, zb0002)
 			}
-			for za0001 := range z.CmdLines {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.CmdLines) {
+					if za0001 == cap(z.CmdLines) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.CmdLines = append(make([]string, 0, 2*za0001), z.CmdLines...)
+						} else {
+							z.CmdLines = append(make([]string, 0, zb0002), z.CmdLines...)
+						}
+					}
+					z.CmdLines = (z.CmdLines)[:za0001+1]
+				}
 				z.CmdLines[za0001], err = dc.ReadString()
 				if err != nil {
 					err = msgp.WrapError(err, "CmdLines", za0001)
@@ -57,7 +69,11 @@ func (z *ServerSystemConfig) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.MinioEnv == nil {
-				z.MinioEnv = make(map[string]string, zb0003)
+				if zb0003 > 1024 {
+					z.MinioEnv = make(map[string]string, 1024)
+				} else {
+					z.MinioEnv = make(map[string]string, zb0003)
+				}
 			} else if len(z.MinioEnv) > 0 {
 				clear(z.MinioEnv)
 			}
@@ -216,12 +232,28 @@ func (z *ServerSystemConfig) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "CmdLines")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "CmdLines")
+				return
+			}
 			if cap(z.CmdLines) >= int(zb0002) {
 				z.CmdLines = (z.CmdLines)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.CmdLines = make([]string, 1024)
 			} else {
 				z.CmdLines = make([]string, zb0002)
 			}
-			for za0001 := range z.CmdLines {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.CmdLines) {
+					if za0001 == cap(z.CmdLines) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.CmdLines = append(make([]string, 0, 2*za0001), z.CmdLines...)
+						} else {
+							z.CmdLines = append(make([]string, 0, zb0002), z.CmdLines...)
+						}
+					}
+					z.CmdLines = (z.CmdLines)[:za0001+1]
+				}
 				z.CmdLines[za0001], bts, err = msgp.ReadStringBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "CmdLines", za0001)
@@ -235,8 +267,16 @@ func (z *ServerSystemConfig) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "MinioEnv")
 				return
 			}
+			if uint64(zb0003) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "MinioEnv")
+				return
+			}
 			if z.MinioEnv == nil {
-				z.MinioEnv = make(map[string]string, zb0003)
+				if zb0003 > 1024 {
+					z.MinioEnv = make(map[string]string, 1024)
+				} else {
+					z.MinioEnv = make(map[string]string, zb0003)
+				}
 			} else if len(z.MinioEnv) > 0 {
 				clear(z.MinioEnv)
 			}

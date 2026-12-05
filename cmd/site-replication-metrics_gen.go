@@ -207,7 +207,11 @@ func (z *RTimedMetrics) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.ErrCounts == nil {
-				z.ErrCounts = make(map[string]int, zb0003)
+				if zb0003 > 1024 {
+					z.ErrCounts = make(map[string]int, 1024)
+				} else {
+					z.ErrCounts = make(map[string]int, zb0003)
+				}
 			} else if len(z.ErrCounts) > 0 {
 				clear(z.ErrCounts)
 			}
@@ -421,8 +425,16 @@ func (z *RTimedMetrics) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "ErrCounts")
 				return
 			}
+			if uint64(zb0003) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "ErrCounts")
+				return
+			}
 			if z.ErrCounts == nil {
-				z.ErrCounts = make(map[string]int, zb0003)
+				if zb0003 > 1024 {
+					z.ErrCounts = make(map[string]int, 1024)
+				} else {
+					z.ErrCounts = make(map[string]int, zb0003)
+				}
 			} else if len(z.ErrCounts) > 0 {
 				clear(z.ErrCounts)
 			}
@@ -833,7 +845,11 @@ func (z *SRMetricsSummary) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Metrics == nil {
-				z.Metrics = make(map[string]SRMetric, zb0002)
+				if zb0002 > 1024 {
+					z.Metrics = make(map[string]SRMetric, 1024)
+				} else {
+					z.Metrics = make(map[string]SRMetric, zb0002)
+				}
 			} else if len(z.Metrics) > 0 {
 				clear(z.Metrics)
 			}
@@ -1061,8 +1077,16 @@ func (z *SRMetricsSummary) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Metrics")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Metrics")
+				return
+			}
 			if z.Metrics == nil {
-				z.Metrics = make(map[string]SRMetric, zb0002)
+				if zb0002 > 1024 {
+					z.Metrics = make(map[string]SRMetric, 1024)
+				} else {
+					z.Metrics = make(map[string]SRMetric, zb0002)
+				}
 			} else if len(z.Metrics) > 0 {
 				clear(z.Metrics)
 			}
@@ -1151,7 +1175,11 @@ func (z *SRStats) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.M == nil {
-				z.M = make(map[string]*SRStatus, zb0002)
+				if zb0002 > 1024 {
+					z.M = make(map[string]*SRStatus, 1024)
+				} else {
+					z.M = make(map[string]*SRStatus, zb0002)
+				}
 			} else if len(z.M) > 0 {
 				clear(z.M)
 			}
@@ -1314,8 +1342,16 @@ func (z *SRStats) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "M")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "M")
+				return
+			}
 			if z.M == nil {
-				z.M = make(map[string]*SRStatus, zb0002)
+				if zb0002 > 1024 {
+					z.M = make(map[string]*SRStatus, 1024)
+				} else {
+					z.M = make(map[string]*SRStatus, zb0002)
+				}
 			} else if len(z.M) > 0 {
 				clear(z.M)
 			}

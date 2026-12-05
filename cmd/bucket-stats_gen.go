@@ -615,7 +615,11 @@ func (z *BucketReplicationStats) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Stats == nil {
-				z.Stats = make(map[string]*BucketReplicationStat, zb0002)
+				if zb0002 > 1024 {
+					z.Stats = make(map[string]*BucketReplicationStat, 1024)
+				} else {
+					z.Stats = make(map[string]*BucketReplicationStat, zb0002)
+				}
 			} else if len(z.Stats) > 0 {
 				clear(z.Stats)
 			}
@@ -938,8 +942,16 @@ func (z *BucketReplicationStats) UnmarshalMsg(bts []byte) (o []byte, err error) 
 				err = msgp.WrapError(err, "Stats")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Stats")
+				return
+			}
 			if z.Stats == nil {
-				z.Stats = make(map[string]*BucketReplicationStat, zb0002)
+				if zb0002 > 1024 {
+					z.Stats = make(map[string]*BucketReplicationStat, 1024)
+				} else {
+					z.Stats = make(map[string]*BucketReplicationStat, zb0002)
+				}
 			} else if len(z.Stats) > 0 {
 				clear(z.Stats)
 			}
@@ -1114,10 +1126,22 @@ func (z *BucketStats) DecodeMsg(dc *msgp.Reader) (err error) {
 					}
 					if cap(z.QueueStats.Nodes) >= int(zb0003) {
 						z.QueueStats.Nodes = (z.QueueStats.Nodes)[:zb0003]
+					} else if zb0003 > 1024 {
+						z.QueueStats.Nodes = make([]ReplQNodeStats, 1024)
 					} else {
 						z.QueueStats.Nodes = make([]ReplQNodeStats, zb0003)
 					}
-					for za0001 := range z.QueueStats.Nodes {
+					for za0001 := 0; uint32(za0001) < zb0003; za0001++ {
+						if za0001 == len(z.QueueStats.Nodes) {
+							if za0001 == cap(z.QueueStats.Nodes) {
+								if uint64(zb0003) > 2*uint64(za0001) {
+									z.QueueStats.Nodes = append(make([]ReplQNodeStats, 0, 2*za0001), z.QueueStats.Nodes...)
+								} else {
+									z.QueueStats.Nodes = append(make([]ReplQNodeStats, 0, zb0003), z.QueueStats.Nodes...)
+								}
+							}
+							z.QueueStats.Nodes = (z.QueueStats.Nodes)[:za0001+1]
+						}
 						err = z.QueueStats.Nodes[za0001].DecodeMsg(dc)
 						if err != nil {
 							err = msgp.WrapError(err, "QueueStats", "Nodes", za0001)
@@ -1316,12 +1340,28 @@ func (z *BucketStats) UnmarshalMsg(bts []byte) (o []byte, err error) {
 						err = msgp.WrapError(err, "QueueStats", "Nodes")
 						return
 					}
+					if uint64(zb0003) > uint64(len(bts)) {
+						err = msgp.WrapError(msgp.ErrShortBytes, "QueueStats", "Nodes")
+						return
+					}
 					if cap(z.QueueStats.Nodes) >= int(zb0003) {
 						z.QueueStats.Nodes = (z.QueueStats.Nodes)[:zb0003]
+					} else if zb0003 > 1024 {
+						z.QueueStats.Nodes = make([]ReplQNodeStats, 1024)
 					} else {
 						z.QueueStats.Nodes = make([]ReplQNodeStats, zb0003)
 					}
-					for za0001 := range z.QueueStats.Nodes {
+					for za0001 := 0; uint32(za0001) < zb0003; za0001++ {
+						if za0001 == len(z.QueueStats.Nodes) {
+							if za0001 == cap(z.QueueStats.Nodes) {
+								if uint64(zb0003) > 2*uint64(za0001) {
+									z.QueueStats.Nodes = append(make([]ReplQNodeStats, 0, 2*za0001), z.QueueStats.Nodes...)
+								} else {
+									z.QueueStats.Nodes = append(make([]ReplQNodeStats, 0, zb0003), z.QueueStats.Nodes...)
+								}
+							}
+							z.QueueStats.Nodes = (z.QueueStats.Nodes)[:za0001+1]
+						}
 						bts, err = z.QueueStats.Nodes[za0001].UnmarshalMsg(bts)
 						if err != nil {
 							err = msgp.WrapError(err, "QueueStats", "Nodes", za0001)
@@ -1396,7 +1436,11 @@ func (z *BucketStatsMap) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.Stats == nil {
-				z.Stats = make(map[string]BucketStats, zb0002)
+				if zb0002 > 1024 {
+					z.Stats = make(map[string]BucketStats, 1024)
+				} else {
+					z.Stats = make(map[string]BucketStats, zb0002)
+				}
 			} else if len(z.Stats) > 0 {
 				clear(z.Stats)
 			}
@@ -1517,8 +1561,16 @@ func (z *BucketStatsMap) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Stats")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Stats")
+				return
+			}
 			if z.Stats == nil {
-				z.Stats = make(map[string]BucketStats, zb0002)
+				if zb0002 > 1024 {
+					z.Stats = make(map[string]BucketStats, 1024)
+				} else {
+					z.Stats = make(map[string]BucketStats, zb0002)
+				}
 			} else if len(z.Stats) > 0 {
 				clear(z.Stats)
 			}
@@ -2247,10 +2299,22 @@ func (z *ReplicationQueueStats) DecodeMsg(dc *msgp.Reader) (err error) {
 			}
 			if cap(z.Nodes) >= int(zb0002) {
 				z.Nodes = (z.Nodes)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.Nodes = make([]ReplQNodeStats, 1024)
 			} else {
 				z.Nodes = make([]ReplQNodeStats, zb0002)
 			}
-			for za0001 := range z.Nodes {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.Nodes) {
+					if za0001 == cap(z.Nodes) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.Nodes = append(make([]ReplQNodeStats, 0, 2*za0001), z.Nodes...)
+						} else {
+							z.Nodes = append(make([]ReplQNodeStats, 0, zb0002), z.Nodes...)
+						}
+					}
+					z.Nodes = (z.Nodes)[:za0001+1]
+				}
 				err = z.Nodes[za0001].DecodeMsg(dc)
 				if err != nil {
 					err = msgp.WrapError(err, "Nodes", za0001)
@@ -2352,12 +2416,28 @@ func (z *ReplicationQueueStats) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Nodes")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "Nodes")
+				return
+			}
 			if cap(z.Nodes) >= int(zb0002) {
 				z.Nodes = (z.Nodes)[:zb0002]
+			} else if zb0002 > 1024 {
+				z.Nodes = make([]ReplQNodeStats, 1024)
 			} else {
 				z.Nodes = make([]ReplQNodeStats, zb0002)
 			}
-			for za0001 := range z.Nodes {
+			for za0001 := 0; uint32(za0001) < zb0002; za0001++ {
+				if za0001 == len(z.Nodes) {
+					if za0001 == cap(z.Nodes) {
+						if uint64(zb0002) > 2*uint64(za0001) {
+							z.Nodes = append(make([]ReplQNodeStats, 0, 2*za0001), z.Nodes...)
+						} else {
+							z.Nodes = append(make([]ReplQNodeStats, 0, zb0002), z.Nodes...)
+						}
+					}
+					z.Nodes = (z.Nodes)[:za0001+1]
+				}
 				bts, err = z.Nodes[za0001].UnmarshalMsg(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Nodes", za0001)

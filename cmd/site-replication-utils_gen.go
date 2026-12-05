@@ -50,7 +50,11 @@ func (z *SiteResyncStatus) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 			if z.BucketStatuses == nil {
-				z.BucketStatuses = make(map[string]ResyncStatusType, zb0002)
+				if zb0002 > 1024 {
+					z.BucketStatuses = make(map[string]ResyncStatusType, 1024)
+				} else {
+					z.BucketStatuses = make(map[string]ResyncStatusType, zb0002)
+				}
 			} else if len(z.BucketStatuses) > 0 {
 				clear(z.BucketStatuses)
 			}
@@ -255,8 +259,16 @@ func (z *SiteResyncStatus) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "BucketStatuses")
 				return
 			}
+			if uint64(zb0002) > uint64(len(bts)) {
+				err = msgp.WrapError(msgp.ErrShortBytes, "BucketStatuses")
+				return
+			}
 			if z.BucketStatuses == nil {
-				z.BucketStatuses = make(map[string]ResyncStatusType, zb0002)
+				if zb0002 > 1024 {
+					z.BucketStatuses = make(map[string]ResyncStatusType, 1024)
+				} else {
+					z.BucketStatuses = make(map[string]ResyncStatusType, zb0002)
+				}
 			} else if len(z.BucketStatuses) > 0 {
 				clear(z.BucketStatuses)
 			}

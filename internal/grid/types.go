@@ -59,6 +59,23 @@ func (m *MSS) Set(key, value string) {
 	(*m)[key] = value
 }
 
+// The decoders written by hand here bound what they allocate by the bytes
+// received, as the generated ones do (fork/notes/93-msgp-bounded-allocations.md):
+// the count in an array or map header is the sender's claim.
+
+// maxClaimHint bounds the capacity reserved for a map or a pooled slice by
+// a claimed count; more grows as the elements are decoded.
+const maxClaimHint = 1024
+
+// claimFits refuses a header that claims more elements than bytes are
+// left: every element takes at least one byte.
+func claimFits(n uint32, bts []byte) error {
+	if uint64(n) > uint64(len(bts)) {
+		return msgp.ErrShortBytes
+	}
+	return nil
+}
+
 // UnmarshalMsg deserializes m from the provided byte slice and returns the
 // remainder of bytes.
 func (m *MSS) UnmarshalMsg(bts []byte) (o []byte, err error) {
@@ -76,9 +93,13 @@ func (m *MSS) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err, "Values")
 		return o, err
 	}
+	if err = claimFits(zb0002, bts); err != nil {
+		err = msgp.WrapError(err, "Values")
+		return o, err
+	}
 	dst := *m
 	if dst == nil {
-		dst = make(map[string]string, zb0002)
+		dst = make(map[string]string, min(zb0002, maxClaimHint))
 	} else if len(dst) > 0 {
 		for key := range dst {
 			delete(dst, key)
@@ -340,6 +361,10 @@ func (u *URLValues) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		err = msgp.WrapError(err)
 		return o, err
 	}
+	if err = claimFits(zb0004, bts); err != nil {
+		err = msgp.WrapError(err)
+		return o, err
+	}
 	if *u == nil {
 		*u = urlValuesPool.Get()
 	}
@@ -361,6 +386,10 @@ func (u *URLValues) UnmarshalMsg(bts []byte) (o []byte, err error) {
 		var zb0005 uint32
 		zb0005, bts, err = msgp.ReadArrayHeaderBytes(bts)
 		if err != nil {
+			err = msgp.WrapError(err, zb0001)
+			return o, err
+		}
+		if err = claimFits(zb0005, bts); err != nil {
 			err = msgp.WrapError(err, zb0001)
 			return o, err
 		}
@@ -695,8 +724,11 @@ func (j *Array[T]) UnmarshalMsg(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return bytes, err
 	}
+	if err = claimFits(l, bytes); err != nil {
+		return bytes, err
+	}
 	if j.val == nil {
-		j.val = j.p.newA(l)
+		j.val = j.p.newA(min(l, maxClaimHint))
 	} else {
 		j.val = j.val[:0]
 	}
