@@ -964,34 +964,6 @@ func (c *Connection) readStream(ctx context.Context, conn net.Conn, cancel conte
 		SkipHeaderCheck: false,
 		OnIntermediate:  controlHandler,
 	}
-	readDataInto := func(dst []byte, s ws.State, want ws.OpCode) ([]byte, error) {
-		dst = dst[:0]
-		for {
-			hdr, err := wsReader.NextFrame()
-			if err != nil {
-				return nil, err
-			}
-			if hdr.OpCode.IsControl() {
-				if err := controlHandler(hdr, &wsReader); err != nil {
-					return nil, err
-				}
-				continue
-			}
-			if hdr.OpCode&want == 0 {
-				if err := wsReader.Discard(); err != nil {
-					return nil, err
-				}
-				continue
-			}
-			if int64(cap(dst)) < hdr.Length+1 {
-				dst = make([]byte, 0, hdr.Length+hdr.Length>>3)
-			}
-			if !hdr.Fin {
-				hdr.Length = -1
-			}
-			return readAllInto(dst[:0], &wsReader, hdr.Length)
-		}
-	}
 
 	// Keep reusing the same buffer.
 	var msg []byte
@@ -1002,7 +974,7 @@ func (c *Connection) readStream(ctx context.Context, conn net.Conn, cancel conte
 		}
 
 		var err error
-		msg, err = readDataInto(msg, c.side, ws.OpBinary)
+		msg, err = readMessageInto(msg, &wsReader, controlHandler, ws.OpBinary)
 		if err != nil {
 			if !xnet.IsNetworkOrHostDown(err, true) {
 				gridLogIfNot(ctx, fmt.Errorf("ws read: %w", err), net.ErrClosed, io.EOF)

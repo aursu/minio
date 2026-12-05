@@ -26,6 +26,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,16 +123,67 @@ var PutByteBuffer = func(b []byte) {
 	}
 }
 
+// frameHintMax bounds the buffer readMessageInto reserves by the length in
+// a frame header. The peer declares that length, up to 2^63-1, before it
+// sends the data: a 14-byte header claiming 1 TiB killed the reading process
+// (2 GiB container). A longer frame grows as its data arrives (readAllInto).
+// gobwas/ws trusts the header no further than 32 KiB in its own helpers
+// (wsutil.PreallocLimit); grid frames carry merged messages and larger
+// payloads, so the hint stays exact up to 1 MiB.
+const frameHintMax = 1 << 20
+
+// readMessageInto reads the next message of an opcode in want from r into
+// dst, which it reuses when large enough. Control frames go to control,
+// data frames of other opcodes are discarded.
+func readMessageInto(dst []byte, r *wsutil.Reader, control wsutil.FrameHandlerFunc, want ws.OpCode) ([]byte, error) {
+	dst = dst[:0]
+	for {
+		hdr, err := r.NextFrame()
+		if err != nil {
+			return nil, err
+		}
+		if hdr.OpCode.IsControl() {
+			if err := control(hdr, r); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if hdr.OpCode&want == 0 {
+			if err := r.Discard(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if hint := min(hdr.Length, frameHintMax); int64(cap(dst)) < hint+1 {
+			dst = make([]byte, 0, hint+hint>>3)
+		}
+		if !hdr.Fin {
+			hdr.Length = -1
+		}
+		return readAllInto(dst[:0], r, hdr.Length)
+	}
+}
+
 // readAllInto reads from r and appends to b until an error or EOF and returns the data it read.
 // A successful call returns err == nil, not err == EOF. Because readAllInto is
 // defined to read from src until EOF, it does not treat an EOF from Read
 // as an error to be reported.
+//
+// When b is full, it asks for as much room again, but never for more than
+// the want bytes still to come: want is the length a frame header claims,
+// trusted as far as its data arrives. The runtime rounds a large request up,
+// so a step grows the buffer about 2.4 times. Growth by append(b, 0), 1.25x
+// a step, made a 64 MiB frame cost five times the time and allocations of a
+// buffer of its full size.
 func readAllInto(b []byte, r *wsutil.Reader, want int64) ([]byte, error) {
 	read := int64(0)
 	for {
 		if len(b) == cap(b) {
-			// Add more capacity (let append pick how much).
-			b = append(b, 0)[:len(b)]
+			grow := int64(max(cap(b), 512))
+			if want >= 0 {
+				grow = min(grow, want-read)
+			}
+			b = slices.Grow(b, int(max(grow, 1)))
 		}
 		n, err := r.Read(b[len(b):cap(b)])
 		b = b[:len(b)+n]
