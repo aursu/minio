@@ -45,7 +45,10 @@ Each result goes into the release report (`fork/reports/NN-release-aursu.<N>.md`
    53).
 5. **Base images:** every pinned digest in `Dockerfile.release` resolves
    in its registry (`docker buildx imagetools inspect`), not only from a
-   local cache (note 57).
+   local cache (note 57). The `9-ubi-micro` digest is served for a week
+   only: Rocky rebuilds the tag on Sundays at about 08:30 UTC and quay
+   drops the old digest (note 105). Check right before the tag; a tag
+   pushed after a Sunday rebuild with the old pin fails to build.
 6. **Release text:** `fork/releases/aursu.<N>.md` is in `master`.
 7. **`mc`:** the commit `buildscripts/install-mc.sh` pins, and its
    `govulncheck` state.
