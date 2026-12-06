@@ -18,7 +18,9 @@
 package grid
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"reflect"
 	"runtime"
 	"testing"
@@ -172,6 +174,34 @@ func TestMarshalUnmarshalBytesNil(t *testing.T) {
 // The decoders written by hand refuse a header that claims more elements
 // than bytes are left, before they allocate: an 8-byte message claiming
 // 2^22 strings allocated 64 MiB.
+// A key with more values than maxClaimHint, the most UnmarshalMsg reserves
+// before they decode, round-trips whole and in order.
+func TestMarshalUnmarshalURLValuesMany(t *testing.T) {
+	values := make([]string, 3*maxClaimHint)
+	for i := range values {
+		values[i] = fmt.Sprintf("v%d", i)
+	}
+	in := NewURLValuesWith(map[string][]string{"many": values, "one": {"x"}, "none": {}})
+	b, err := in.MarshalMsg(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := NewURLValues()
+	rest, err := out.UnmarshalMsg(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rest) != 0 {
+		t.Fatalf("%d bytes left over", len(rest))
+	}
+	if len(*out) != len(*in) || !reflect.DeepEqual((*out)["many"], values) || !reflect.DeepEqual((*out)["one"], []string{"x"}) {
+		t.Fatalf("got %d keys, %d values of many; want %d, %d", len(*out), len((*out)["many"]), len(*in), len(values))
+	}
+	if none, ok := (*out)["none"]; !ok || none != nil {
+		t.Fatalf("none: %#v, present %v; want a nil slice, present", none, ok)
+	}
+}
+
 func TestHandWrittenClaims(t *testing.T) {
 	claim := func(prefix []byte) []byte { return append(prefix, 0x00, 0x40, 0x00, 0x00) } // 2^22
 	aoMSS := NewArrayOf[*MSS](NewMSS)
@@ -181,6 +211,9 @@ func TestHandWrittenClaims(t *testing.T) {
 		unmarshal func([]byte) ([]byte, error)
 	}{
 		{"URLValues, the values of a key", claim([]byte{0x81, 0xa1, 'k', 0xdd}), func(b []byte) ([]byte, error) { u := NewURLValues(); return u.UnmarshalMsg(b) }},
+		// The values of a key claimed and backed by bytes that are not
+		// strings: claimFits passes, the first value fails.
+		{"URLValues, the values of a key over junk", append(claim([]byte{0x81, 0xa1, 'k', 0xdd}), bytes.Repeat([]byte{0xc0}, 1<<22)...), func(b []byte) ([]byte, error) { u := NewURLValues(); return u.UnmarshalMsg(b) }},
 		{"URLValues, the keys", claim([]byte{0xdf}), func(b []byte) ([]byte, error) { u := NewURLValues(); return u.UnmarshalMsg(b) }},
 		{"MSS into a nil map", claim([]byte{0xdf}), func(b []byte) ([]byte, error) { var m MSS; return m.UnmarshalMsg(b) }},
 		{"Array", claim([]byte{0xdd}), func(b []byte) ([]byte, error) { return aoMSS.New().UnmarshalMsg(b) }},
@@ -191,8 +224,10 @@ func TestHandWrittenClaims(t *testing.T) {
 		runtime.ReadMemStats(&before)
 		_, err := c.unmarshal(c.msg)
 		runtime.ReadMemStats(&after)
-		if !errors.Is(err, msgp.ErrShortBytes) {
+		if len(c.msg) < 1<<20 && !errors.Is(err, msgp.ErrShortBytes) {
 			t.Errorf("%s: error %v, want %v", c.name, err, msgp.ErrShortBytes)
+		} else if err == nil {
+			t.Errorf("%s: no error", c.name)
 		}
 		if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
 			t.Errorf("%s: allocated %d bytes for a message of %d", c.name, n, len(c.msg))

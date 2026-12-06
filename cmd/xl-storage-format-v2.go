@@ -868,6 +868,10 @@ const (
 	// xlLegacyVersionHint: a legacy version takes one byte at least (an
 	// empty map), a real one hundreds; past the reserve they grow once.
 	xlLegacyVersionHint = 32
+
+	// xlListVersionsHint is the most FileInfo entries ListVersions reserves
+	// before the versions convert.
+	xlListVersionsHint = 1024
 )
 
 // versionsHint is the capacity reserved for the versions xl.meta declares
@@ -876,13 +880,15 @@ func versionsHint(versions, size, least int) int {
 	return min(versions, size/least)
 }
 
-// appendVersion appends v to versions, growing them at most once beyond
-// the reserve to the want versions declared in all.
-func appendVersion(versions []xlMetaV2ShallowVersion, v xlMetaV2ShallowVersion, want int) []xlMetaV2ShallowVersion {
-	if len(versions) == cap(versions) {
-		versions = slices.Grow(versions, max(want-len(versions), 1))
+// appendWant appends v to s. Past its capacity it doubles s, but never
+// beyond the want elements declared in all: the room follows the elements
+// decoded, so a valid prefix before junk cannot make it reserve for the
+// whole declared count.
+func appendWant[T any](s []T, v T, want int) []T {
+	if len(s) == cap(s) {
+		s = slices.Grow(s, min(max(len(s), 1), max(want-len(s), 1)))
 	}
-	return append(versions, v)
+	return append(s, v)
 }
 
 // decodeVersions will decode a number of versions from a buffer
@@ -1009,7 +1015,7 @@ func (x *xlMetaV2) loadIndexed(buf xlMetaBuf, data xlMetaInlineData) error {
 		if i == len(x.versions) {
 			// Past the reserve; appended before it is decoded, getIdx(i)
 			// below reads it.
-			x.versions = appendVersion(x.versions, xlMetaV2ShallowVersion{}, versions)
+			x.versions = appendWant(x.versions, xlMetaV2ShallowVersion{}, versions)
 		}
 		ver := &x.versions[i]
 		_, err = ver.header.unmarshalV(headerV, hdr)
@@ -1168,7 +1174,7 @@ func (x *xlMetaV2) loadLegacy(buf []byte) error {
 				}
 				end := len(allMeta) - len(bts)
 				// We reference the marshaled data, so we don't have to re-marshal.
-				x.versions = appendVersion(x.versions, xlMetaV2ShallowVersion{
+				x.versions = appendWant(x.versions, xlMetaV2ShallowVersion{
 					header: tmp.header(),
 					meta:   allMeta[start:end],
 				}, int(zb0002))
@@ -1940,7 +1946,9 @@ func (x xlMetaV2) ToFileInfo(volume, path, versionID string, inclFreeVers, allPa
 // showPendingDeletes is set to true if ListVersions needs to list objects marked deleted
 // but waiting to be replicated
 func (x xlMetaV2) ListVersions(volume, path string, allParts bool) ([]FileInfo, error) {
-	versions := make([]FileInfo, 0, len(x.versions))
+	// A FileInfo is ten times a shallow version: reserve no more than
+	// xlListVersionsHint, and grow with the versions that convert.
+	versions := make([]FileInfo, 0, min(len(x.versions), xlListVersionsHint))
 	var err error
 
 	var dst xlMetaV2Version
@@ -1954,7 +1962,7 @@ func (x xlMetaV2) ListVersions(volume, path string, allParts bool) ([]FileInfo, 
 			return versions, err
 		}
 		fi.NumVersions = len(x.versions)
-		versions = append(versions, fi)
+		versions = appendWant(versions, fi, len(x.versions))
 	}
 
 	for i := range versions {
@@ -2243,7 +2251,10 @@ func (x xlMetaBuf) ListVersions(volume, path string, allParts bool) ([]FileInfo,
 	}
 	var succModTime time.Time
 	isLatest := true
-	dst := make([]FileInfo, 0, vers)
+	// vers is declared by the buffer and a FileInfo is 584 bytes: reserve
+	// no more than xlListVersionsHint, and grow with the versions that
+	// convert.
+	dst := make([]FileInfo, 0, min(vers, xlListVersionsHint))
 	var xl xlMetaV2Version
 	err = decodeVersions(buf, vers, func(idx int, hdr, meta []byte) error {
 		if _, err := xl.unmarshalV(metaV, meta); err != nil {
@@ -2262,7 +2273,7 @@ func (x xlMetaBuf) ListVersions(volume, path string, allParts bool) ([]FileInfo,
 		isLatest = false
 		succModTime = xl.getModTime()
 
-		dst = append(dst, fi)
+		dst = appendWant(dst, fi, vers)
 		return nil
 	})
 	return dst, err

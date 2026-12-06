@@ -425,17 +425,11 @@ func (r *metacacheReader) forwardTo(s string) error {
 			r.err = err
 			return err
 		}
-		// Read name without allocating more than 1 buffer.
-		sz, err := r.mr.ReadStringHeader()
-		if err != nil {
-			r.err = err
-			return err
-		}
-		if cap(tmp) < int(sz) {
-			tmp = make([]byte, 0, sz+256)
-		}
-		tmp = tmp[:sz]
-		_, err = r.mr.R.ReadFull(tmp)
+		// Read the name into tmp, reused. The length comes from a peer or
+		// a drive: ReadStringAsBytes grows the buffer with the data read
+		// instead of reserving the declared length (note 103).
+		var err error
+		tmp, err = r.mr.ReadStringAsBytes(tmp[:0])
 		if err != nil {
 			r.err = err
 			return err

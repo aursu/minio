@@ -94,3 +94,11 @@ allocate 4 MiB at most (`claimBudget` of `msgp-claims_test.go`), and
 this change (the table above). On media-gw (golang:1.27.4): vet, the
 xl.meta, inline data, data usage, xl-storage and metacache tests in
 `cmd`, `make lint`.
+
+## Correction (2026-12-06)
+
+Not every hand decoder in `cmd` was covered. `metacacheReader.forwardTo`
+read a name's string header itself and reserved its declared length; it
+also overflowed `uint32` near 2^32 and panicked. `xlMetaBuf.ListVersions`
+and `xlMetaV2.ListVersions` reserved a 584-byte `FileInfo` per declared
+version. All three are fixed in note 103.
