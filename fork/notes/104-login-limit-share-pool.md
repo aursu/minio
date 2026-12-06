@@ -66,6 +66,12 @@ are log lines, not refused or allowed logins; not changed.
   a test grid of two managers, 20 `Call`s of one batch. The batch is
   never handed out by the pool afterwards and stays unchanged. Fails on
   `master`.
+- `TestLoginLimitShareSendConcurrent`: the real `send` over a test grid of
+  three managers, to two peers, 200 times, while both peers send their own
+  batches back and they are decoded from the same pool. Every batch must
+  arrive as sent, and the batch being sent must not change. On `master`,
+  with `-race`: two data races reported, and the batch being sent was
+  replaced mid-send.
 - `TestLoginLimiterSlowAttemptKeepsFailures`
   (`internal/loginlimit/limiter_test.go`): `Lockout` 10 s, `MaxFailures`
   3, each attempt lasting 11 s; the third failure locks out. Fails on
