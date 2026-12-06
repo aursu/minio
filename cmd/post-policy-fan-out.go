@@ -21,6 +21,8 @@ import (
 	"bytes"
 	"context"
 	"maps"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/minio/minio-go/v7"
@@ -38,6 +40,58 @@ type fanOutOptions struct {
 	KmsCtx   kms.Context
 	Checksum *hash.Checksum
 	MD5Hex   string
+}
+
+// fanOutMetadataHeaders are the headers besides user metadata that a
+// fan-out entry may set: the entity headers a plain POST stores from its
+// form (supportedHeaders), without the x-amz- ones, which a plain PUT
+// checks on their own.
+var fanOutMetadataHeaders = []string{
+	"content-type",
+	"cache-control",
+	"content-language",
+	"content-encoding",
+	"content-disposition",
+	"expires",
+}
+
+// fanOutMetadata returns the metadata of a fan-out entry as the server
+// stores it, or, with ok false, the first key in sorted order that the entry
+// may not set. User metadata ("x-amz-meta-", "x-minio-meta-", compared
+// without case) is kept as given; the headers of fanOutMetadataHeaders are
+// stored under their lower-case names, as extractMetadataFromMime stores
+// them; every other key is refused.
+//
+// fanOutPutObject stores what this returns as the object's metadata. The
+// server reads "x-minio-internal-*" (encryption, compression, archive index)
+// and "x-amz-object-lock-*" (retention, legal hold) from there as its own
+// state, and GET and HEAD send every key without such a prefix back as a
+// response header (setObjectHeaders): a plain PUT never stores either kind
+// from a client.
+func fanOutMetadata(metadata map[string]string) (stored map[string]string, refused string, ok bool) {
+	stored = make(map[string]string, len(metadata))
+	for _, k := range slices.Sorted(maps.Keys(metadata)) {
+		if stringsHasPrefixFold(k, "x-amz-meta-") || stringsHasPrefixFold(k, "x-minio-meta-") {
+			stored[k] = metadata[k]
+			continue
+		}
+		h := strings.ToLower(k)
+		if !slices.Contains(fanOutMetadataHeaders, h) {
+			return nil, k, false
+		}
+		stored[h] = metadata[k]
+	}
+	return stored, "", true
+}
+
+// fanOutErrorKey shortens a key named in an error description: the key comes
+// from the request, which is not authenticated yet when the list is read.
+func fanOutErrorKey(k string) string {
+	const maxLen = 64
+	if len(k) > maxLen {
+		return k[:maxLen] + "..."
+	}
+	return k
 }
 
 // fanOutPutObject takes an input source reader and fans out multiple PUT operations
