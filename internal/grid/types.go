@@ -394,8 +394,11 @@ func (u *URLValues) UnmarshalMsg(bts []byte) (o []byte, err error) {
 			return o, err
 		}
 		// The count is declared by the peer: reserve no more than
-		// maxClaimHint before the strings decode.
-		zb0002 = make([]string, 0, min(zb0005, maxClaimHint))
+		// maxClaimHint before the strings decode. No values decode to a
+		// nil slice, as before.
+		if zb0005 > 0 {
+			zb0002 = make([]string, 0, min(zb0005, maxClaimHint))
+		}
 		for zb0003 := range zb0005 {
 			var v string
 			v, bts, err = msgp.ReadStringBytes(bts)

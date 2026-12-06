@@ -166,6 +166,60 @@ func TestXLMetaListVersionsReserve(t *testing.T) {
 	}
 }
 
+// ListVersions reserves at most xlListVersionsHint and doubles past it:
+// objects with more versions than that list all of them, newest first, in
+// both forms.
+func TestXLMetaListVersionsGrowth(t *testing.T) {
+	for _, n := range []int{xlListVersionsHint, xlListVersionsHint + 1, 3000} {
+		var src xlMetaV2
+		ids := make([]string, n)
+		for i := range n {
+			id := uuid.New()
+			ids[i] = id.String()
+			v := xlMetaV2Version{
+				Type:             DeleteType,
+				DeleteMarker:     &xlMetaV2DeleteMarker{VersionID: id, ModTime: time.Unix(0, int64(n-i)).UnixNano()},
+				WrittenByVersion: globalVersionUnix,
+			}
+			meta, err := v.MarshalMsg(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src.versions = append(src.versions, xlMetaV2ShallowVersion{header: v.header(), meta: meta})
+		}
+		src.metaV = xlMetaVersion
+		raw, err := src.AppendTo(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf, _, err := isIndexedMetaV2(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var x xlMetaV2
+		if err = x.Load(raw); err != nil {
+			t.Fatal(err)
+		}
+		for name, list := range map[string]func() ([]FileInfo, error){
+			"xlMetaBuf": func() ([]FileInfo, error) { return buf.ListVersions("bucket", "object", false) },
+			"xlMetaV2":  func() ([]FileInfo, error) { return x.ListVersions("bucket", "object", false) },
+		} {
+			fis, err := list()
+			if err != nil {
+				t.Fatalf("%s, %d versions: %v", name, n, err)
+			}
+			if len(fis) != n {
+				t.Fatalf("%s: listed %d of %d versions", name, len(fis), n)
+			}
+			for i, fi := range fis {
+				if fi.VersionID != ids[i] {
+					t.Fatalf("%s, %d versions: version %d is %s, want %s", name, n, i, fi.VersionID, ids[i])
+				}
+			}
+		}
+	}
+}
+
 // appendIndexedV1 appends n indexed versions of the smallest kind,
 // xlIndexedVersionMin bytes each: a header of version 1 and empty metadata.
 func appendIndexedV1(b []byte, n int) []byte {

@@ -19,7 +19,7 @@ Date: 2026-12-06. Follow-up of notes 98 and 100, from a review of
   `ListVersions` use it.
 - **`URLValues.UnmarshalMsg`** (`internal/grid/types.go`) reserves at most
   `maxClaimHint` values of a key and appends. Before, it made the declared
-  count.
+  count. A key with no values still decodes to a nil slice, as before.
 
 ## Why
 
@@ -105,6 +105,17 @@ bytes, 1 MiB inputs unless stated:
   `master`: 38 MB.
 - `TestHandWrittenClaims` (`internal/grid/types_test.go`): a key's values
   claimed and backed by 4 MiB of non-strings. On `master`: 64 MiB.
+
+That the growth keeps real data whole, on `master` and here alike:
+
+- `TestXLMetaListVersionsGrowth`: 1024, 1025 and 3000 delete markers list
+  completely and newest first, through `xlMetaBuf` and `xlMetaV2`.
+- `TestMarshalUnmarshalURLValuesMany`: a key with 3072 values, one with
+  one and one with none round-trip; the empty one is a nil slice.
+- The existing `Test_metacacheReader_*` (including `forwardTo`) and
+  `TestXLMetaVersionsGrowth`.
+
+The new tests in `cmd` and `internal/grid` also pass with `GOARCH=386`.
 
 On media-gw: vet; the decoder, metacache, xl.meta, xl-storage, data usage
 and msgp tests in `cmd` (the six `TestXLStorage*` permission tests fail as
