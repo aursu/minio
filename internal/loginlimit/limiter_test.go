@@ -94,6 +94,23 @@ func TestLoginLimiterBackoffAndLockout(t *testing.T) {
 	wantWait(t, l, dn, addr, time.Second)
 }
 
+// An attempt that takes longer than Lockout keeps the failures before it:
+// its failure is counted while it is still in flight.
+func TestLoginLimiterSlowAttemptKeepsFailures(t *testing.T) {
+	limits := Limits{Backoff: time.Second, BackoffFactor: 1, MaxFailures: 3, Lockout: 10 * time.Second}
+	l, c := testLimiter(limits)
+	for n := 1; n <= 3; n++ {
+		if ok, wait := l.Attempt(dn, addr); !ok {
+			t.Fatalf("attempt %d refused, wait %v", n, wait)
+		}
+		c.advance(11 * time.Second) // the attempt outlasts Lockout
+		if locked := l.Failed(dn, addr) != ""; locked != (n == 3) {
+			t.Fatalf("failure %d: lockout %v, want %v", n, locked, n == 3)
+		}
+		c.advance(time.Second)
+	}
+}
+
 func TestLoginLimiterStaticPeriod(t *testing.T) {
 	limits := defaultLimits
 	limits.BackoffFactor = 1

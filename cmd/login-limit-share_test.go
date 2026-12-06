@@ -20,10 +20,15 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/minio/minio/internal/grid"
 	"github.com/minio/minio/internal/loginlimit"
+	xnet "github.com/minio/pkg/v3/net"
 )
 
 // The queue keeps at most loginLimitShareMaxQueue events of each limiter,
@@ -169,5 +174,114 @@ func TestLoginLimitBatchPoolReuse(t *testing.T) {
 			}
 			out.Recycle()
 		}
+	}
+}
+
+// A Call returns the batch it sent to nobody: send passes one batch to a
+// Call per peer in parallel, and a batch put into the pool would be taken,
+// zeroed and filled by a batch another server sends while other Calls
+// still read it.
+func TestLoginLimitCallKeepsBatch(t *testing.T) {
+	g, err := grid.SetupTestGrid(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Cleanup()
+	if err = loginLimitEventsRPC.Register(g.Managers[1], func(*grid.JSON[loginLimitBatch]) (grid.NoPayload, *grid.RemoteErr) {
+		return grid.NewNoPayload(), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	conn := g.Managers[0].Connection(g.Hosts[1])
+	batch := &loginLimitBatch{Builtin: []loginlimit.Event{{Kind: loginlimit.EventFailed, Account: "user", Addr: "192.0.2.1"}}}
+	for range 20 {
+		if _, err = loginLimitEventsRPC.Call(t.Context(), conn, loginLimitBatchPool.NewJSONWith(batch)); err != nil {
+			t.Fatal(err)
+		}
+		if loginLimitBatchPool.NewJSON().Value() == batch {
+			t.Fatal("the batch sent was put into the pool and handed out again")
+		}
+		if batch.len() != 1 {
+			t.Fatalf("the batch sent changed: %+v", *batch)
+		}
+	}
+}
+
+// loginLimitTestBatch is a batch of n failures of account, as one server
+// queues them in an interval.
+func loginLimitTestBatch(account string, n int) *loginLimitBatch {
+	b := &loginLimitBatch{}
+	for i := range n {
+		b.Builtin = append(b.Builtin, loginlimit.Event{Kind: loginlimit.EventFailed, Account: account, Addr: fmt.Sprintf("192.0.2.%d", i%250+1)})
+	}
+	return b
+}
+
+// send passes one batch to a Call per peer, in parallel, while the peers'
+// own batches arrive and are decoded from the same pool. Every batch must
+// arrive whole and as sent, and the batch being sent must not change. Run
+// with -race: on a Call that recycles the shared batch, the race detector
+// reports a decode writing into it while another Call marshals it.
+func TestLoginLimitShareSendConcurrent(t *testing.T) {
+	g, err := grid.SetupTestGrid(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Cleanup()
+
+	const events = 50
+	var bad atomic.Int64
+	for _, m := range g.Managers {
+		if err = loginLimitEventsRPC.Register(m, func(req *grid.JSON[loginLimitBatch]) (grid.NoPayload, *grid.RemoteErr) {
+			b := req.Value()
+			if len(b.LDAP) != 0 || len(b.Builtin) != events {
+				bad.Add(1)
+				return grid.NewNoPayload(), nil
+			}
+			for _, e := range b.Builtin[1:] {
+				if e.Account != b.Builtin[0].Account {
+					bad.Add(1)
+					break
+				}
+			}
+			return grid.NewNoPayload(), nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	saved := globalNotificationSys
+	defer func() { globalNotificationSys = saved }()
+	var peers []*peerRESTClient
+	for _, host := range g.Hosts[1:] {
+		conn := g.Managers[0].Connection(host)
+		peers = append(peers, &peerRESTClient{host: &xnet.Host{Name: host}, gridConn: func() *grid.Connection { return conn }})
+	}
+	globalNotificationSys = &NotificationSys{peerClients: peers}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, m := range g.Managers[1:] {
+		conn := m.Connection(g.Hosts[0])
+		account := fmt.Sprintf("peer-%d", i+1)
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				_, _ = loginLimitEventsRPC.Call(ctx, conn, loginLimitBatchPool.NewJSONWith(loginLimitTestBatch(account, events)))
+			}
+		})
+	}
+
+	for range 200 {
+		batch := loginLimitTestBatch("self", events)
+		globalLoginLimitShare.send(ctx, batch)
+		if batch.len() != events || batch.Builtin[0].Account != "self" {
+			t.Fatalf("the batch sent changed: %d events", batch.len())
+		}
+	}
+	cancel()
+	wg.Wait()
+	if n := bad.Load(); n > 0 {
+		t.Fatalf("%d batches arrived with other events than were sent", n)
 	}
 }
