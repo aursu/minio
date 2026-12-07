@@ -18,7 +18,9 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -60,6 +62,78 @@ type loginLimitBatch struct {
 }
 
 func (b *loginLimitBatch) len() int { return len(b.LDAP) + len(b.Builtin) }
+
+// UnmarshalJSON decodes a batch from another server event by event and
+// refuses it at the event past loginLimitShareMaxEvents, before decoding
+// the rest (note 107). Decoded at once, a frame of empty events ("{}", 3
+// bytes for an Event of 40) took 77 times its size before
+// applyLoginLimitBatch could count them. A byte limit would not do: events
+// carry account names of any length, and 10000 events with 1 KiB names
+// take 10.8 MB.
+func (b *loginLimitBatch) UnmarshalJSON(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := loginLimitBatchDelim(dec, '{'); err != nil {
+		return err
+	}
+	n := 0
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		var dst *[]loginlimit.Event
+		switch tok {
+		case "ldap":
+			dst = &b.LDAP
+		case "builtin":
+			dst = &b.Builtin
+		default:
+			// A field of a later version: its bytes, not more.
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return err
+			}
+			continue
+		}
+		tok, err = dec.Token()
+		if err != nil {
+			return err
+		}
+		if tok == nil {
+			continue
+		}
+		if tok != json.Delim('[') {
+			return errLoginLimitBatch
+		}
+		for dec.More() {
+			if n == loginLimitShareMaxEvents {
+				return errLoginLimitBatch
+			}
+			var e loginlimit.Event
+			if err := dec.Decode(&e); err != nil {
+				return err
+			}
+			*dst = append(*dst, e)
+			n++
+		}
+		if err := loginLimitBatchDelim(dec, ']'); err != nil {
+			return err
+		}
+	}
+	return loginLimitBatchDelim(dec, '}')
+}
+
+// loginLimitBatchDelim reads the next token, which must be want.
+func loginLimitBatchDelim(dec *json.Decoder, want json.Delim) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok != want {
+		return errLoginLimitBatch
+	}
+	return nil
+}
 
 var (
 	loginLimitBatchPool = grid.NewJSONPool[loginLimitBatch]()

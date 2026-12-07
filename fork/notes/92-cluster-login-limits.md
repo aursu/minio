@@ -72,6 +72,9 @@ never fails, refuses a login or makes one wait:
   disconnected peer is not logged, as for every other peer call;
 - a received batch larger than any server sends is refused whole; an
   invalid event is skipped and logged;
+  *Correction (2026-12-07, note 107):* refused only after the whole frame
+  was decoded, at up to 77 times its size; it is now refused at the event
+  past the limit, while decoding;
 - a server that is down, restarting or older than this change misses the
   events and counts what it sees (an older server answers the unknown
   handler with an error, logged once).
