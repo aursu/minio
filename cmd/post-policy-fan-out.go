@@ -20,6 +20,8 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -31,7 +33,45 @@ import (
 	"github.com/minio/minio/internal/hash"
 	xhttp "github.com/minio/minio/internal/http"
 	"github.com/minio/minio/internal/kms"
+	"golang.org/x/net/http/httpguts"
 )
+
+// maxFanOutEntries bounds the entries of one fan-out request (note 106).
+// Each entry is an upload of the same data; the list's bytes alone (about
+// 20 MiB) allowed some 1.7 million of them.
+const maxFanOutEntries = 10000
+
+// parseFanOutList decodes the entries of an x-minio-fanout-list, at most
+// maxFanOutEntries, and checks each entry's metadata (fanOutMetadata). It
+// runs after the signature and the signer's fan-out permission for the
+// form's key are checked: decoded entries take several times the list's
+// bytes, and one entry's metadata map can take the whole list.
+func parseFanOutList(list string) ([]minio.PutObjectFanOutEntry, APIError) {
+	var entries []minio.PutObjectFanOutEntry
+	dec := json.NewDecoder(strings.NewReader(list))
+	for dec.More() {
+		if len(entries) == maxFanOutEntries {
+			apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
+			apiErr.Description = fmt.Sprintf("%s (more than %d fan-out entries)", apiErr.Description, maxFanOutEntries)
+			return nil, apiErr
+		}
+		var e minio.PutObjectFanOutEntry
+		if err := dec.Decode(&e); err != nil {
+			apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
+			apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, err)
+			return nil, apiErr
+		}
+		stored, refused, ok := fanOutMetadata(e.UserMetadata)
+		if !ok {
+			apiErr := errorCodes.ToAPIErr(ErrUnsupportedMetadata)
+			apiErr.Description = fmt.Sprintf("%s (fan-out metadata key %q)", apiErr.Description, fanOutErrorKey(refused))
+			return nil, apiErr
+		}
+		e.UserMetadata = stored
+		entries = append(entries, e)
+	}
+	return entries, APIError{}
+}
 
 type fanOutOptions struct {
 	Kind     crypto.Type
@@ -60,7 +100,11 @@ var fanOutMetadataHeaders = []string{
 // may not set. User metadata ("x-amz-meta-", "x-minio-meta-", compared
 // without case) is kept as given; the headers of fanOutMetadataHeaders are
 // stored under their lower-case names, as extractMetadataFromMime stores
-// them; every other key is refused.
+// them; every other key is refused. So are a user metadata key without a
+// name after its prefix, a key that is not a valid header field name (GET
+// and HEAD could not send it back), and a key that differs from another
+// only in case (a plain request cannot send both; stored, GET and HEAD
+// would return either value).
 //
 // fanOutPutObject stores what this returns as the object's metadata. The
 // server reads "x-minio-internal-*" (encryption, compression, archive index)
@@ -69,13 +113,24 @@ var fanOutMetadataHeaders = []string{
 // response header (setObjectHeaders): a plain PUT never stores either kind
 // from a client.
 func fanOutMetadata(metadata map[string]string) (stored map[string]string, refused string, ok bool) {
+	if len(metadata) == 0 {
+		return nil, "", true
+	}
 	stored = make(map[string]string, len(metadata))
+	seen := make(map[string]struct{}, len(metadata))
 	for _, k := range slices.Sorted(maps.Keys(metadata)) {
-		if stringsHasPrefixFold(k, "x-amz-meta-") || stringsHasPrefixFold(k, "x-minio-meta-") {
+		h := strings.ToLower(k)
+		if _, twin := seen[h]; twin || !httpguts.ValidHeaderFieldName(k) {
+			return nil, k, false
+		}
+		seen[h] = struct{}{}
+		if strings.HasPrefix(h, "x-amz-meta-") || strings.HasPrefix(h, "x-minio-meta-") {
+			if h == "x-amz-meta-" || h == "x-minio-meta-" {
+				return nil, k, false
+			}
 			stored[k] = metadata[k]
 			continue
 		}
-		h := strings.ToLower(k)
 		if !slices.Contains(fanOutMetadataHeaders, h) {
 			return nil, k, false
 		}
@@ -85,7 +140,7 @@ func fanOutMetadata(metadata map[string]string) (stored map[string]string, refus
 }
 
 // fanOutErrorKey shortens a key named in an error description: the key comes
-// from the request, which is not authenticated yet when the list is read.
+// from the request and may take most of the list.
 func fanOutErrorKey(k string) string {
 	const maxLen = 64
 	if len(k) > maxLen {
