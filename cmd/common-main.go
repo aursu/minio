@@ -205,7 +205,7 @@ func minioConfigToConsoleFeatures() {
 }
 
 func buildOpenIDConsoleConfig() consoleoauth2.OpenIDPCfg {
-	pcfgs := globalIAMSys.OpenIDConfig.ProviderCfgs
+	pcfgs := globalIAMSys.OpenIDConfig().ProviderCfgs
 	m := make(map[string]consoleoauth2.ProviderConfig, len(pcfgs))
 	for name, cfg := range pcfgs {
 		callback := getConsoleEndpoints()[0] + "/oauth_callback"

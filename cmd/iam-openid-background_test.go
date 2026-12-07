@@ -1,0 +1,152 @@
+// Copyright (c) 2015-2026 MinIO, Inc.
+//
+// This file is part of MinIO Object Storage stack
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+package cmd
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/base64"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/minio/minio/internal/arn"
+	"github.com/minio/minio/internal/config"
+	"github.com/minio/pkg/v3/policy"
+)
+
+// An OpenID provider that does not answer at start-up does not hold back
+// the IAM sub-system (fork note 110): OpenID is retried in the background;
+// until it answers, OpenID logins are not ready and a credential with a
+// role ARN finds no role policy and is denied; once it answers, its role
+// ARNs are served.
+func TestOpenIDInitializedInBackground(t *testing.T) {
+	var providerUp atomic.Bool
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !providerUp.Load() {
+			http.Error(w, "provider down", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":"%s/auth","token_endpoint":"%s/token",`+
+				`"userinfo_endpoint":"%s/userinfo","jwks_uri":"%s/jwks","scopes_supported":["openid"]}`,
+				srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
+		case "/jwks":
+			fmt.Fprint(w, `{"keys":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := newServerConfig()
+	kvs := cfg[config.IdentityOpenIDSubSys][config.Default]
+	kvs.Set("config_url", srv.URL+"/.well-known/openid-configuration")
+	kvs.Set("client_id", "fork-note-110")
+	kvs.Set("role_policy", "readwrite")
+	cfg[config.IdentityOpenIDSubSys][config.Default] = kvs
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	sys := &IAMSys{}
+	if sys.loadOpenID(ctx, cfg) {
+		t.Fatal("OpenID initialized while its provider is down")
+	}
+	sys.openIDPending.Store(true)
+	empty := map[arn.ARN]string{}
+	sys.roles.Store(&empty)
+
+	if !sys.OpenIDPending() {
+		t.Fatal("OpenID not pending while its provider is down")
+	}
+	if sys.OpenIDConfig().Enabled {
+		t.Fatal("OpenID enabled before it is initialized")
+	}
+
+	// The role ARN this configuration gets once OpenID is initialized:
+	// the resource ID is a hash of the client ID (openid.LookupConfig).
+	clientIDHash := sha1.Sum([]byte("fork-note-110"))
+	roleArn, err := arn.NewIAMRoleARN(base64.RawURLEncoding.EncodeToString(clientIDHash[:]), globalSite.Region())
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := policy.Args{
+		Action:     policy.GetObjectAction,
+		BucketName: "bucket",
+		ObjectName: "object",
+		Claims:     map[string]any{roleArnClaim: roleArn.String()},
+	}
+	if sys.IsAllowedSTS(args, "openid-parent") {
+		t.Fatal("a role ARN credential is allowed before OpenID is initialized")
+	}
+
+	// Readers of the configuration and the roles while the background
+	// initialization replaces them (run with -race).
+	var readers sync.WaitGroup
+	stop := make(chan struct{})
+	for range 4 {
+		readers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = sys.OpenIDConfig().GetIAMPolicyClaimName()
+				_ = maps.Clone(sys.roleMap())
+				_ = sys.HasRolePolicy()
+			}
+		})
+	}
+
+	go sys.initOpenIDInBackground(ctx, cfg)
+	time.Sleep(500 * time.Millisecond)
+	if !sys.OpenIDPending() {
+		t.Fatal("OpenID initialized while its provider is still down")
+	}
+	providerUp.Store(true)
+
+	deadline := time.Now().Add(15 * time.Second)
+	for sys.OpenIDPending() {
+		if time.Now().After(deadline) {
+			t.Fatal("OpenID not initialized 15 s after its provider came up")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	close(stop)
+	readers.Wait()
+
+	if !sys.OpenIDConfig().Enabled {
+		t.Fatal("OpenID initialized but not enabled")
+	}
+	if got := sys.roleMap()[roleArn]; got != "readwrite" {
+		t.Fatalf("role %s: policy %q, want %q", roleArn, got, "readwrite")
+	}
+	if !sys.HasRolePolicy() {
+		t.Fatal("no role policy after OpenID is initialized")
+	}
+}

@@ -96,13 +96,25 @@ type IAMSys struct {
 
 	iamRefreshInterval time.Duration
 
-	LDAPConfig   xldap.Config  // only valid if usersSysType is LDAPUsers
-	OpenIDConfig openid.Config // only valid if OpenID is configured
-	STSTLSConfig xtls.Config   // only valid if STS TLS is configured
+	LDAPConfig   xldap.Config // only valid if usersSysType is LDAPUsers
+	STSTLSConfig xtls.Config  // only valid if STS TLS is configured
+
+	// openIDConfig is set once OpenID is initialized; until then
+	// OpenIDConfig() returns a disabled configuration. OpenID may be
+	// initialized after the IAM store (initOpenIDInBackground), so it is
+	// read without the lock by request handlers.
+	openIDConfig atomic.Pointer[openid.Config]
+
+	// openIDPending is true while OpenID is configured but not yet
+	// initialized (its provider has not answered).
+	openIDPending atomic.Bool
 
 	usersSysType UsersSysType
 
-	rolesMap map[arn.ARN]string
+	// roles maps role ARNs (OpenID, AuthN plugin) to their policies. It
+	// is replaced, never changed in place: OpenID adds its roles when it
+	// is initialized after the IAM store.
+	roles atomic.Pointer[map[arn.ARN]string]
 
 	// Persistence layer for IAM subsystem
 	store *IAMStoreSys
@@ -206,6 +218,78 @@ func (sys *IAMSys) Initialized() bool {
 	return sys.store != nil
 }
 
+// OpenIDConfig returns the OpenID configuration, or a disabled one while
+// OpenID is not initialized.
+func (sys *IAMSys) OpenIDConfig() *openid.Config {
+	if c := sys.openIDConfig.Load(); c != nil {
+		return c
+	}
+	return &openid.Config{}
+}
+
+// OpenIDPending reports whether OpenID is configured but its provider has
+// not answered yet; OpenID logins are refused as not ready until then.
+func (sys *IAMSys) OpenIDPending() bool {
+	return sys.openIDPending.Load()
+}
+
+// roleMap returns the role ARNs and their policies.
+func (sys *IAMSys) roleMap() map[arn.ARN]string {
+	if m := sys.roles.Load(); m != nil {
+		return *m
+	}
+	return nil
+}
+
+// loadOpenID makes one attempt to initialize OpenID and reports whether it
+// succeeded. OpenID that is not configured initializes at once (disabled).
+func (sys *IAMSys) loadOpenID(ctx context.Context, s config.Config) bool {
+	openidConfig, err := openid.LookupConfig(s,
+		xhttp.WithUserAgent(NewHTTPTransport(), func() string {
+			return getUserAgent(getMinioMode())
+		}), xhttp.DrainBody, globalSite.Region())
+	if err != nil {
+		iamLogIf(ctx, fmt.Errorf("Unable to initialize OpenID: %w", err), logger.WarningKind)
+		return false
+	}
+	sys.openIDConfig.Store(&openidConfig)
+	return true
+}
+
+// initOpenIDInBackground retries OpenID until its provider answers, then
+// adds its role ARNs and starts serving OpenID logins. It runs when the
+// provider did not answer at start-up, so that the IAM store does not wait
+// for it (fork note 110).
+func (sys *IAMSys) initOpenIDInBackground(ctx context.Context, s config.Config) {
+	r := rand.New(rand.NewSource(time.Now().UnixNano()))
+	for {
+		retryInterval := time.Duration(r.Float64() * float64(3*time.Second))
+		logger.Info("Waiting for OpenID to be initialized.. (retrying in %s)", retryInterval)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retryInterval):
+		}
+		if sys.loadOpenID(ctx, s) {
+			break
+		}
+	}
+
+	sys.Lock()
+	roles := maps.Clone(sys.roleMap())
+	if roles == nil {
+		roles = make(map[arn.ARN]string)
+	}
+	maps.Copy(roles, sys.OpenIDConfig().GetRoleInfo())
+	sys.roles.Store(&roles)
+	sys.printIAMRoles()
+	sys.Unlock()
+
+	// Roles first: a login accepted from here on finds its role policy.
+	sys.openIDPending.Store(false)
+	logger.Info("OpenID initialized; OpenID logins are served from now on")
+}
+
 // Load - loads all credentials, policies and policy mappings.
 func (sys *IAMSys) Load(ctx context.Context, firstTime bool) error {
 	loadStartTime := time.Now()
@@ -256,10 +340,9 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 	r := rand.New(rand.NewSource(time.Now().UnixNano()))
 
 	var (
-		openidInit bool
-		ldapInit   bool
-		authNInit  bool
-		authZInit  bool
+		ldapInit  bool
+		authNInit bool
+		authZInit bool
 	)
 
 	stsTLSConfig, err := xtls.Lookup(s[config.IdentityTLSSubSys][config.Default])
@@ -274,22 +357,18 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 		sys.Unlock()
 	}
 
-	for {
-		if !openidInit {
-			openidConfig, err := openid.LookupConfig(s,
-				xhttp.WithUserAgent(NewHTTPTransport(), func() string {
-					return getUserAgent(getMinioMode())
-				}), xhttp.DrainBody, globalSite.Region())
-			if err != nil {
-				iamLogIf(ctx, fmt.Errorf("Unable to initialize OpenID: %w", err), logger.WarningKind)
-			} else {
-				openidInit = true
-				sys.Lock()
-				sys.OpenIDConfig = openidConfig
-				sys.Unlock()
-			}
-		}
+	// OpenID is the one provider that answers over the network when it is
+	// looked up (its discovery document). It is tried once here; if its
+	// provider does not answer, the IAM store, built-in users and service
+	// accounts come up without it and OpenID keeps being retried in the
+	// background (initOpenIDInBackground). Until then OpenID logins and
+	// AssumeRoleWithWebIdentity are refused as not ready, and credentials
+	// issued through OpenID find no role policy and no policy claim name,
+	// so they are denied.
+	openidInit := sys.loadOpenID(ctx, s)
+	sys.openIDPending.Store(!openidInit)
 
+	for {
 		if !ldapInit {
 			// Initialize if LDAP is enabled
 			ldapConfig, err := xldap.Lookup(s, globalRootCAs)
@@ -344,11 +423,8 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 			}
 		}
 
-		if !openidInit || !ldapInit || !authNInit || !authZInit {
+		if !ldapInit || !authNInit || !authZInit {
 			retryInterval := time.Duration(r.Float64() * float64(3*time.Second))
-			if !openidInit {
-				logger.Info("Waiting for OpenID to be initialized.. (retrying in %s)", retryInterval)
-			}
 			if !ldapInit {
 				logger.Info("Waiting for LDAP to be initialized.. (retrying in %s)", retryInterval)
 			}
@@ -371,18 +447,23 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 	sys.initStore(objAPI, etcdClient)
 
 	// Initialize RoleARNs
-	sys.rolesMap = make(map[arn.ARN]string)
+	roles := make(map[arn.ARN]string)
 
-	// From OpenID
-	maps.Copy(sys.rolesMap, sys.OpenIDConfig.GetRoleInfo())
+	// From OpenID, if it is initialized already.
+	maps.Copy(roles, sys.OpenIDConfig().GetRoleInfo())
 
 	// From AuthN plugin if enabled.
 	if authn := newGlobalAuthNPluginFn(); authn != nil {
-		maps.Copy(sys.rolesMap, authn.GetRoleInfo())
+		maps.Copy(roles, authn.GetRoleInfo())
 	}
+	sys.roles.Store(&roles)
 
 	sys.printIAMRoles()
 	sys.Unlock()
+
+	if !openidInit {
+		go sys.initOpenIDInBackground(ctx, s)
+	}
 
 	retryCtx, cancel := context.WithCancel(ctx)
 
@@ -494,7 +575,7 @@ func (sys *IAMSys) periodicRoutines(ctx context.Context, baseInterval time.Durat
 					sys.purgeExpiredCredentialsForLDAP(ctx)
 					sys.updateGroupMembershipsForLDAP(ctx)
 				}
-				if sys.OpenIDConfig.ProviderEnabled() {
+				if sys.OpenIDConfig().ProviderEnabled() {
 					sys.purgeExpiredCredentialsForExternalSSO(ctx)
 				}
 			}
@@ -508,11 +589,11 @@ func (sys *IAMSys) periodicRoutines(ctx context.Context, baseInterval time.Durat
 
 // Prints IAM role ARNs.
 func (sys *IAMSys) printIAMRoles() {
-	if len(sys.rolesMap) == 0 {
+	if len(sys.roleMap()) == 0 {
 		return
 	}
 	var arns []string
-	for arn := range sys.rolesMap {
+	for arn := range sys.roleMap() {
 		arns = append(arns, arn.String())
 	}
 	sort.Strings(arns)
@@ -577,7 +658,7 @@ func (sys *IAMSys) loadWatchedEvent(ctx context.Context, event iamWatchEvent) (e
 
 // HasRolePolicy - returns if a role policy is configured for IAM.
 func (sys *IAMSys) HasRolePolicy() bool {
-	return len(sys.rolesMap) > 0
+	return len(sys.roleMap()) > 0
 }
 
 // GetRolePolicy - returns policies associated with a role ARN.
@@ -586,7 +667,7 @@ func (sys *IAMSys) GetRolePolicy(arnStr string) (arn.ARN, string, error) {
 	if err != nil {
 		return arn.ARN{}, "", fmt.Errorf("RoleARN parse err: %v", err)
 	}
-	rolePolicy, ok := sys.rolesMap[roleArn]
+	rolePolicy, ok := sys.roleMap()[roleArn]
 	if !ok {
 		return arn.ARN{}, "", fmt.Errorf("RoleARN %s is not defined.", arnStr)
 	}
@@ -1467,7 +1548,7 @@ func (sys *IAMSys) purgeExpiredCredentialsForExternalSSO(ctx context.Context) {
 			continue
 		}
 		roleArn = roleArns[0]
-		u, err := sys.OpenIDConfig.LookupUser(roleArn, puInfo.subClaimValue)
+		u, err := sys.OpenIDConfig().LookupUser(roleArn, puInfo.subClaimValue)
 		if err != nil {
 			iamLogIf(GlobalContext, err)
 			continue
@@ -2233,7 +2314,7 @@ func (sys *IAMSys) IsAllowedServiceAccount(args policy.Args, parentUser string) 
 			iamLogIf(GlobalContext, fmt.Errorf("error parsing role ARN %s: %v", roleArn, err))
 			return false
 		}
-		svcPolicies = newMappedPolicy(sys.rolesMap[arn]).toSlice()
+		svcPolicies = newMappedPolicy(sys.roleMap()[arn]).toSlice()
 	default:
 		// Check policy for parent user of service account.
 		svcPolicies, err = sys.PolicyDBGet(parentUser, args.Groups...)
@@ -2316,7 +2397,7 @@ func (sys *IAMSys) IsAllowedSTS(args policy.Args, parentUser string) bool {
 			iamLogIf(GlobalContext, fmt.Errorf("error parsing role ARN %s: %v", roleArn, err))
 			return false
 		}
-		policies = newMappedPolicy(sys.rolesMap[arn]).toSlice()
+		policies = newMappedPolicy(sys.roleMap()[arn]).toSlice()
 
 	default:
 		// Otherwise, inherit parent user's policy

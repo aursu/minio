@@ -95,7 +95,7 @@ func getOpenIDCfgNameFromClaims(claims map[string]any) (string, bool) {
 	roleArn := claims[roleArnClaim]
 
 	s := globalServerConfig.Clone()
-	configs, err := globalIAMSys.OpenIDConfig.GetConfigList(s)
+	configs, err := globalIAMSys.OpenIDConfig().GetConfigList(s)
 	if err != nil {
 		return "", false
 	}
@@ -116,12 +116,12 @@ func getOpenIDInfoFromClaims(claims map[string]any) madmin.OpenIDSpecificAccessK
 	}
 
 	info.ConfigName = cfgName
-	if displayNameClaim := globalIAMSys.OpenIDConfig.GetUserReadableClaim(cfgName); displayNameClaim != "" {
+	if displayNameClaim := globalIAMSys.OpenIDConfig().GetUserReadableClaim(cfgName); displayNameClaim != "" {
 		name, _ := claims[displayNameClaim].(string)
 		info.DisplayName = name
 		info.DisplayNameClaim = displayNameClaim
 	}
-	if idClaim := globalIAMSys.OpenIDConfig.GetUserIDClaim(cfgName); idClaim != "" {
+	if idClaim := globalIAMSys.OpenIDConfig().GetUserIDClaim(cfgName); idClaim != "" {
 		id, _ := claims[idClaim].(string)
 		info.UserID = id
 		info.UserIDClaim = idClaim

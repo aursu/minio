@@ -47,7 +47,7 @@ func (a adminAPIHandlers) ListAccessKeysOpenIDBulk(w http.ResponseWriter, r *htt
 		return
 	}
 
-	if !globalIAMSys.OpenIDConfig.Enabled {
+	if !globalIAMSys.OpenIDConfig().Enabled {
 		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAdminOpenIDNotEnabled), r.URL)
 		return
 	}
@@ -130,7 +130,7 @@ func (a adminAPIHandlers) ListAccessKeysOpenIDBulk(w http.ResponseWriter, r *htt
 	roleArnMap := make(map[string]string)
 	// Map of configs to a map of users to their access keys
 	cfgToUsersMap := make(map[string]map[string]madmin.OpenIDUserAccessKeys)
-	configs, err := globalIAMSys.OpenIDConfig.GetConfigList(s)
+	configs, err := globalIAMSys.OpenIDConfig().GetConfigList(s)
 	if err != nil {
 		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
 		return
@@ -181,7 +181,7 @@ func (a adminAPIHandlers) ListAccessKeysOpenIDBulk(w http.ResponseWriter, r *htt
 			continue // skip if not part of the target config
 		}
 		var id string
-		if idClaim := globalIAMSys.OpenIDConfig.GetUserIDClaim(matchingCfgName); idClaim != "" {
+		if idClaim := globalIAMSys.OpenIDConfig().GetUserIDClaim(matchingCfgName); idClaim != "" {
 			id, _ = accessKey.Claims[idClaim].(string)
 		}
 		if !userSet.IsEmpty() && !userSet.Contains(accessKey.ParentUser) && !userSet.Contains(id) {
@@ -192,7 +192,7 @@ func (a adminAPIHandlers) ListAccessKeysOpenIDBulk(w http.ResponseWriter, r *htt
 		// Add new user to map if not already present
 		if !ok {
 			var readableClaim string
-			if rc := globalIAMSys.OpenIDConfig.GetUserReadableClaim(matchingCfgName); rc != "" {
+			if rc := globalIAMSys.OpenIDConfig().GetUserReadableClaim(matchingCfgName); rc != "" {
 				readableClaim, _ = accessKey.Claims[rc].(string)
 			}
 			openIDUserAccessKeys = madmin.OpenIDUserAccessKeys{
