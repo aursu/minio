@@ -83,3 +83,13 @@ read the configuration and the roles (`-race`): pending clears, the role ARN
 
 On media-gw: the test with `-race`, the full `cmd` tests, the IAM/STS/policy
 tests with `-race`; the e2e above against the build of this branch.
+
+*Correction (same day):* the first version of the test changed
+`config.DefaultKVS` itself: `config.New` puts the package's default KVS
+slices into the new configuration, and `KVS.Set` replaces an existing key
+in place. Every later test then had OpenID pointing at the closed test
+server, its `IAMSys.Init` went to the background retry, and that goroutine
+raced with the next test's reset of globals (CI `make test-race`:
+`TestAPICopyObjectPartHandlerSanity`; reproduced on media-gw with the old
+test, gone with the fix). The test now clones the KVS and checks that the
+default `config_url` is still empty.

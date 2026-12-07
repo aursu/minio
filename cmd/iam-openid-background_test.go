@@ -25,6 +25,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -62,8 +63,10 @@ func TestOpenIDInitializedInBackground(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	// config.New shares the package's default KVS slices: copy before
+	// changing, or every later test gets this OpenID configuration.
 	cfg := newServerConfig()
-	kvs := cfg[config.IdentityOpenIDSubSys][config.Default]
+	kvs := slices.Clone(cfg[config.IdentityOpenIDSubSys][config.Default])
 	kvs.Set("config_url", srv.URL+"/.well-known/openid-configuration")
 	kvs.Set("client_id", "fork-note-110")
 	kvs.Set("role_policy", "readwrite")
@@ -148,5 +151,9 @@ func TestOpenIDInitializedInBackground(t *testing.T) {
 	}
 	if !sys.HasRolePolicy() {
 		t.Fatal("no role policy after OpenID is initialized")
+	}
+
+	if v := config.DefaultKVS[config.IdentityOpenIDSubSys].Get("config_url"); v != "" {
+		t.Fatalf("the default OpenID configuration was changed: config_url %q", v)
 	}
 }
