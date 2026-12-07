@@ -125,7 +125,7 @@ func TestRequestConnectOnPeerConnect(t *testing.T) {
 		select {
 		case <-finished:
 		case <-time.After(5 * time.Second):
-			t.Fatal("still running after the context was cancelled")
+			t.Fatal("still running after the context was canceled")
 		}
 	})
 }
