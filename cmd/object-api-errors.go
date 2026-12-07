@@ -172,7 +172,8 @@ func toObjectErr(oerr error, params ...string) error {
 		return apiErr
 	case io.ErrUnexpectedEOF.Error(), io.ErrShortWrite.Error(), context.Canceled.Error(), context.DeadlineExceeded.Error():
 		// Keep the cause: the startup retries (configRetriableErrors)
-		// retry these, except a cancellation.
+		// retry these. A cancellation here came from a peer as text: this
+		// server's own context.Canceled is returned above.
 		apiErr := IncompleteBody{Err: err}
 		if len(params) >= 1 {
 			apiErr.Bucket = params[0]

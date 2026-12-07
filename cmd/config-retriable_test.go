@@ -27,8 +27,10 @@ import (
 
 // A write cut short at startup, such as pool.bin saved to the drives of a
 // peer that is still starting, is retried although it is reported as
-// IncompleteBody: its cause is kept (toObjectErr, putObject's rename). A
-// cancellation, and a short body without a cause, are not.
+// IncompleteBody: its cause is kept (toObjectErr, putObject's rename). So is
+// a cancellation that arrives as text from a peer that stops or restarts.
+// This server's own cancellation, and a short body without a cause, are not
+// (note 108).
 func TestConfigRetriableIncompleteBody(t *testing.T) {
 	const bucket, object = minioMetaBucket, "pool.bin"
 	for _, tc := range []struct {
@@ -42,7 +44,9 @@ func TestConfigRetriableIncompleteBody(t *testing.T) {
 		{"deadline", toObjectErr(context.DeadlineExceeded, bucket, object), true},
 		{"wrapped", fmt.Errorf("saving pool.bin: %w", toObjectErr(io.ErrUnexpectedEOF, bucket, object)), true},
 		{"temporary files removed before the rename", IncompleteBody{Bucket: bucket, Object: object, Err: errFileNotFound}, true},
-		{"canceled", toObjectErr(context.Canceled, bucket, object), false},
+		{"canceled here", toObjectErr(context.Canceled, bucket, object), false},
+		{"canceled here, wrapped", toObjectErr(fmt.Errorf("rename: %w", context.Canceled), bucket, object), false},
+		{"canceled by a peer, as text", toObjectErr(errors.New(context.Canceled.Error()), bucket, object), true},
 		{"no cause", IncompleteBody{Bucket: bucket, Object: object}, false},
 	} {
 		if got := configRetriableErrors(tc.err); got != tc.want {

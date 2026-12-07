@@ -15,6 +15,10 @@ Date: 2026-12-03.
   already was. A short client body has no cause and is not retried; a
   cancellation means the server is stopping. The cause is compared by its
   text, as `toObjectErr` does: errors from peers arrive as text.
+  *Correction (2026-12-07, note 108):* this server's own cancellation never
+  becomes an `IncompleteBody` (`toObjectErr` returns `context.Canceled`
+  first), so the exclusion only made a peer's cancellation, which arrives
+  as text, fatal. Note 108 retries it.
 
 For S3 clients nothing changes: the API error is chosen by the type
 `IncompleteBody`, and its message does not show the cause.
@@ -56,7 +60,8 @@ So the defect is upstream's, not a regression of the fork; the 20-run and
 
 - **Retry every `IncompleteBody` at startup:** a cancellation would make
   the IAM and configuration loops, which do not check their context, spin
-  while the server stops.
+  while the server stops. *Correction (note 108):* such a cancellation is
+  not an `IncompleteBody`; note 108 does this.
 - **Stop the tmp cleanup while peers may write:** the cleanup runs each
   time a drive is set up; changing it touches every startup path, for a
   case the retry already covers.
