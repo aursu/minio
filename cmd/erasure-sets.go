@@ -366,6 +366,12 @@ func registeredLocalDrive(poolIdx, setIdx, diskIdx int) StorageAPI {
 func (s *erasureSets) monitorAndConnectEndpoints(ctx context.Context, monitorInterval time.Duration) {
 	r := rand.New(rand.NewSource(time.Now().UnixNano()))
 
+	// A peer whose grid connection comes up after the first connectDisks
+	// would otherwise wait for the next tick to get its drives into the
+	// sets (fork note 110).
+	connectNow := make(chan struct{}, 1)
+	s.watchPeerConnects(ctx, connectNow)
+
 	time.Sleep(time.Duration(r.Float64() * float64(time.Second)))
 
 	// Pre-emptively connect the disks if possible.
@@ -378,6 +384,8 @@ func (s *erasureSets) monitorAndConnectEndpoints(ctx context.Context, monitorInt
 		select {
 		case <-ctx.Done():
 			return
+		case <-connectNow:
+			s.connectDisks(false)
 		case <-monitor.C:
 			if serverDebugLog {
 				console.Debugln("running drive monitoring")
