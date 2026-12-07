@@ -1,6 +1,7 @@
-# 110 — IAM comes up without its OpenID provider
+# 111 — IAM comes up without its OpenID provider
 
-Date: 2026-12-07.
+Date: 2026-12-07. Numbered 110 at first; renumbered to 111 the same day,
+because #160 (`110-connect-disks-on-peer-connect.md`) was opened with 110.
 
 ## What
 

@@ -37,7 +37,7 @@ import (
 )
 
 // An OpenID provider that does not answer at start-up does not hold back
-// the IAM sub-system (fork note 110): OpenID is retried in the background;
+// the IAM sub-system (fork note 111): OpenID is retried in the background;
 // until it answers, OpenID logins are not ready and a credential with a
 // role ARN finds no role policy and is denied; once it answers, its role
 // ARNs are served.

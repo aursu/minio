@@ -447,7 +447,7 @@ func (sts *stsAPIHandlers) AssumeRoleWithSSO(w http.ResponseWriter, r *http.Requ
 	}
 
 	// OpenID is configured but its provider has not answered since this
-	// server started (fork note 110): not ready, like IAM above.
+	// server started (fork note 111): not ready, like IAM above.
 	if globalIAMSys.OpenIDPending() {
 		writeSTSErrorResponse(ctx, w, ErrSTSIAMNotInitialized, errOpenIDNotInitialized)
 		return

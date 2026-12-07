@@ -259,7 +259,7 @@ func (sys *IAMSys) loadOpenID(ctx context.Context, s config.Config) bool {
 // initOpenIDInBackground retries OpenID until its provider answers, then
 // adds its role ARNs and starts serving OpenID logins. It runs when the
 // provider did not answer at start-up, so that the IAM store does not wait
-// for it (fork note 110).
+// for it (fork note 111).
 func (sys *IAMSys) initOpenIDInBackground(ctx context.Context, s config.Config) {
 	r := rand.New(rand.NewSource(time.Now().UnixNano()))
 	for {
