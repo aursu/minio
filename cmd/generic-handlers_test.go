@@ -132,16 +132,30 @@ var containsReservedMetadataTests = []struct {
 		header:     http.Header{ReservedMetadataPrefix + "Key": []string{"value"}},
 		shouldFail: true,
 	},
+	// An allowed internal key does not let another one through, whichever
+	// the loop meets first (map order): note 109.
+	{
+		header: http.Header{
+			crypto.MetaIV:                           []string{"iv"},
+			crypto.MetaAlgorithm:                    []string{crypto.InsecureSealAlgorithm},
+			ReservedMetadataPrefix + "Archive-Info": []string{"junk"},
+		},
+		shouldFail: true,
+	},
 }
 
 func TestContainsReservedMetadata(t *testing.T) {
 	for _, test := range containsReservedMetadataTests {
 		t.Run("", func(t *testing.T) {
-			contains := containsReservedMetadata(test.header)
-			if contains && !test.shouldFail {
-				t.Errorf("contains reserved header but should not fail")
-			} else if !contains && test.shouldFail {
-				t.Errorf("does not contain reserved header but failed")
+			// Map order is random: a header of several keys is checked
+			// many times, so that every order is met.
+			for range 200 {
+				contains := containsReservedMetadata(test.header)
+				if contains && !test.shouldFail {
+					t.Fatalf("%v: contains reserved header but should not fail", test.header)
+				} else if !contains && test.shouldFail {
+					t.Fatalf("%v: does not contain reserved header but failed", test.header)
+				}
 			}
 		})
 	}
