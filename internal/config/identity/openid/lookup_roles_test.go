@@ -47,8 +47,8 @@ func lookupRolesTestConfig(configURL string, targets map[string]map[string]strin
 }
 
 // LookupRoles reads from the configuration alone the role ARNs and policies
-// LookupConfig makes with the provider (fork note 115), and still when the
-// provider is down.
+// and the policy claim name LookupConfig makes with the provider (fork notes
+// 115, 120), and still when the provider is down.
 func TestLookupRoles(t *testing.T) {
 	config.RegisterDefaultKVS(map[string]config.KVS{config.IdentityOpenIDSubSys: DefaultKVS})
 
@@ -72,14 +72,14 @@ func TestLookupRoles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LookupConfig with the provider up: %v", err)
 	}
-	wantRoles := full.GetRoleInfo()
-	if len(wantRoles) != 2 {
-		t.Fatalf("LookupConfig: roles %v; want 2", wantRoles)
+	wantRoles, wantClaim := full.GetRoleInfo(), full.GetIAMPolicyClaimName()
+	if len(wantRoles) != 2 || wantClaim != "minio-groups" {
+		t.Fatalf("LookupConfig: roles %v, claim name %q; want 2 roles and minio-groups", wantRoles, wantClaim)
 	}
 
-	roles, err := LookupRoles(cfg, "us-east-1")
-	if err != nil || !maps.Equal(roles, wantRoles) {
-		t.Fatalf("provider up: LookupRoles = %v, %v; want %v", roles, err, wantRoles)
+	roles, claim, err := LookupRoles(cfg, "us-east-1")
+	if err != nil || !maps.Equal(roles, wantRoles) || claim != wantClaim {
+		t.Fatalf("provider up: LookupRoles = %v, %q, %v; want %v, %q", roles, claim, err, wantRoles, wantClaim)
 	}
 
 	discovery.Close()
@@ -87,9 +87,9 @@ func TestLookupRoles(t *testing.T) {
 	if _, err = LookupConfig(cfg.Clone(), http.DefaultTransport, func(rc io.ReadCloser) { rc.Close() }, "us-east-1"); err == nil {
 		t.Fatal("LookupConfig succeeded with the provider down")
 	}
-	roles, err = LookupRoles(cfg, "us-east-1")
-	if err != nil || !maps.Equal(roles, wantRoles) {
-		t.Fatalf("provider down: LookupRoles = %v, %v; want %v", roles, err, wantRoles)
+	roles, claim, err = LookupRoles(cfg, "us-east-1")
+	if err != nil || !maps.Equal(roles, wantRoles) || claim != wantClaim {
+		t.Fatalf("provider down: LookupRoles = %v, %q, %v; want %v, %q", roles, claim, err, wantRoles, wantClaim)
 	}
 	if !reflect.DeepEqual(cfg, before) {
 		t.Fatal("LookupRoles changed the configuration")
@@ -113,8 +113,8 @@ func TestLookupRoles(t *testing.T) {
 			"a": {RolePolicy: "readonly"},
 		},
 	} {
-		if roles, err := LookupRoles(lookupRolesTestConfig(configURL, targets), "us-east-1"); err == nil {
-			t.Errorf("%s: LookupRoles = %v, no error", name, roles)
+		if roles, claim, err := LookupRoles(lookupRolesTestConfig(configURL, targets), "us-east-1"); err == nil {
+			t.Errorf("%s: LookupRoles = %v, %q, no error", name, roles, claim)
 		}
 	}
 }

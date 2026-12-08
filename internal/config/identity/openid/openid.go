@@ -398,20 +398,21 @@ func roleARNFromClientID(clientID, serverRegion string) (arn.ARN, error) {
 }
 
 // LookupRoles returns, without asking any provider, the role ARNs and role
-// policies of the enabled OpenID configurations: what credentials issued
-// earlier through OpenID with a role ARN need to be authorized. It applies
+// policies of the enabled OpenID configurations and the policy claim name
+// of the (at most one) configuration without a role policy: what
+// credentials issued earlier through OpenID need to be authorized. It applies
 // the checks of LookupConfig that need no provider, with the same helpers,
 // so that the role ARNs are the ones LookupConfig makes and a configuration
 // LookupConfig would refuse is refused here too. IAM uses it while a
 // provider does not answer at start-up (fork note 115). It does not change
 // s.
-func LookupRoles(s config.Config, serverRegion string) (roles map[arn.ARN]string, err error) {
+func LookupRoles(s config.Config, serverRegion string) (roles map[arn.ARN]string, claimName string, err error) {
 	if err = s.CheckValidKeys(config.IdentityOpenIDSubSys, []string{JwksURL}); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	openIDTargets, err := s.GetAvailableTargets(config.IdentityOpenIDSubSys)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	roles = map[arn.ARN]string{}
@@ -424,46 +425,47 @@ func LookupRoles(s config.Config, serverRegion string) (roles map[arn.ARN]string
 		}
 		p, configURL, enabled, err := enabledProviderCfg(getCfgVal)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if !enabled {
 			continue
 		}
 		if seenClientIDs.Contains(p.ClientID) {
-			return nil, config.Errorf("Client ID %s is present with multiple OpenID configurations", p.ClientID)
+			return nil, "", config.Errorf("Client ID %s is present with multiple OpenID configurations", p.ClientID)
 		}
 		seenClientIDs.Add(p.ClientID)
 
 		u, err := xnet.ParseHTTPURL(configURL)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if p.ClaimName != policy.PolicyName && p.RolePolicy != "" {
-			return nil, config.Errorf("Role Policy (=`%s`) and Claim Name (=`%s`) cannot both be set", p.RolePolicy, p.ClaimName)
+			return nil, "", config.Errorf("Role Policy (=`%s`) and Claim Name (=`%s`) cannot both be set", p.RolePolicy, p.ClaimName)
 		}
 
 		if p.RolePolicy != "" {
 			// LookupConfig falls back to the JWKS URL's host, which only
 			// the provider's discovery document gives.
 			if u.Hostname() == "" {
-				return nil, config.Errorf("unable to parse a domain from the OpenID config")
+				return nil, "", config.Errorf("unable to parse a domain from the OpenID config")
 			}
 			roleArn, err := roleARNFromClientID(p.ClientID, serverRegion)
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			roles[roleArn] = p.RolePolicy
 			continue
 		}
 
 		if p.ClaimName == "" {
-			return nil, config.Errorf("A role policy or claim name must be specified")
+			return nil, "", config.Errorf("A role policy or claim name must be specified")
 		}
 		if claimProviders++; claimProviders > 1 {
-			return nil, errSingleProvider
+			return nil, "", errSingleProvider
 		}
+		claimName = p.ClaimPrefix + p.ClaimName
 	}
-	return roles, nil
+	return roles, claimName, nil
 }
 
 // ErrProviderConfigNotFound - represents a non-existing provider error.
