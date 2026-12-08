@@ -29,6 +29,9 @@ iterates the same maps under the read lock, and `applyDynamicConfigForSubSys`
 writes the outer map under the write lock that the lookups never took. Go
 maps written and read at once can end the process with `concurrent map
 iteration and map write`, which `recover` does not catch.
+**Corrected (note 119):** those callers do not take the read lock; they
+also race with `applyDynamicConfigForSubSys` on their own, which note 119
+fixes, and a stress test did end the process.
 
 The same writes ran in upstream and in `aursu.9`, in the loop in which all
 of IAM waited for the provider. Note 111 kept them for the background
@@ -40,8 +43,8 @@ on `master` (`8213e161e`) 8 race reports per run, writes at
 `openid.go:225` (from `Init` and from `initOpenIDInBackground`) and at
 `ldap/config.go:223` (from `Init`), reads in `Config.Clone`
 (`internal/config/config.go:877`). With this change: none, 3 runs of 3. The
-process exit itself was not reproduced; the race detector shows the
-access.
+process exit itself was not reproduced here; a later review reproduced it
+for the admin callers' unlocked `Clone()` (note 119).
 
 ### The order of the STS checks
 
@@ -83,7 +86,10 @@ globalServerConfigMu.RUnlock()
 the lookups changing the live configuration: after them `Init` only reads
 `s`, and does not touch it after it starts the background retry. The keys
 the lookups delete (`jwks_url` for OpenID, the removed LDAP keys) are
-skipped by the checks of every later lookup anyway.
+skipped by the checks of every later lookup anyway. **Corrected (note
+119):** not by `openid.LookupRoles` (note 115) taken alone: its key check
+refuses a `jwks_url` still present; in `Init` it runs after `LookupConfig`
+removed it.
 
 In `AssumeRoleWithSSO` the two checks move, unchanged, above the `RoleArn`
 block.
