@@ -969,6 +969,13 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 	)
 
 	maxParts := 1000
+	// The memory the form's fields may take before the signature is
+	// checked: one budget for the whole form, as mime/multipart's readForm
+	// keeps, not one per field, which let 1000 fields of 1 MiB through
+	// (fork note 116). The fan-out list has a limit of its own of the same
+	// size (note 106).
+	const maxFormMemory = 2 * int64(10<<20)
+	maxMemoryBytes := maxFormMemory
 	// Canonicalize the form values into http.Header.
 	formValues := make(http.Header)
 	var headerLen int64
@@ -1001,12 +1008,9 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		// Multiple values for the same key (one map entry, longer slice) are cheaper
 		// than the same number of values for different keys (many map entries), but
 		// using a consistent per-value cost for overhead is simpler.
-		maxMemoryBytes := 2 * int64(10<<20)
 		maxMemoryBytes -= int64(len(name))
 		maxMemoryBytes -= mapEntryOverhead
 		if maxMemoryBytes < 0 {
-			// We can't actually take this path, since nextPart would already have
-			// rejected the MIME headers for being too large. Check anyway.
 			apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
 			apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, multipart.ErrMessageTooLarge)
 			writeErrorResponse(ctx, w, apiErr, r.URL)
@@ -1028,8 +1032,9 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 				fanOutListRead = true
 				// Only its bytes: the entries are decoded after the
 				// signature and the permission are checked (note 106).
+				listLimit := maxFormMemory - int64(len(name)) - mapEntryOverhead
 				buf := bytebufferpool.Get()
-				n, err := io.CopyN(buf, part, maxMemoryBytes+1)
+				n, err := io.CopyN(buf, part, listLimit+1)
 				fanOutList = buf.String()
 				buf.Reset()
 				bytebufferpool.Put(buf)
@@ -1040,7 +1045,7 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 					writeErrorResponse(ctx, w, apiErr, r.URL)
 					return
 				}
-				if n > maxMemoryBytes {
+				if n > listLimit {
 					apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
 					apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, multipart.ErrMessageTooLarge)
 					writeErrorResponse(ctx, w, apiErr, r.URL)
@@ -1051,8 +1056,9 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 			}
 
 			buf := bytebufferpool.Get()
-			// value, store as string in memory
-			n, err := io.CopyN(buf, part, maxMemoryBytes+1)
+			// value, store as string in memory; a value over
+			// maxFormFieldSize is refused below, so no more is read.
+			n, err := io.CopyN(buf, part, min(maxMemoryBytes, maxFormFieldSize)+1)
 			value := buf.String()
 			buf.Reset()
 			bytebufferpool.Put(buf)
