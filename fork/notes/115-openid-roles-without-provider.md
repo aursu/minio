@@ -93,7 +93,10 @@ pending do not let a login through.
   version of this change). Not needed for authorization, as measured above;
   the claim name only matters to admin functions while pending (e.g. which
   access keys `ListAccessKeysOpenIDBulk` lists). Dropped to keep the change
-  minimal.
+  minimal. **Corrected (note 120):** it is needed on the etcd IAM store,
+  where the parent's mapping expires with the STS session that stored it;
+  a service account of a claim-based login then falls back to the claim.
+  Note 120 adds the claim name.
 - **One helper for the whole static part of a provider, used by both
   functions.** `LookupConfig` interleaves the static checks with the
   network calls; moving them all would change the order of its errors.
