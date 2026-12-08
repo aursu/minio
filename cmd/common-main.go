@@ -34,6 +34,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -204,8 +205,8 @@ func minioConfigToConsoleFeatures() {
 	globalSubnetConfig.ApplyEnv()
 }
 
-func buildOpenIDConsoleConfig() consoleoauth2.OpenIDPCfg {
-	pcfgs := globalIAMSys.OpenIDConfig().ProviderCfgs
+func buildOpenIDConsoleConfig(sys *IAMSys) consoleoauth2.OpenIDPCfg {
+	pcfgs := sys.OpenIDConfig().ProviderCfgs
 	m := make(map[string]consoleoauth2.ProviderConfig, len(pcfgs))
 	for name, cfg := range pcfgs {
 		callback := getConsoleEndpoints()[0] + "/oauth_callback"
@@ -228,6 +229,22 @@ func buildOpenIDConsoleConfig() consoleoauth2.OpenIDPCfg {
 		}
 	}
 	return m
+}
+
+// consoleOpenIDMu orders the updates of the console's OpenID providers, so
+// that the one stored last is the one built last, from the OpenID
+// configuration of that moment.
+var consoleOpenIDMu sync.Mutex
+
+// setConsoleOpenIDProviders gives the console the OpenID providers sys
+// has loaded. It runs when the console is initialized, and again when
+// OpenID is initialized after the console (fork note 111).
+func setConsoleOpenIDProviders(sys *IAMSys) {
+	consoleOpenIDMu.Lock()
+	defer consoleOpenIDMu.Unlock()
+	consoleapi.SetMinIOConfig(consoleapi.MinIOConfig{
+		OpenIDProviders: buildOpenIDConsoleConfig(sys),
+	})
 }
 
 func initConsoleServer() (*consoleapi.Server, error) {
@@ -268,9 +285,7 @@ func initConsoleServer() (*consoleapi.Server, error) {
 
 	// Pass in console application config. This needs to happen before the
 	// ConfigureAPI() call.
-	consoleapi.GlobalMinIOConfig = consoleapi.MinIOConfig{
-		OpenIDProviders: buildOpenIDConsoleConfig(),
-	}
+	setConsoleOpenIDProviders(globalIAMSys)
 
 	server := consoleapi.NewServer(api)
 	// register all APIs

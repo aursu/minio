@@ -285,6 +285,14 @@ func (sys *IAMSys) initOpenIDInBackground(ctx context.Context, s config.Config) 
 	sys.printIAMRoles()
 	sys.Unlock()
 
+	if globalBrowserEnabled {
+		// The console built its providers when it started; give it the
+		// ones loaded now, so that its login page offers them without a
+		// restart. A login started there reaches STS only after the round
+		// trip to the provider, by when OpenID is no longer pending.
+		setConsoleOpenIDProviders(sys)
+	}
+
 	// Roles first: a login accepted from here on finds its role policy.
 	sys.openIDPending.Store(false)
 	logger.Info("OpenID initialized; OpenID logins are served from now on")

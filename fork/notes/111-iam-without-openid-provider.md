@@ -62,16 +62,38 @@ Upstream has the same loop; this is a fork divergence.
 - `openIDPending atomic.Bool`, `OpenIDPending()`; the STS handler checks it
   after `Initialized()`.
 
-## Known limit
+## Console
 
-The console builds its SSO providers once, when it starts
-(`buildOpenIDConsoleConfig` → `consoleapi.GlobalMinIOConfig`, read by the
-console's login and logout handlers without synchronisation). A server whose
-console started while OpenID was pending offers the login form without the
-SSO button until it restarts (measured: `/api/v1/login` `loginStrategy:
-form` on such a server after the provider was back; `redirect` with the SSO
-rule after a restart). Updating it in place needs a synchronised setter in
-aursu/console.
+The console builds its SSO providers when it starts
+(`buildOpenIDConsoleConfig`). A console started while OpenID was pending
+offered the login form without the SSO button until the server restarted
+(measured 2026-12-07: `/api/v1/login` `loginStrategy: form` after the
+provider was back; `redirect` with the SSO rule only after a restart).
+
+Since 2026-12-08 the server hands the providers over through
+`consoleapi.SetMinIOConfig` (aursu/console #38, its note 26: an atomic
+pointer the login and logout handlers read), from
+`setConsoleOpenIDProviders(sys)`:
+
+- in `initConsoleServer`, as before, with `globalIAMSys`;
+- in `initOpenIDInBackground`, after the roles and before `openIDPending`
+  clears, when the console is enabled.
+
+`consoleOpenIDMu` orders the two calls, so the one stored last is built
+last; each reads the OpenID configuration of its moment, so whichever runs
+second stores the loaded providers. The console is updated before pending
+clears: a login started from its page reaches STS only after the round
+trip to the provider. `buildOpenIDConsoleConfig` takes the `IAMSys` instead
+of reading `globalIAMSys`: the background goroutine of the test runs on its
+own `IAMSys`, and reading the global raced with the next test's
+`initAllSubsystems` (2 of 3 race runs of the IAM tests on media-gw; 0 of 6
+with the change).
+
+Measured on media-gw (4 servers, the OpenID stub, this branch): provider
+up at start, all four consoles `redirect`; provider down and all four
+restarted, `form`, `/minio/health/cluster` 200; provider back with no
+restart, all four `redirect` within 7 s (the 5 s wait of the probe
+included), each logging "OpenID initialized".
 
 ## Tests
 
