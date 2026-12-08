@@ -963,7 +963,8 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		reader         io.Reader
 		actualSize     int64 = -1
 		fileName       string
-		fanOutEntries  = make([]minio.PutObjectFanOutEntry, 0, 100)
+		fanOutEntries  []minio.PutObjectFanOutEntry
+		fanOutList     string
 		fanOutListRead bool
 	)
 
@@ -1025,41 +1026,27 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 					return
 				}
 				fanOutListRead = true
-				list := &io.LimitedReader{R: part, N: maxMemoryBytes + 1}
-				dec := json.NewDecoder(list)
-
-				// while the array contains values
-				for dec.More() {
-					var m minio.PutObjectFanOutEntry
-					if err := dec.Decode(&m); err != nil {
-						part.Close()
-						apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
-						if list.N <= 0 {
-							err = multipart.ErrMessageTooLarge
-						}
-						apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, err)
-						writeErrorResponse(ctx, w, apiErr, r.URL)
-						return
-					}
-					stored, refused, ok := fanOutMetadata(m.UserMetadata)
-					if !ok {
-						part.Close()
-						apiErr := errorCodes.ToAPIErr(ErrUnsupportedMetadata)
-						apiErr.Description = fmt.Sprintf("%s (fan-out metadata key %q)", apiErr.Description, fanOutErrorKey(refused))
-						writeErrorResponse(ctx, w, apiErr, r.URL)
-						return
-					}
-					m.UserMetadata = stored
-					fanOutEntries = append(fanOutEntries, m)
-				}
+				// Only its bytes: the entries are decoded after the
+				// signature and the permission are checked (note 106).
+				buf := bytebufferpool.Get()
+				n, err := io.CopyN(buf, part, maxMemoryBytes+1)
+				fanOutList = buf.String()
+				buf.Reset()
+				bytebufferpool.Put(buf)
 				part.Close()
-				if list.N <= 0 {
+				if err != nil && err != io.EOF {
+					apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
+					apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, err)
+					writeErrorResponse(ctx, w, apiErr, r.URL)
+					return
+				}
+				if n > maxMemoryBytes {
 					apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
 					apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, multipart.ErrMessageTooLarge)
 					writeErrorResponse(ctx, w, apiErr, r.URL)
 					return
 				}
-				headerLen += maxMemoryBytes + 1 - list.N
+				headerLen += n
 				continue
 			}
 
@@ -1198,9 +1185,17 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 			Claims:          cred.Claims,
 		})
 	}
-	if len(fanOutEntries) > 0 {
+	if strings.TrimSpace(fanOutList) != "" {
+		// The form's key first: only a signer who may fan out decodes the
+		// list.
 		if !isAllowed(policy.PutObjectFanOutAction, object) {
 			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+			return
+		}
+		var apiErr APIError
+		fanOutEntries, apiErr = parseFanOutList(fanOutList)
+		if apiErr.Code != "" {
+			writeErrorResponse(ctx, w, apiErr, r.URL)
 			return
 		}
 		// Each entry writes its own key: check the permission for every

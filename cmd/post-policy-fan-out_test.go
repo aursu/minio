@@ -20,8 +20,10 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,6 +59,12 @@ func TestFanOutMetadata(t *testing.T) {
 		{"X-Accel-Redirect", ""},
 		{"ETag", ""},
 		{"color", ""},
+		{"x-amz-meta-", ""},
+		{"X-Amz-Meta-", ""},
+		{"x-minio-meta-", ""},
+		{"x-amz-meta-bad space", ""},
+		{"X-Amz-Meta-Bad\nName", ""},
+		{"Content-Type ", ""},
 	}
 	for _, c := range cases {
 		stored, refused, ok := fanOutMetadata(map[string]string{c.key: "v"})
@@ -74,8 +82,49 @@ func TestFanOutMetadata(t *testing.T) {
 	if _, refused, _ := fanOutMetadata(map[string]string{"Zzz": "v", "Set-Cookie": "v", "X-Amz-Meta-A": "v"}); refused != "Set-Cookie" {
 		t.Errorf("refused key %q, want the first refused key in sorted order", refused)
 	}
-	if stored, _, ok := fanOutMetadata(nil); !ok || len(stored) != 0 {
-		t.Errorf("nil metadata: %v %v", stored, ok)
+	if stored, _, ok := fanOutMetadata(nil); !ok || stored != nil {
+		t.Errorf("nil metadata: %v %v, want nil and accepted", stored, ok)
+	}
+	if stored, _, ok := fanOutMetadata(map[string]string{}); !ok || stored != nil {
+		t.Errorf("empty metadata: %v %v, want nil and accepted", stored, ok)
+	}
+	// Keys that differ only in case: a plain request cannot send both, and
+	// GET would return either value. The second in sorted order is named.
+	for _, twins := range []map[string]string{
+		{"X-Amz-Meta-Role": "admin", "x-amz-meta-role": "guest"},
+		{"Content-Type": "text/plain", "content-type": "text/html"},
+		{"X-Minio-Meta-A": "1", "x-minio-meta-a": "2"},
+	} {
+		keys := slices.Sorted(maps.Keys(twins))
+		if stored, refused, ok := fanOutMetadata(twins); ok || refused != keys[1] {
+			t.Errorf("%v: stored %v, refused %q, want %q refused", twins, stored, refused, keys[1])
+		}
+	}
+}
+
+func TestParseFanOutList(t *testing.T) {
+	list := func(n int) string {
+		return strings.Repeat(`{"key":"k"}`+"\n", n)
+	}
+	entries, apiErr := parseFanOutList(list(maxFanOutEntries))
+	if apiErr.Code != "" || len(entries) != maxFanOutEntries {
+		t.Fatalf("%d entries: got %d, %v", maxFanOutEntries, len(entries), apiErr)
+	}
+	if entries[0].UserMetadata != nil {
+		t.Errorf("entry without metadata: %v, want nil", entries[0].UserMetadata)
+	}
+	for _, c := range []struct {
+		name, list, code, desc string
+	}{
+		{"one entry too many", list(maxFanOutEntries + 1), "MalformedPOSTRequest", fmt.Sprintf("more than %d fan-out entries", maxFanOutEntries)},
+		{"not JSON", `{"key":`, "MalformedPOSTRequest", "unexpected EOF"},
+		{"an array", `[{"key":"k"}]`, "MalformedPOSTRequest", "cannot unmarshal array"},
+		{"internal metadata", `{"key":"k"}` + "\n" + `{"key":"k2","metadata":{"X-Minio-Internal-Compression":"x"}}`, "InvalidArgument", `"X-Minio-Internal-Compression"`},
+	} {
+		entries, apiErr := parseFanOutList(c.list)
+		if apiErr.Code != c.code || !strings.Contains(apiErr.Description, c.desc) || entries != nil {
+			t.Errorf("%s: got %d entries, %s %q; want %s containing %q", c.name, len(entries), apiErr.Code, apiErr.Description, c.code, c.desc)
+		}
 	}
 }
 
@@ -179,6 +228,10 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 			Key:          "refused/bare",
 			UserMetadata: map[string]string{"color": "red"},
 		}}},
+		{"case twins", []minio.PutObjectFanOutEntry{{
+			Key:          "refused/twins",
+			UserMetadata: map[string]string{"X-Amz-Meta-Role": "admin", "x-amz-meta-role": "guest"},
+		}}},
 		{"second entry refused", []minio.PutObjectFanOutEntry{
 			{Key: "refused/first", UserMetadata: map[string]string{"X-Amz-Meta-Color": "red"}},
 			{Key: "refused/second", UserMetadata: map[string]string{"x-minio-internal-compression": "klauspost/compress/s2"}},
@@ -215,6 +268,29 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 		t.Errorf("%s: keys inside the policy: got %d %s, want 200", instanceType, rec.Code, rec.Body.String())
 	}
 
+	// The entries are decoded only after the signature and the signer's
+	// fan-out permission for the form's key are checked: a list that cannot
+	// be decoded gets the answer to the signature or the permission, not
+	// to the list.
+	wrongSecret := root
+	wrongSecret.SecretKey = "not-the-secret-key"
+	if rec = fanOutTestPost(t, router, bucket, "fanout", wrongSecret, `{"key":`); rec.Code != http.StatusForbidden ||
+		!strings.Contains(rec.Body.String(), "SignatureDoesNotMatch") {
+		t.Errorf("%s: bad signature, bad list: got %d %s, want 403 SignatureDoesNotMatch", instanceType, rec.Code, rec.Body.String())
+	}
+	if rec = fanOutTestPost(t, router, bucket, "outside/form", limited, `{"key":`); rec.Code != http.StatusForbidden ||
+		!strings.Contains(rec.Body.String(), "AccessDenied") {
+		t.Errorf("%s: form key outside the policy, bad list: got %d %s, want 403 AccessDenied", instanceType, rec.Code, rec.Body.String())
+	}
+	many := strings.Repeat(`{"key":"many/k"}`+"\n", maxFanOutEntries+1)
+	if rec = fanOutTestPost(t, router, bucket, "fanout", root, many); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "fan-out entries") {
+		t.Errorf("%s: too many entries: got %d %.300s, want 400 MalformedPOSTRequest", instanceType, rec.Code, rec.Body.String())
+	}
+	if _, err := obj.GetObjectInfo(t.Context(), bucket, "many/k", ObjectOptions{}); err == nil {
+		t.Errorf("%s: too many entries: an entry was written", instanceType)
+	}
+
 	// A list larger than a form value may be is refused before the
 	// signature is checked.
 	big := `{"key":"big","metadata":{"X-Amz-Meta-Pad":"` + strings.Repeat("a", 21<<20) + `"}}`
@@ -247,6 +323,7 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 			t.Errorf("%s: UserDefined[%q] = %q, want %q", instanceType, k, oi.UserDefined[k], v)
 		}
 	}
+
 	get, err := newTestSignedRequestV4(http.MethodGet, getGetObjectURL("", bucket, accepted.Key), 0, nil, root.AccessKey, root.SecretKey, nil)
 	if err != nil {
 		t.Fatal(err)

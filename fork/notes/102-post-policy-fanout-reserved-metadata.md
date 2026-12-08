@@ -103,6 +103,12 @@ change.
 - **A smaller list limit (the 1 MiB of `maxFormFieldSize`):** about 7000
   small entries. The per-part memory budget bounds the list as it bounds
   every form part, without picking a new number.
+  *Correction (2026-12-07, note 106):* it bounded the list's bytes, not
+  the memory of the decoded entries, which were still decoded before the
+  signature check: 20 MiB of minimal entries made an unauthenticated
+  request cost up to 1 GB, and four of them OOM-killed a 2 GB server.
+  Note 106 decodes the list after the signature and the permission check,
+  with at most 10000 entries.
 
 ## Not covered
 
