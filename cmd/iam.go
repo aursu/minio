@@ -337,8 +337,11 @@ func (sys *IAMSys) Load(ctx context.Context, firstTime bool) error {
 // Init - initializes config system by reading entries from config/iam
 func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etcd.Client, iamRefreshInterval time.Duration) {
 	bootstrapTraceMsg("IAM initialization started")
+	// A copy: the lookups below delete removed keys from the configuration
+	// they are given, and OpenID keeps looking it up in the background
+	// while the server serves (fork note 114).
 	globalServerConfigMu.RLock()
-	s := globalServerConfig
+	s := globalServerConfig.Clone()
 	globalServerConfigMu.RUnlock()
 
 	sys.Lock()
