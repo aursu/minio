@@ -21,7 +21,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -46,19 +48,27 @@ const maxFanOutEntries = 10000
 // runs after the signature and the signer's fan-out permission for the
 // form's key are checked: decoded entries take several times the list's
 // bytes, and one entry's metadata map can take the whole list.
+//
+// The list is decoded to its end: a list with no entry is refused, so that
+// a request with a fan-out list is never taken for a plain upload, whose
+// key needs s3:PutObject (note 113).
 func parseFanOutList(list string) ([]minio.PutObjectFanOutEntry, APIError) {
 	var entries []minio.PutObjectFanOutEntry
 	dec := json.NewDecoder(strings.NewReader(list))
-	for dec.More() {
+	for {
+		var e minio.PutObjectFanOutEntry
+		err := dec.Decode(&e)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
+			apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, err)
+			return nil, apiErr
+		}
 		if len(entries) == maxFanOutEntries {
 			apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
 			apiErr.Description = fmt.Sprintf("%s (more than %d fan-out entries)", apiErr.Description, maxFanOutEntries)
-			return nil, apiErr
-		}
-		var e minio.PutObjectFanOutEntry
-		if err := dec.Decode(&e); err != nil {
-			apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
-			apiErr.Description = fmt.Sprintf("%s (%v)", apiErr.Description, err)
 			return nil, apiErr
 		}
 		stored, refused, ok := fanOutMetadata(e.UserMetadata)
@@ -69,6 +79,11 @@ func parseFanOutList(list string) ([]minio.PutObjectFanOutEntry, APIError) {
 		}
 		e.UserMetadata = stored
 		entries = append(entries, e)
+	}
+	if len(entries) == 0 {
+		apiErr := errorCodes.ToAPIErr(ErrMalformedPOSTRequest)
+		apiErr.Description = fmt.Sprintf("%s (no fan-out entries)", apiErr.Description)
+		return nil, apiErr
 	}
 	return entries, APIError{}
 }
