@@ -36,9 +36,30 @@ Building from source is original code at a pinned commit, the same approach as
 `install-mc.sh` in note 03.
 
 `rewrite-old-new.sh` downloaded with `curl --silent -O` and no `-f`, so it
-stored the 410 page as `minio.RELEASE.2020-…` and made it executable. The
-healing job that runs it was green on PR #10. That green result proved nothing:
-the old server it claims to start was never there.
+stored the 410 page as `minio.RELEASE.2020-…` and made it executable. It then
+started that file in the background and called `mc ready`, which waits for the
+cluster without a time limit. The script's check that the server process is
+alive comes after `mc ready`, so it was never reached: the job printed
+`connection refused` every five seconds until its run was cancelled.
+
+> **Correction, 2026-12-09.** This note said that the healing job "was green
+> on PR #10" and that the green result proved nothing. The CI logs say
+> otherwise: the job never passed with the 410 page, it hung. The Healing
+> workflow reached `rewrite-old-new.sh` on four pull requests and waited in
+> `mc ready` on each until the runs were cancelled at 16:07–16:08 UTC on
+> 2026-11-19:
+>
+> | PR | Run | `mc ready` waited | Result |
+> |---|---|---|---|
+> | #9 | [44526823801](https://github.com/aursu/minio/actions/runs/44526823801) | 13:02 – 16:07, 3 h 05 min | cancelled |
+> | #10 | [44532414244](https://github.com/aursu/minio/actions/runs/44532414244) | 13:37 – 16:08, 2 h 31 min | cancelled |
+> | #11 | [44534818619](https://github.com/aursu/minio/actions/runs/44534818619) | 13:51 – 16:07, 2 h 16 min | cancelled |
+> | #12 | [44538173002](https://github.com/aursu/minio/actions/runs/44538173002) | 14:29 – 16:07, 1 h 38 min | cancelled |
+> | #13 (this change) | [44543713304](https://github.com/aursu/minio/actions/runs/44543713304) | no wait: the 2020 release is built and starts | **success**, the first of this workflow in the fork |
+>
+> Before #9 the workflow failed earlier, in `verify-healing`, and did not
+> reach this script. Found on 2026-12-08, when a post about this change was
+> checked against the CI logs.
 
 ## Findings while building
 

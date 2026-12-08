@@ -33,9 +33,23 @@ Each cause was fixed in its own PR. What remains red is either expected
 | test-pbac | regression of #10: `mc` no longer on `PATH` | #14 |
 | test-upgrade | race: checksums compared while nodes still start | #16 |
 
-**A hidden false green.** Before #13, `rewrite-old-new.sh` stored the 410 page
-as the "old binary". `verify-healing-with-rewrite` was green without ever
-starting the old server.
+**A job that could not fail.** Before #13, `rewrite-old-new.sh` stored the
+410 page as the "old binary", made it executable, started it and waited in
+`mc ready`, which has no time limit. On PRs #9–#12 `verify-healing-with-rewrite`
+hung there for 1.5 to 3 hours, until the runs were cancelled.
+
+> **Correction, 2026-12-09.** This paragraph was headed "A hidden false green"
+> and said that `verify-healing-with-rewrite` "was green without ever starting
+> the old server". It was never green with the 410 page: the Healing workflow
+> runs of PR #9
+> ([44526823801](https://github.com/aursu/minio/actions/runs/44526823801)),
+> #10 ([44532414244](https://github.com/aursu/minio/actions/runs/44532414244)),
+> #11 ([44534818619](https://github.com/aursu/minio/actions/runs/44534818619))
+> and #12 ([44538173002](https://github.com/aursu/minio/actions/runs/44538173002))
+> all ended CANCELLED after waiting in `mc ready`; the run of #13
+> ([44543713304](https://github.com/aursu/minio/actions/runs/44543713304))
+> was the workflow's first SUCCESS in the fork. Details and times:
+> [note 04](../notes/04-old-server-releases.md).
 
 ## Flaky tests (upstream), not server defects
 
@@ -156,10 +170,13 @@ review.
   `minio-upgrade.sh` prunes too. Locally they run only inside Docker-in-Docker
   ([resiliency-tests-destructive-cleanup](../memory/resiliency-tests-destructive-cleanup.md)).
 - **`curl` without `-f`, and scripts without `set -e`, turn a missing
-  dependency into a test that passes.** When a job goes green after a fix, check
-  that it ran what it claims to.
+  dependency into a test that does not fail.** Here it waited for hours instead
+  (corrected 2026-12-09: it did not pass, see "A job that could not fail"
+  above). When a job goes green after a fix, check that it ran what it claims
+  to.
 - **An upstream green run is no baseline** when that run itself used substitutes
-  (a broken `make docker` under `set +e`, the 410 page as a binary).
+  (a broken `make docker` under `set +e`). (Corrected 2026-12-09: the 410 page
+  as a binary was listed here too; no green run used it.)
 
 ## Next
 
