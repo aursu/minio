@@ -71,11 +71,13 @@ const (
 
 // containsReservedMetadata returns true if the http.Header contains
 // keys which are treated as metadata but are reserved for internal use
-// and must not set by clients
+// and must not set by clients. The internal keys of
+// validSSEReplicationHeaders are allowed; any other is not, whichever key
+// the loop meets first (note 109).
 func containsReservedMetadata(header http.Header) bool {
 	for key := range header {
 		if _, ok := validSSEReplicationHeaders[key]; ok {
-			return false
+			continue
 		}
 		if stringsHasPrefixFold(key, ReservedMetadataPrefix) {
 			return true
