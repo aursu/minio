@@ -241,6 +241,22 @@ func (sys *IAMSys) roleMap() map[arn.ARN]string {
 	return nil
 }
 
+// resolveOpenIDEnv writes OpenID's values from the environment into s, under
+// the lock with which a config validation switches the environment off for
+// the whole process. The lookups of Init and the background retry then read
+// the same values even while a validation runs: before, a retry inside that
+// window found no provider and stopped, with OpenID "initialized" empty
+// until a restart (fork note 121).
+func resolveOpenIDEnv(ctx context.Context, s config.Config) {
+	defer env.LockSetEnv()()
+	targets, err := s.ResolvedTargets(config.IdentityOpenIDSubSys)
+	if err != nil {
+		iamLogIf(ctx, fmt.Errorf("Unable to resolve the OpenID configuration from the environment: %w", err), logger.WarningKind)
+		return
+	}
+	s[config.IdentityOpenIDSubSys] = targets
+}
+
 // loadOpenID makes one attempt to initialize OpenID and reports whether it
 // succeeded. OpenID that is not configured initializes at once (disabled).
 func (sys *IAMSys) loadOpenID(ctx context.Context, s config.Config) bool {
@@ -359,6 +375,7 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 	globalServerConfigMu.RLock()
 	s := globalServerConfig.Clone()
 	globalServerConfigMu.RUnlock()
+	resolveOpenIDEnv(ctx, s)
 
 	sys.Lock()
 	sys.iamRefreshInterval = iamRefreshInterval
