@@ -120,6 +120,14 @@ func TestParseFanOutList(t *testing.T) {
 		{"not JSON", `{"key":`, "MalformedPOSTRequest", "unexpected EOF"},
 		{"an array", `[{"key":"k"}]`, "MalformedPOSTRequest", "cannot unmarshal array"},
 		{"internal metadata", `{"key":"k"}` + "\n" + `{"key":"k2","metadata":{"X-Minio-Internal-Compression":"x"}}`, "InvalidArgument", `"X-Minio-Internal-Compression"`},
+		// json.Decoder.More reports no more values at '}' and ']': a
+		// list made of one, or with one between entries, must not end
+		// the list without an error.
+		{"closing brace", `}`, "MalformedPOSTRequest", "invalid character '}'"},
+		{"closing bracket", `]`, "MalformedPOSTRequest", "invalid character ']'"},
+		{"brace between entries", `{"key":"k"}` + "\n}\n" + `{"key":"k2"}`, "MalformedPOSTRequest", "invalid character '}'"},
+		{"bracket between entries", `{"key":"k"}` + "\n]\n" + `{"key":"k2"}`, "MalformedPOSTRequest", "invalid character ']'"},
+		{"no entries", "", "MalformedPOSTRequest", "no fan-out entries"},
 	} {
 		entries, apiErr := parseFanOutList(c.list)
 		if apiErr.Code != c.code || !strings.Contains(apiErr.Description, c.desc) || entries != nil {
@@ -158,9 +166,9 @@ func fanOutTestList(t *testing.T, entries ...minio.PutObjectFanOutEntry) string 
 	return list.String()
 }
 
-// fanOutTestUser makes a user allowed s3:PutObject and s3:PutObjectFanOut
-// on bucket/prefix* only.
-func fanOutTestUser(t *testing.T, bucket, prefix string) auth.Credentials {
+// fanOutTestUser makes a user allowed actions (a JSON list, such as
+// `"s3:PutObject","s3:PutObjectFanOut"`) on bucket/prefix* only.
+func fanOutTestUser(t *testing.T, bucket, prefix, actions string) auth.Credentials {
 	t.Helper()
 	cred, err := auth.GetNewCredentials()
 	if err != nil {
@@ -171,8 +179,8 @@ func fanOutTestUser(t *testing.T, bucket, prefix string) auth.Credentials {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	config := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:PutObjectFanOut"],"Resource":["arn:aws:s3:::%s/%s*"]}]}`,
-		bucket, prefix)
+	config := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":[%s],"Resource":["arn:aws:s3:::%s/%s*"]}]}`,
+		actions, bucket, prefix)
 	p, err := policy.ParseConfig(strings.NewReader(config))
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +260,7 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 	// A user allowed fan-out under "allowed/" only, with the form's own key
 	// inside it: an entry outside refuses the request, and the entry inside
 	// is not written either.
-	limited := fanOutTestUser(t, bucket, "allowed/")
+	limited := fanOutTestUser(t, bucket, "allowed/", `"s3:PutObject","s3:PutObjectFanOut"`)
 	outside := []minio.PutObjectFanOutEntry{{Key: "allowed/one"}, {Key: "admin/secret"}}
 	rec := fanOutTestPost(t, router, bucket, "allowed/form", limited, fanOutTestList(t, outside...))
 	if rec.Code != http.StatusForbidden {
@@ -266,6 +274,30 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 	inside := []minio.PutObjectFanOutEntry{{Key: "allowed/one"}, {Key: "allowed/two"}}
 	if rec = fanOutTestPost(t, router, bucket, "allowed/form", limited, fanOutTestList(t, inside...)); rec.Code != http.StatusOK {
 		t.Errorf("%s: keys inside the policy: got %d %s, want 200", instanceType, rec.Code, rec.Body.String())
+	}
+
+	// A user allowed fan-out but not s3:PutObject: a list with no entry is
+	// refused, not taken for a plain upload of the form's own key; a blank
+	// list is a plain upload and needs s3:PutObject.
+	fanOutOnly := fanOutTestUser(t, bucket, "fanoutonly/", `"s3:PutObjectFanOut"`)
+	for _, c := range []struct {
+		name, form, list, want string
+		code                   int
+	}{
+		{"list without entries", "fanoutonly/brace", "}", "MalformedPOSTRequest", http.StatusBadRequest},
+		{"blank list", "fanoutonly/blank", "\n", "AccessDenied", http.StatusForbidden},
+	} {
+		rec = fanOutTestPost(t, router, bucket, c.form, fanOutOnly, c.list)
+		if rec.Code != c.code || !strings.Contains(rec.Body.String(), c.want) {
+			t.Errorf("%s: fan-out only, %s: got %d %s, want %d %s", instanceType, c.name, rec.Code, rec.Body.String(), c.code, c.want)
+		}
+		formKey := c.form + "/upload.txt"
+		if _, err := obj.GetObjectInfo(t.Context(), bucket, formKey, ObjectOptions{}); err == nil {
+			t.Errorf("%s: fan-out only, %s: the form's key %q was written", instanceType, c.name, formKey)
+		}
+	}
+	if rec = fanOutTestPost(t, router, bucket, "fanoutonly/form", fanOutOnly, fanOutTestList(t, minio.PutObjectFanOutEntry{Key: "fanoutonly/one"})); rec.Code != http.StatusOK {
+		t.Errorf("%s: fan-out only, one entry: got %d %s, want 200", instanceType, rec.Code, rec.Body.String())
 	}
 
 	// The entries are decoded only after the signature and the signer's

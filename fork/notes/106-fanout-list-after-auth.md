@@ -108,3 +108,7 @@ from the list, and 10001 entries are accepted and written (556 s).
 On media-gw: `go vet ./cmd/`, the fan-out and PostPolicy tests with and
 without `-race`, `go build ./...`, golangci-lint v2.15.0 on `./cmd/...`;
 the exploit on the published image and on an image of this branch.
+
+**Later (note 113):** a non-blank list that decoded to no entry (`}`,
+`]`) passed the fan-out checks and was stored as a plain upload of the
+form's key, without `s3:PutObject`. Note 113 refuses a list with no entry.
