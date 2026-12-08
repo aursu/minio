@@ -409,6 +409,21 @@ func (sts *stsAPIHandlers) AssumeRoleWithSSO(w http.ResponseWriter, r *http.Requ
 
 	accessToken := r.Form.Get(stsWebIdentityAccessToken)
 
+	// Before the role ARN is looked up: until then the role ARNs are not
+	// known, and a request with one would be refused as invalid instead of
+	// being asked to retry (fork note 114).
+	if !globalIAMSys.Initialized() {
+		writeSTSErrorResponse(ctx, w, ErrSTSIAMNotInitialized, errIAMNotInitialized)
+		return
+	}
+
+	// OpenID is configured but its provider has not answered since this
+	// server started (fork note 111): not ready, like IAM above.
+	if globalIAMSys.OpenIDPending() {
+		writeSTSErrorResponse(ctx, w, ErrSTSIAMNotInitialized, errOpenIDNotInitialized)
+		return
+	}
+
 	// RoleARN parameter processing: If a role ARN is given in the request, we
 	// use that and validate the authentication request. If not, we assume this
 	// is an STS request for a claim based IDP (if one is present) and set
@@ -439,18 +454,6 @@ func (sts *stsAPIHandlers) AssumeRoleWithSSO(w http.ResponseWriter, r *http.Requ
 			roleArn = openid.DummyRoleARN
 			isRolePolicyProvider = false
 		}
-	}
-
-	if !globalIAMSys.Initialized() {
-		writeSTSErrorResponse(ctx, w, ErrSTSIAMNotInitialized, errIAMNotInitialized)
-		return
-	}
-
-	// OpenID is configured but its provider has not answered since this
-	// server started (fork note 111): not ready, like IAM above.
-	if globalIAMSys.OpenIDPending() {
-		writeSTSErrorResponse(ctx, w, ErrSTSIAMNotInitialized, errOpenIDNotInitialized)
-		return
 	}
 
 	// Validate JWT; check clientID in claims matches the one associated with the roleArn
