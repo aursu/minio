@@ -47,9 +47,10 @@ The release text (`fork/releases/aursu.10.md`) has the details; in short:
 
 - `/minio/health/cluster` answers 200 while the OpenID provider is down
   (#159).
-- Credentials issued through OpenID get 403, not 503, from a server whose
-  provider has not answered since it started (#159; stated in the release
-  text, see Reviews).
+- Credentials issued through OpenID with a role policy get 403, not 503,
+  from a server whose provider has not answered since it started (#159;
+  stated in the release text, see Reviews). Claim-based credentials keep
+  working (corrected 2026-12-08, see Reviews).
 
 ### Dependencies and build
 
@@ -87,7 +88,12 @@ and service accounts created from them, get 403 from a server whose
 provider is pending, where aursu.9 answered a retriable 503. Kept for
 this release and stated in the release text and note 111; loading the
 role ARNs and the claim name from the configuration, without the
-provider, is planned next. Also planned, both inherited from upstream: the
+provider, is planned next. **Corrected after the release** (live check,
+note 115): only credentials with a role policy, and their service
+accounts, get 403; claim-based credentials keep working, because their
+policy is stored as the parent user's mapping when they are issued. The
+release text was corrected the same day; reading the role ARNs from the
+configuration is #166. Also planned, both inherited from upstream: the
 POST form's memory budget is per part, not per form (about 1 GiB before
 the signature check), and POST uploads skip the hard bucket quota.
 
