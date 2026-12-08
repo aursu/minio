@@ -246,7 +246,7 @@ func (a adminAPIHandlers) GetConfigKVHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	cfg := globalServerConfig.Clone()
+	cfg := cloneServerConfig()
 	vars := mux.Vars(r)
 	key := vars["key"]
 
@@ -486,7 +486,7 @@ func (a adminAPIHandlers) GetConfigHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	cfg := globalServerConfig.Clone()
+	cfg := cloneServerConfig()
 
 	var s strings.Builder
 	hkvs := config.HelpSubSysMap[""]
