@@ -254,3 +254,110 @@ func TestIAMInitWithOpenIDProviderDown(t *testing.T) {
 		}
 	}
 }
+
+// Credentials issued through OpenID with a role ARN before a restart are
+// authorized while the provider is down (fork note 115): the role ARNs are
+// read from the configuration alone. New logins still wait.
+func TestIAMInitOpenIDDownIssuedCredentials(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "provider down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	objLayer, fsDir, err := prepareFS(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(fsDir)
+	if err = newTestConfig(globalMinioDefaultRegion, objLayer); err != nil {
+		t.Fatal(err)
+	}
+	initAllSubsystems(ctx)
+	initConfigSubsystem(ctx, objLayer)
+
+	// Two providers: one with a role policy, one (the default target) that
+	// takes the policy from the "groups" claim. config.New shares the
+	// package's default KVS slices: copy before changing, and put the
+	// configuration back for the later tests.
+	configURL := srv.URL + "/.well-known/openid-configuration"
+	globalServerConfigMu.Lock()
+	previous := globalServerConfig[config.IdentityOpenIDSubSys]
+	claimKVS := slices.Clone(previous[config.Default])
+	claimKVS.Set("config_url", configURL)
+	claimKVS.Set("client_id", "fork-note-115-claim")
+	claimKVS.Set("claim_name", "groups")
+	roleKVS := slices.Clone(previous[config.Default])
+	roleKVS.Set("config_url", configURL)
+	roleKVS.Set("client_id", "fork-note-115")
+	roleKVS.Set("role_policy", "readwrite")
+	globalServerConfig[config.IdentityOpenIDSubSys] = map[string]config.KVS{
+		config.Default: claimKVS,
+		"rw":           roleKVS,
+	}
+	globalServerConfigMu.Unlock()
+	defer func() {
+		globalServerConfigMu.Lock()
+		globalServerConfig[config.IdentityOpenIDSubSys] = previous
+		globalServerConfigMu.Unlock()
+	}()
+
+	globalIAMSys.Init(ctx, objLayer, globalEtcdClient, 2*time.Second)
+	if !globalIAMSys.OpenIDPending() {
+		t.Fatal("OpenID not pending while its provider is down")
+	}
+
+	clientIDHash := sha1.Sum([]byte("fork-note-115"))
+	roleArn, err := arn.NewIAMRoleARN(base64.RawURLEncoding.EncodeToString(clientIDHash[:]), globalSite.Region())
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := func(claims map[string]any) policy.Args {
+		return policy.Args{
+			Action:     policy.GetObjectAction,
+			BucketName: "bucket",
+			ObjectName: "object",
+			Claims:     claims,
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		allowed bool
+		check   func() bool
+	}{
+		{"STS credential with the role ARN", true, func() bool {
+			return globalIAMSys.IsAllowedSTS(args(map[string]any{roleArnClaim: roleArn.String()}), "openid-role-user")
+		}},
+		{"service account of a role ARN parent", true, func() bool {
+			return globalIAMSys.IsAllowedServiceAccount(args(map[string]any{
+				parentClaim:            "openid-role-user",
+				roleArnClaim:           roleArn.String(),
+				iamPolicyClaimNameSA(): inheritedPolicyType,
+			}), "openid-role-user")
+		}},
+		{"STS credential with an unknown role ARN", false, func() bool {
+			return globalIAMSys.IsAllowedSTS(args(map[string]any{roleArnClaim: "arn:minio:iam:::role/unknown"}), "openid-role-user")
+		}},
+	} {
+		if got := c.check(); got != c.allowed {
+			t.Errorf("%s while OpenID is pending: allowed %v, want %v", c.name, got, c.allowed)
+		}
+	}
+
+	// A new login still waits for the provider.
+	form := url.Values{
+		"Action":           {webIdentity},
+		"Version":          {stsAPIVersion},
+		"WebIdentityToken": {"not-a-token"},
+		stsRoleArn:         {roleArn.String()},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	(&stsAPIHandlers{}).AssumeRoleWithSSO(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "STSIAMNotInitialized") {
+		t.Errorf("STS login while OpenID is pending: got %d %s, want 503 STSIAMNotInitialized", rec.Code, rec.Body.String())
+	}
+}

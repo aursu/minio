@@ -256,6 +256,22 @@ func (sys *IAMSys) loadOpenID(ctx context.Context, s config.Config) bool {
 	return true
 }
 
+// loadOpenIDRoles reads the OpenID role ARNs and their policies from the
+// configuration alone, for a provider that did not answer at start-up:
+// credentials issued through OpenID earlier with a role ARN, which this
+// server signed, are then authorized as on a server that was running when
+// the provider went away. Credentials issued with a policy claim need no
+// such help: their policy is stored as their parent user's mapping. New
+// OpenID logins still wait for the provider (fork note 115).
+func (sys *IAMSys) loadOpenIDRoles(ctx context.Context, s config.Config) map[arn.ARN]string {
+	roles, err := openid.LookupRoles(s, globalSite.Region())
+	if err != nil {
+		iamLogIf(ctx, fmt.Errorf("Unable to read the OpenID role ARNs from the configuration, credentials issued through OpenID with a role ARN are refused until its provider answers: %w", err), logger.WarningKind)
+		return nil
+	}
+	return roles
+}
+
 // initOpenIDInBackground retries OpenID until its provider answers, then
 // adds its role ARNs and starts serving OpenID logins. It runs when the
 // provider did not answer at start-up, so that the IAM store does not wait
@@ -373,11 +389,15 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 	// provider does not answer, the IAM store, built-in users and service
 	// accounts come up without it and OpenID keeps being retried in the
 	// background (initOpenIDInBackground). Until then OpenID logins and
-	// AssumeRoleWithWebIdentity are refused as not ready, and credentials
-	// issued through OpenID find no role policy and no policy claim name,
-	// so they are denied.
+	// AssumeRoleWithWebIdentity are refused as not ready; credentials
+	// issued through OpenID earlier with a role ARN find its role policy,
+	// read from the configuration alone (loadOpenIDRoles).
 	openidInit := sys.loadOpenID(ctx, s)
 	sys.openIDPending.Store(!openidInit)
+	var pendingOpenIDRoles map[arn.ARN]string
+	if !openidInit {
+		pendingOpenIDRoles = sys.loadOpenIDRoles(ctx, s)
+	}
 
 	for {
 		if !ldapInit {
@@ -460,8 +480,11 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 	// Initialize RoleARNs
 	roles := make(map[arn.ARN]string)
 
-	// From OpenID, if it is initialized already.
+	// From OpenID, if it is initialized already; otherwise from its
+	// configuration alone. The background initialization adds the same
+	// ARNs again.
 	maps.Copy(roles, sys.OpenIDConfig().GetRoleInfo())
+	maps.Copy(roles, pendingOpenIDRoles)
 
 	// From AuthN plugin if enabled.
 	if authn := newGlobalAuthNPluginFn(); authn != nil {
