@@ -26,7 +26,12 @@ While OpenID is pending:
   Note 114 checks first.
 - Credentials issued earlier through OpenID with a role ARN find no role
   policy and are denied (`IsAllowedSTS`: no policies → false); those with a
-  policy claim find no claim name and are denied. Policies attached to an
+  policy claim find no claim name and are denied. **Corrected (note 115,
+  measured):** credentials with a policy claim are not denied: their policy
+  is stored as the parent user's mapping when they are issued
+  (`SetTempUser`), and `IsAllowedSTS` finds it before it reads the claim.
+  Only role-ARN credentials and their service accounts are denied; note 115
+  reads their role ARNs from the configuration. Policies attached to an
   OpenID user inside MinIO (`mc admin policy attach`) do not depend on the
   provider and apply as on a server where the provider went away later.
   **Clarified (2026-12-08, from a review of #155–#162):** such policies apply only to
@@ -36,8 +41,7 @@ While OpenID is pending:
   server that reports healthy; aursu.9 answered 503
   `XMinioIAMNotInitialized` (`checkKeyValid`) to every user but root, which
   clients retry. Kept for aursu.10 (Alexander, 2026-12-08); loading the
-  role ARNs and the claim name from the configuration, without the
-  provider, is planned after the release.
+  role ARNs from the configuration, without the provider, is note 115.
 - `GetIDPSettings` reports OpenID disabled, so site replication refuses to
   add or join a site whose OpenID settings differ, until OpenID is up.
 
