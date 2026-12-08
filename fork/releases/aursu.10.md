@@ -25,4 +25,4 @@ aursu.9 plus:
 **Dependencies**
 
 - `github.com/tinylib/msgp` is replaced by `github.com/aursu/msgp v1.6.5-aursu.3` and `github.com/minio/madmin-go/v3` by `github.com/aursu/minio-madmin-go/v3 v3.0.110-aursu.2` (#161): the msgpack generator no longer reserves memory per nesting level for types that contain themselves. The server's generated code is unchanged; in madmin-go it changes `RPCMetrics`.
-- The console is aursu/console `35e17aadd` (#159): the server can hand the console its SSO providers while serving (aursu/console #38). The console's UI is unchanged.
+- The console is aursu/console `35e17aadd7bfc5f034900ff5b0fc5613795a06c1` (#159): the server can hand the console its SSO providers while serving (aursu/console #38). The console's UI is unchanged.
