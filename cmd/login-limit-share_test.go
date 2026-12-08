@@ -18,9 +18,12 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,6 +32,7 @@ import (
 	"github.com/minio/minio/internal/grid"
 	"github.com/minio/minio/internal/loginlimit"
 	xnet "github.com/minio/pkg/v3/net"
+	"github.com/tinylib/msgp/msgp"
 )
 
 // The queue keeps at most loginLimitShareMaxQueue events of each limiter,
@@ -75,6 +79,79 @@ func TestLoginLimitBatchPayload(t *testing.T) {
 	got := out.Value()
 	if len(got.LDAP) != 1 || got.LDAP[0] != in.LDAP[0] || len(got.Builtin) != 1 || got.Builtin[0] != in.Builtin[0] {
 		t.Fatalf("got %+v, want %+v", *got, in)
+	}
+}
+
+// A batch from another server is decoded event by event and refused at the
+// event past loginLimitShareMaxEvents, before the rest is decoded: a frame
+// of empty events costs about its own size, not 77 times it (note 107).
+func TestLoginLimitBatchEventCount(t *testing.T) {
+	decode := func(data []byte) (*loginLimitBatch, error) {
+		j := loginLimitBatchPool.NewJSON()
+		_, err := j.UnmarshalMsg(msgp.AppendBytes(nil, data))
+		return j.Value(), err
+	}
+	events := func(n int) []loginlimit.Event {
+		ev := make([]loginlimit.Event, n)
+		for i := range ev {
+			ev[i] = loginlimit.Event{Kind: loginlimit.EventFailed, Account: fmt.Sprint("user", i), Addr: "192.0.2.1"}
+		}
+		return ev
+	}
+	half := loginLimitShareMaxEvents / 2
+	full, err := json.Marshal(loginLimitBatch{LDAP: events(half), Builtin: events(half)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decode(full)
+	if err != nil || got.len() != loginLimitShareMaxEvents || got.Builtin[half-1].Account != fmt.Sprint("user", half-1) {
+		t.Fatalf("%d events: %v, %d decoded", loginLimitShareMaxEvents, err, got.len())
+	}
+	over, err := json.Marshal(loginLimitBatch{LDAP: events(half), Builtin: events(half + 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = decode(over); !errors.Is(err, errLoginLimitBatch) {
+		t.Fatalf("%d events: %v, want %v", loginLimitShareMaxEvents+1, err, errLoginLimitBatch)
+	}
+
+	for _, c := range []struct {
+		name, data    string
+		ldap, builtin int
+	}{
+		{"empty", `{}`, 0, 0},
+		{"null lists", `{"ldap":null,"builtin":null}`, 0, 0},
+		{"a field of a later version", `{"later":{"x":[1,2]},"builtin":[{"Kind":1,"Account":"a","Addr":"b"}]}`, 0, 1},
+	} {
+		got, err := decode([]byte(c.data))
+		if err != nil || len(got.LDAP) != c.ldap || len(got.Builtin) != c.builtin {
+			t.Errorf("%s: %v, %+v", c.name, err, got)
+		}
+	}
+	for _, bad := range []string{`[]`, `{"ldap":{}}`, `{"ldap":[{}`, `{"ldap":[1]}`} {
+		if _, err := decode([]byte(bad)); err == nil {
+			t.Errorf("%s: decoded, want an error", bad)
+		}
+	}
+
+	var flood bytes.Buffer
+	flood.WriteString(`{"builtin":[{}`)
+	for flood.Len() < 16<<20 {
+		flood.WriteString(`,{}`)
+	}
+	flood.WriteString(`]}`)
+	frame := msgp.AppendBytes(nil, flood.Bytes())
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	j := loginLimitBatchPool.NewJSON()
+	_, err = j.UnmarshalMsg(frame)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, errLoginLimitBatch) {
+		t.Fatalf("16 MiB of empty events: %v, want %v", err, errLoginLimitBatch)
+	}
+	if total := after.TotalAlloc - before.TotalAlloc; total > 4<<20 {
+		t.Errorf("16 MiB of empty events: %d bytes allocated, want at most 4 MiB", total)
 	}
 }
 
