@@ -10,17 +10,34 @@ answer (its discovery document is fetched when OpenID is looked up), the
 IAM store, built-in users, service accounts, policies and the console come
 up without it, and OpenID is retried in the background
 (`initOpenIDInBackground`) with the same jitter as before (up to 3 s).
+**Limit (2026-12-08, from a review of #155–#162):** the first try is synchronous in `Init`
+and waits for the provider as before: 5 s to connect, 10 s for TLS, 1 min
+for the response headers (`NewHTTPTransport`); the discovery request has no
+overall timeout, so a provider that never finishes its body holds IAM.
 
 While OpenID is pending:
 
 - `AssumeRoleWithWebIdentity` and `AssumeRoleWithClientGrants` answer
   `STSIAMNotInitialized` (503) with "OpenID is being initialized, please
   try again" — the answer they gave before, when all of IAM waited.
+  **Corrected (note 114):** not a request with a `RoleArn`. It got 400
+  `InvalidParameterValue`, before this change and with it: the handler
+  looked the role ARN up before it checked that IAM and OpenID were ready.
+  Note 114 checks first.
 - Credentials issued earlier through OpenID with a role ARN find no role
   policy and are denied (`IsAllowedSTS`: no policies → false); those with a
   policy claim find no claim name and are denied. Policies attached to an
   OpenID user inside MinIO (`mc admin policy attach`) do not depend on the
   provider and apply as on a server where the provider went away later.
+  **Clarified (2026-12-08, from a review of #155–#162):** such policies apply only to
+  credentials that take their policy from a claim (`IsAllowedSTS` default
+  branch); a credential or service account with a role ARN uses the role
+  policy alone and is denied. The denial is a 403 `AccessDenied` from a
+  server that reports healthy; aursu.9 answered 503
+  `XMinioIAMNotInitialized` (`checkKeyValid`) to every user but root, which
+  clients retry. Kept for aursu.10 (Alexander, 2026-12-08); loading the
+  role ARNs and the claim name from the configuration, without the
+  provider, is planned after the release.
 - `GetIDPSettings` reports OpenID disabled, so site replication refuses to
   add or join a site whose OpenID settings differ, until OpenID is up.
 
@@ -116,3 +133,8 @@ raced with the next test's reset of globals (CI `make test-race`:
 `TestAPICopyObjectPartHandlerSanity`; reproduced on media-gw with the old
 test, gone with the fix). The test now clones the KVS and checks that the
 default `config_url` is still empty.
+
+**Later (note 114):** `IAMSys.Init` handed the live `globalServerConfig`
+to the background retry, and `openid.LookupConfig` writes into the map it
+is given: a race with every reader of the configuration while the provider
+was down. Note 114 hands it a copy.
