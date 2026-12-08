@@ -16,6 +16,10 @@ While OpenID is pending:
 - `AssumeRoleWithWebIdentity` and `AssumeRoleWithClientGrants` answer
   `STSIAMNotInitialized` (503) with "OpenID is being initialized, please
   try again" — the answer they gave before, when all of IAM waited.
+  **Corrected (note 114):** not a request with a `RoleArn`. It got 400
+  `InvalidParameterValue`, before this change and with it: the handler
+  looked the role ARN up before it checked that IAM and OpenID were ready.
+  Note 114 checks first.
 - Credentials issued earlier through OpenID with a role ARN find no role
   policy and are denied (`IsAllowedSTS`: no policies → false); those with a
   policy claim find no claim name and are denied. Policies attached to an
@@ -116,3 +120,8 @@ raced with the next test's reset of globals (CI `make test-race`:
 `TestAPICopyObjectPartHandlerSanity`; reproduced on media-gw with the old
 test, gone with the fix). The test now clones the KVS and checks that the
 default `config_url` is still empty.
+
+**Later (note 114):** `IAMSys.Init` handed the live `globalServerConfig`
+to the background retry, and `openid.LookupConfig` writes into the map it
+is given: a race with every reader of the configuration while the provider
+was down. Note 114 hands it a copy.

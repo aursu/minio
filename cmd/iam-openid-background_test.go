@@ -25,7 +25,10 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -155,5 +158,99 @@ func TestOpenIDInitializedInBackground(t *testing.T) {
 
 	if v := config.DefaultKVS[config.IdentityOpenIDSubSys].Get("config_url"); v != "" {
 		t.Fatalf("the default OpenID configuration was changed: config_url %q", v)
+	}
+}
+
+// IAMSys.Init with an OpenID provider that never answers (fork note 114).
+// OpenID is retried in the background while the server serves: the retries
+// must not write the server configuration that admin requests read and
+// copy (run with -race), and an STS request with a role ARN must be asked
+// to retry, as one without is, not refused for a role ARN not known yet.
+func TestIAMInitWithOpenIDProviderDown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "provider down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	objLayer, fsDir, err := prepareFS(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(fsDir)
+	if err = newTestConfig(globalMinioDefaultRegion, objLayer); err != nil {
+		t.Fatal(err)
+	}
+	initAllSubsystems(ctx)
+	initConfigSubsystem(ctx, objLayer)
+
+	// config.New shares the package's default KVS slices: copy before
+	// changing, and put the previous slice back for the later tests.
+	globalServerConfigMu.Lock()
+	previous := globalServerConfig[config.IdentityOpenIDSubSys][config.Default]
+	kvs := slices.Clone(previous)
+	kvs.Set("config_url", srv.URL+"/.well-known/openid-configuration")
+	kvs.Set("client_id", "fork-note-114")
+	kvs.Set("role_policy", "readwrite")
+	globalServerConfig[config.IdentityOpenIDSubSys][config.Default] = kvs
+	globalServerConfigMu.Unlock()
+	defer func() {
+		globalServerConfigMu.Lock()
+		globalServerConfig[config.IdentityOpenIDSubSys][config.Default] = previous
+		globalServerConfigMu.Unlock()
+	}()
+
+	// Readers of the server configuration, as `mc admin idp openid ls`
+	// and every other caller of globalServerConfig.Clone.
+	var readers sync.WaitGroup
+	stop := make(chan struct{})
+	for range 2 {
+		readers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				globalServerConfigMu.RLock()
+				_ = globalServerConfig.Clone()
+				globalServerConfigMu.RUnlock()
+			}
+		})
+	}
+
+	globalIAMSys.Init(ctx, objLayer, globalEtcdClient, 2*time.Second)
+	if !globalIAMSys.OpenIDPending() {
+		t.Fatal("OpenID not pending while its provider is down")
+	}
+	// Two background retries at least: each waits up to 3 s.
+	time.Sleep(6500 * time.Millisecond)
+	close(stop)
+	readers.Wait()
+
+	for _, c := range []struct {
+		name    string
+		roleArn string
+	}{
+		{"without a role ARN", ""},
+		{"with a role ARN", "arn:minio:iam:::role/fork-note-114"},
+	} {
+		form := url.Values{
+			"Action":           {webIdentity},
+			"Version":          {stsAPIVersion},
+			"WebIdentityToken": {"not-a-token"},
+		}
+		if c.roleArn != "" {
+			form.Set(stsRoleArn, c.roleArn)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		(&stsAPIHandlers{}).AssumeRoleWithSSO(rec, req)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "STSIAMNotInitialized") {
+			t.Errorf("STS %s while OpenID is pending: got %d %s, want 503 STSIAMNotInitialized", c.name, rec.Code, rec.Body.String())
+		}
 	}
 }
