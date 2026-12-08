@@ -114,6 +114,9 @@ var errIAMServiceAccountNotAllowed = errors.New("Specified service account actio
 // error returned in IAM subsystem when IAM sub-system is still being initialized.
 var errIAMNotInitialized = errors.New("IAM sub-system is being initialized, please try again")
 
+// error returned when OpenID is configured but its provider has not answered yet
+var errOpenIDNotInitialized = errors.New("OpenID is being initialized, please try again")
+
 // error returned when upload id not found
 var errUploadIDNotFound = errors.New("Specified Upload ID is not found")
 

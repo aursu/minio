@@ -883,7 +883,7 @@ func getMinioMode() string {
 }
 
 func iamPolicyClaimNameOpenID() string {
-	return globalIAMSys.OpenIDConfig.GetIAMPolicyClaimName()
+	return globalIAMSys.OpenIDConfig().GetIAMPolicyClaimName()
 }
 
 func iamPolicyClaimNameSA() string {
