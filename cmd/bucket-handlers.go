@@ -1416,6 +1416,14 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		// Set the correct hex md5sum for the fan-out stream.
 		fanOutOpts.MD5Hex = hex.EncodeToString(md5w.Sum(nil))
 
+		// Every entry stores a copy of the data: the bucket's hard quota
+		// is checked for all of them before the first is written, as a
+		// PUT checks it for its object (fork note 117).
+		if err := enforceBucketQuotaHard(ctx, bucket, n*int64(len(fanOutEntries))); err != nil {
+			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+			return
+		}
+
 		concurrentSize := min(runtime.GOMAXPROCS(0), 100)
 
 		fanOutResp := make([]minio.PutObjectFanOutResponse, 0, len(fanOutEntries))
@@ -1521,6 +1529,18 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 	} else {
 		// avoid user set an invalid tag using `X-Amz-Tagging`
 		delete(opts.UserDefined, xhttp.AmzObjectTagging)
+	}
+
+	// The bucket's hard quota, as a PUT checks it (fork note 117). The
+	// file's size is known when it was read into memory (inline);
+	// otherwise the body less the form fields is an upper bound for it.
+	quotaSize := actualSize
+	if quotaSize < 0 {
+		quotaSize = r.ContentLength - headerLen
+	}
+	if err := enforceBucketQuotaHard(ctx, bucket, quotaSize); err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
 	}
 
 	objInfo, err := objectAPI.PutObject(ctx, bucket, object, pReader, opts)
