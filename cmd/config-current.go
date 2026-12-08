@@ -310,6 +310,17 @@ var (
 	globalServerConfigMu sync.RWMutex
 )
 
+// cloneServerConfig returns a copy of globalServerConfig taken under its
+// read lock. Clone iterates the configuration's maps, and
+// applyDynamicConfigForSubSys writes them under the write lock: an
+// unlocked copy can meet that write and end the process with a concurrent
+// map read and write (fork note 119).
+func cloneServerConfig() config.Config {
+	globalServerConfigMu.RLock()
+	defer globalServerConfigMu.RUnlock()
+	return globalServerConfig.Clone()
+}
+
 func validateSubSysConfig(ctx context.Context, s config.Config, subSys string, objAPI ObjectLayer) error {
 	switch subSys {
 	case config.SiteSubSys:

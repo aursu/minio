@@ -94,7 +94,7 @@ func populateProviderInfoFromClaims(claims map[string]any, provider string, resp
 func getOpenIDCfgNameFromClaims(claims map[string]any) (string, bool) {
 	roleArn := claims[roleArnClaim]
 
-	s := globalServerConfig.Clone()
+	s := cloneServerConfig()
 	configs, err := globalIAMSys.OpenIDConfig().GetConfigList(s)
 	if err != nil {
 		return "", false

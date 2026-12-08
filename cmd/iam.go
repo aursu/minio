@@ -356,9 +356,7 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 	// A copy: the lookups below delete removed keys from the configuration
 	// they are given, and OpenID keeps looking it up in the background
 	// while the server serves (fork note 114).
-	globalServerConfigMu.RLock()
-	s := globalServerConfig.Clone()
-	globalServerConfigMu.RUnlock()
+	s := cloneServerConfig()
 
 	sys.Lock()
 	sys.iamRefreshInterval = iamRefreshInterval
