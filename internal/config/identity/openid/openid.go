@@ -243,40 +243,10 @@ func LookupConfig(s config.Config, transport http.RoundTripper, closeRespFn func
 			return val
 		}
 
-		// In the past, when only one openID provider was allowed, there
-		// was no `enable` parameter - the configuration is turned off
-		// by clearing the values. With multiple providers, we support
-		// individually enabling/disabling provider configurations. If
-		// the enable parameter's value is non-empty, we use that
-		// setting, otherwise we treat it as enabled if some important
-		// parameters are non-empty.
-		var (
-			cfgEnableVal        = getCfgVal(config.Enable)
-			isExplicitlyEnabled = cfgEnableVal != ""
-		)
-
-		var enabled bool
-		if isExplicitlyEnabled {
-			enabled, err = config.ParseBool(cfgEnableVal)
-			if err != nil {
-				return c, err
-			}
-			// No need to continue loading if the config is not enabled.
-			if !enabled {
-				continue
-			}
+		p, configURL, enabled, err := enabledProviderCfg(getCfgVal)
+		if err != nil {
+			return c, err
 		}
-
-		p := newProviderCfgFromConfig(getCfgVal)
-		configURL := getCfgVal(ConfigURL)
-
-		if !isExplicitlyEnabled {
-			enabled = true
-			if p.ClientID == "" && p.ClientSecret == "" && configURL == "" {
-				enabled = false
-			}
-		}
-
 		// No need to continue loading if the config is not enabled.
 		if !enabled {
 			continue
@@ -348,23 +318,9 @@ func LookupConfig(s config.Config, transport http.RoundTripper, closeRespFn func
 					return c, config.Errorf("unable to parse a domain from the OpenID config")
 				}
 			}
-			if p.ClientID == "" {
-				return c, config.Errorf("client ID must not be empty")
-			}
-
-			// We set the resource ID of the role arn as a hash of client
-			// ID, so we can get a short roleARN that stays the same on
-			// restart.
-			var resourceID string
-			{
-				h := sha1.New()
-				h.Write([]byte(p.ClientID))
-				bs := h.Sum(nil)
-				resourceID = base64.RawURLEncoding.EncodeToString(bs)
-			}
-			p.roleArn, err = arn.NewIAMRoleARN(resourceID, serverRegion)
+			p.roleArn, err = roleARNFromClientID(p.ClientID, serverRegion)
 			if err != nil {
-				return c, config.Errorf("unable to generate ARN from the OpenID config: %v", err)
+				return c, err
 			}
 
 			c.roleArnPolicyMap[p.roleArn] = p.RolePolicy
@@ -397,6 +353,117 @@ func LookupConfig(s config.Config, transport http.RoundTripper, closeRespFn func
 	c.Enabled = true
 
 	return c, nil
+}
+
+// enabledProviderCfg reads one OpenID configuration: its provider settings,
+// its config URL, and whether it is enabled.
+//
+// In the past, when only one openID provider was allowed, there was no
+// `enable` parameter - the configuration is turned off by clearing the
+// values. With multiple providers, we support individually
+// enabling/disabling provider configurations. If the enable parameter's
+// value is non-empty, we use that setting, otherwise we treat it as enabled
+// if some important parameters are non-empty.
+func enabledProviderCfg(getCfgVal func(string) string) (p providerCfg, configURL string, enabled bool, err error) {
+	cfgEnableVal := getCfgVal(config.Enable)
+	isExplicitlyEnabled := cfgEnableVal != ""
+	if isExplicitlyEnabled {
+		enabled, err = config.ParseBool(cfgEnableVal)
+		if err != nil || !enabled {
+			return p, "", false, err
+		}
+	}
+
+	p = newProviderCfgFromConfig(getCfgVal)
+	configURL = getCfgVal(ConfigURL)
+	if !isExplicitlyEnabled {
+		enabled = p.ClientID != "" || p.ClientSecret != "" || configURL != ""
+	}
+	return p, configURL, enabled, nil
+}
+
+// roleARNFromClientID returns the role ARN of a provider configured with a
+// role policy. The resource ID is a hash of the client ID, so that the ARN
+// is short and stays the same on restart.
+func roleARNFromClientID(clientID, serverRegion string) (arn.ARN, error) {
+	if clientID == "" {
+		return arn.ARN{}, config.Errorf("client ID must not be empty")
+	}
+	h := sha1.Sum([]byte(clientID))
+	roleArn, err := arn.NewIAMRoleARN(base64.RawURLEncoding.EncodeToString(h[:]), serverRegion)
+	if err != nil {
+		return arn.ARN{}, config.Errorf("unable to generate ARN from the OpenID config: %v", err)
+	}
+	return roleArn, nil
+}
+
+// LookupRoles returns, without asking any provider, the role ARNs and role
+// policies of the enabled OpenID configurations: what credentials issued
+// earlier through OpenID with a role ARN need to be authorized. It applies
+// the checks of LookupConfig that need no provider, with the same helpers,
+// so that the role ARNs are the ones LookupConfig makes and a configuration
+// LookupConfig would refuse is refused here too. IAM uses it while a
+// provider does not answer at start-up (fork note 115). It does not change
+// s.
+func LookupRoles(s config.Config, serverRegion string) (roles map[arn.ARN]string, err error) {
+	if err = s.CheckValidKeys(config.IdentityOpenIDSubSys, []string{JwksURL}); err != nil {
+		return nil, err
+	}
+	openIDTargets, err := s.GetAvailableTargets(config.IdentityOpenIDSubSys)
+	if err != nil {
+		return nil, err
+	}
+
+	roles = map[arn.ARN]string{}
+	seenClientIDs := set.NewStringSet()
+	claimProviders := 0
+	for _, cfgName := range openIDTargets {
+		getCfgVal := func(cfgParam string) string {
+			val, _, _ := s.ResolveConfigParam(config.IdentityOpenIDSubSys, cfgName, cfgParam, false)
+			return val
+		}
+		p, configURL, enabled, err := enabledProviderCfg(getCfgVal)
+		if err != nil {
+			return nil, err
+		}
+		if !enabled {
+			continue
+		}
+		if seenClientIDs.Contains(p.ClientID) {
+			return nil, config.Errorf("Client ID %s is present with multiple OpenID configurations", p.ClientID)
+		}
+		seenClientIDs.Add(p.ClientID)
+
+		u, err := xnet.ParseHTTPURL(configURL)
+		if err != nil {
+			return nil, err
+		}
+		if p.ClaimName != policy.PolicyName && p.RolePolicy != "" {
+			return nil, config.Errorf("Role Policy (=`%s`) and Claim Name (=`%s`) cannot both be set", p.RolePolicy, p.ClaimName)
+		}
+
+		if p.RolePolicy != "" {
+			// LookupConfig falls back to the JWKS URL's host, which only
+			// the provider's discovery document gives.
+			if u.Hostname() == "" {
+				return nil, config.Errorf("unable to parse a domain from the OpenID config")
+			}
+			roleArn, err := roleARNFromClientID(p.ClientID, serverRegion)
+			if err != nil {
+				return nil, err
+			}
+			roles[roleArn] = p.RolePolicy
+			continue
+		}
+
+		if p.ClaimName == "" {
+			return nil, config.Errorf("A role policy or claim name must be specified")
+		}
+		if claimProviders++; claimProviders > 1 {
+			return nil, errSingleProvider
+		}
+	}
+	return roles, nil
 }
 
 // ErrProviderConfigNotFound - represents a non-existing provider error.
