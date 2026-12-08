@@ -95,6 +95,9 @@ type fanOutOptions struct {
 	KmsCtx   kms.Context
 	Checksum *hash.Checksum
 	MD5Hex   string
+	// Retention is the object-lock metadata of the bucket's default
+	// retention, set on every entry (postPolicyDefaultRetention).
+	Retention map[string]string
 }
 
 // fanOutMetadataHeaders are the headers besides user metadata that a
@@ -202,8 +205,9 @@ func fanOutPutObject(ctx context.Context, bucket string, objectAPI ObjectLayer, 
 				}
 			}()
 
-			userDefined := make(map[string]string, len(req.UserMetadata))
+			userDefined := make(map[string]string, len(req.UserMetadata)+len(opts.Retention))
 			maps.Copy(userDefined, req.UserMetadata)
+			maps.Copy(userDefined, opts.Retention)
 
 			tgs, err := tags.NewTags(req.UserTags, true)
 			if err != nil {
