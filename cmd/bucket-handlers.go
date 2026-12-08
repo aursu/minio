@@ -1037,7 +1037,6 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 				buf := bytebufferpool.Get()
 				n, err := io.CopyN(buf, part, listLimit+1)
 				fanOutList = buf.String()
-				buf.Reset()
 				bytebufferpool.Put(buf)
 				part.Close()
 				if err != nil && err != io.EOF {
@@ -1061,7 +1060,6 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 			// maxFormFieldSize is refused below, so no more is read.
 			n, err := io.CopyN(buf, part, min(maxMemoryBytes, maxFormFieldSize)+1)
 			value := buf.String()
-			buf.Reset()
 			bytebufferpool.Put(buf)
 			part.Close()
 

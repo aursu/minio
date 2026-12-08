@@ -95,6 +95,22 @@ func TestLookupRoles(t *testing.T) {
 		t.Fatal("LookupRoles changed the configuration")
 	}
 
+	// A target that still holds the removed jwks_url key: LookupConfig
+	// deletes it before its key check, and so does LookupRoles, on a copy
+	// (fork note 122).
+	legacy := lookupRolesTestConfig(configURL, map[string]map[string]string{
+		"rw": {ClientID: "rw-client", RolePolicy: "readwrite"},
+	})
+	legacy[config.IdentityOpenIDSubSys]["rw"] = append(legacy[config.IdentityOpenIDSubSys]["rw"],
+		config.KV{Key: JwksURL, Value: "https://legacy.example/jwks"})
+	legacyBefore := legacy.Clone()
+	if roles, _, err := LookupRoles(legacy, "us-east-1"); err != nil || len(roles) != 1 {
+		t.Errorf("with jwks_url: LookupRoles = %v, %v; want 1 role", roles, err)
+	}
+	if !reflect.DeepEqual(legacy, legacyBefore) {
+		t.Error("with jwks_url: LookupRoles changed the configuration")
+	}
+
 	// The configuration errors LookupConfig refuses without asking the
 	// provider are refused here too.
 	for name, targets := range map[string]map[string]map[string]string{
@@ -116,5 +132,16 @@ func TestLookupRoles(t *testing.T) {
 		if roles, claim, err := LookupRoles(lookupRolesTestConfig(configURL, targets), "us-east-1"); err == nil {
 			t.Errorf("%s: LookupRoles = %v, %q, no error", name, roles, claim)
 		}
+	}
+}
+
+// An unknown vendor is named in the error, not keycloak (fork note 122).
+func TestUnsupportedVendorMessage(t *testing.T) {
+	kvs := config.KVS{}
+	kvs.Set(Vendor, "okta")
+	p := providerCfg{}
+	err := p.initializeProvider(func(param string) string { return kvs.Get(param) }, http.DefaultTransport)
+	if err == nil || err.Error() != "Unsupported vendor okta" {
+		t.Fatalf("got %v, want Unsupported vendor okta", err)
 	}
 }

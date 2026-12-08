@@ -407,6 +407,14 @@ func roleARNFromClientID(clientID, serverRegion string) (arn.ARN, error) {
 // provider does not answer at start-up (fork note 115). It does not change
 // s.
 func LookupRoles(s config.Config, serverRegion string) (roles map[arn.ARN]string, claimName string, err error) {
+	// LookupConfig deletes the removed jwks_url key before this check; do
+	// the same on a copy, so that s is not changed (fork note 122).
+	s = s.Clone()
+	for k := range s[config.IdentityOpenIDSubSys] {
+		kvs := s[config.IdentityOpenIDSubSys][k]
+		kvs.Delete(JwksURL)
+		s[config.IdentityOpenIDSubSys][k] = kvs
+	}
 	if err = s.CheckValidKeys(config.IdentityOpenIDSubSys, []string{JwksURL}); err != nil {
 		return nil, "", err
 	}
