@@ -87,7 +87,7 @@ func TestResolvedTargetsKeepsUnknownKeys(t *testing.T) {
 
 	stored := slices.Clone(openid.DefaultKVS)
 	stored.Set(openid.ConfigURL, "https://stored.example/.well-known/openid-configuration")
-	stored = append(stored, config.KV{Key: "role_polcy", Value: "readonly"}, config.KV{Key: config.Comment, Value: "the office IdP"})
+	stored = append(stored, config.KV{Key: "unknown_key", Value: "readonly"}, config.KV{Key: config.Comment, Value: "the office IdP"})
 	cfg := config.New()
 	cfg[config.IdentityOpenIDSubSys] = map[string]config.KVS{config.Default: stored}
 
@@ -95,8 +95,8 @@ func TestResolvedTargetsKeepsUnknownKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, ok := resolved[config.Default].Lookup("role_polcy"); !ok || v != "readonly" {
-		t.Errorf("role_polcy = %q, %v; want the stored readonly", v, ok)
+	if v, ok := resolved[config.Default].Lookup("unknown_key"); !ok || v != "readonly" {
+		t.Errorf("unknown_key = %q, %v; want the stored readonly", v, ok)
 	}
 	if v, ok := resolved[config.Default].Lookup(config.Comment); !ok || v != "the office IdP" {
 		t.Errorf("comment = %q, %v; want the stored one", v, ok)
@@ -104,7 +104,7 @@ func TestResolvedTargetsKeepsUnknownKeys(t *testing.T) {
 	withResolved := config.New()
 	withResolved[config.IdentityOpenIDSubSys] = resolved
 	if err := withResolved.CheckValidKeys(config.IdentityOpenIDSubSys, nil); err == nil {
-		t.Errorf("CheckValidKeys accepted the mistyped key role_polcy")
+		t.Errorf("CheckValidKeys accepted the mistyped key unknown_key")
 	}
 
 	if _, err := cfg.ResolvedTargets(config.APISubSys); err == nil {

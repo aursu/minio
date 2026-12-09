@@ -13,7 +13,7 @@ notes 125 (#170) and 126 (#178).
    - keeps a stored key that is not one of the subsystem's parameters — a
      comment, or a key the subsystem does not know — as stored. Before, only
      the default parameters were rebuilt, so `IAMSys.Init` dropped a stored
-     `role_polcy=readonly` (or any mistyped key) before `openid.LookupConfig`
+     `unknown_key=readonly` (any key the subsystem does not know, a misspelt `role_policy` for example) before `openid.LookupConfig`
      checked the keys: OpenID started (with the claim-based policy) where it
      used to fail with "found invalid keys"; and a stored `comment` was lost
      in IAM's copy.
@@ -57,7 +57,7 @@ On a Linux build host with `golang:1.27.4`:
   `-race`; `go test -race ./internal/config/...`; every `cmd` test matching
   `OpenID|IAMInit|LookupRoles|ConfigClone` with `-race`: ok.
 - Mutations: without keeping the stored keys, the test fails three ways
-  (`role_polcy` and `comment` missing, `CheckValidKeys` accepts the result);
+  (`unknown_key` and `comment` missing, `CheckValidKeys` accepts the result);
   without the subsystem check, `ResolvedTargets(api)` returns no error.
 - `go vet`, golangci-lint v2.15.0 on `./internal/config/...` and `./cmd/...`:
   0 issues; actionlint 1.7.7 on both workflows: clean.
