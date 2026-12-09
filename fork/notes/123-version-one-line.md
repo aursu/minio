@@ -17,8 +17,12 @@ Date: 2026-12-09. The same scheme as aursu/mc note 18 (aursu/mc #29).
   `versionText` and `copyrightText` replace `versionBanner` and keep its
   colours and line order; `printMinIOVersion` writes once; the `--version`
   flag's help names `-vv` and `-vvv`; a new app action handles `-vv`,
-  `-vvv` and `--copyright` alone and otherwise shows the help, as the cli
-  package's default action did (`minio` without arguments is unchanged).
+  `-vvv` and `--copyright` alone and otherwise shows the help, ~~as the cli
+  package's default action did~~ (`minio` without arguments is unchanged).
+  **Corrected 2026-12-09 (note 126):** with arguments the cli package's
+  default action called `CommandNotFound` (exit 1); this action showed the
+  help and exited 0 for an unknown sub-command, and `-vv`, `-vvv`,
+  `--copyright` with a sub-command ran it, ignoring the flag.
   Test `cmd/version-output_test.go`.
 - `.github/workflows/release-image.yml` ("Version stamp") and both checks
   of `.github/workflows/release-binaries.yml` read `minio --version`
