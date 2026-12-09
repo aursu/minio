@@ -37,7 +37,9 @@ The release text (`fork/releases/aursu.11.md`) has the details; in short:
   116): about 1 GB per request before, about 25–30 MB now.
 - PostPolicy uploads obey the bucket's hard quota (#169, note 117).
 - PostPolicy uploads get the bucket's default retention (#170, note 118),
-  with `s3:PutObjectRetention` required as for a PUT.
+  ~~with `s3:PutObjectRetention` required as for a PUT~~ (**corrected
+  2026-12-09**: a PUT does not require it; note 125 removes the requirement
+  from POST).
 
 ### Other
 
