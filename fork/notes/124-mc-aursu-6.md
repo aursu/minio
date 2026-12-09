@@ -14,7 +14,7 @@ Date: 2026-12-09.
   - `replace github.com/minio/console => github.com/aursu/console
     v1.7.7-0.20261209121646-400906e42293`, the merge of aursu/console #39
     (its note 27), whose own `replace` of mc moves to aursu.6. Before:
-    `35e17aadd7bf`.
+    `35e17aadd7bfc5f034900ff5b0fc5613795a06c1`.
 
   `go mod tidy` moves nothing else; `go.sum` changes only in the mc and
   console lines.
@@ -39,7 +39,7 @@ console and `/usr/bin/mc` on one mc release, as notes 89 and 101 did.
 **The server binary does not change in substance:**
 
 - Between the two console pins only console's `go.mod`, `go.sum` and its
-  note change (`git diff 35e17aadd 400906e42`).
+  note change (`git diff 35e17aadd7bfc5f034900ff5b0fc5613795a06c1 400906e422932034e8a2e4857904acd5b1ea41f3`).
 - Between aursu.5 and aursu.6, mc's Go code changes in `cmd/main.go` (the
   version text, the shell lookup) and `cmd/support-inspect.go`, plus tests.
   The server links mc's `cmd` package through the console, but the console
