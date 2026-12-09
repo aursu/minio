@@ -36,6 +36,7 @@ import (
 
 	"github.com/minio/minio/internal/arn"
 	"github.com/minio/minio/internal/config"
+	"github.com/minio/pkg/v3/env"
 	"github.com/minio/pkg/v3/policy"
 )
 
@@ -376,5 +377,78 @@ func TestIAMInitOpenIDDownIssuedCredentials(t *testing.T) {
 	(&stsAPIHandlers{}).AssumeRoleWithSSO(rec, req)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "STSIAMNotInitialized") {
 		t.Errorf("STS login while OpenID is pending: got %d %s, want 503 STSIAMNotInitialized", rec.Code, rec.Body.String())
+	}
+}
+
+// OpenID configured by environment variables, provider down: a config
+// validation switches the environment off for the whole process
+// (validateConfig, env.SetEnvOff). A background retry inside that window
+// must not take the empty environment for an OpenID without providers and
+// stop; once the provider answers, OpenID has its provider (fork note 121).
+func TestIAMInitOpenIDEnvOffWhilePending(t *testing.T) {
+	var providerUp atomic.Bool
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !providerUp.Load() {
+			http.Error(w, "provider down", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":"%s/auth","token_endpoint":"%s/token",`+
+				`"userinfo_endpoint":"%s/userinfo","jwks_uri":"%s/jwks","scopes_supported":["openid"]}`,
+				srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
+		case "/jwks":
+			fmt.Fprint(w, `{"keys":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("MINIO_IDENTITY_OPENID_CONFIG_URL", srv.URL+"/.well-known/openid-configuration")
+	t.Setenv("MINIO_IDENTITY_OPENID_CLIENT_ID", "fork-note-121")
+	t.Setenv("MINIO_IDENTITY_OPENID_ROLE_POLICY", "readwrite")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	objLayer, fsDir, err := prepareFS(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(fsDir)
+	if err = newTestConfig(globalMinioDefaultRegion, objLayer); err != nil {
+		t.Fatal(err)
+	}
+	initAllSubsystems(ctx)
+	initConfigSubsystem(ctx, objLayer)
+
+	globalIAMSys.Init(ctx, objLayer, globalEtcdClient, 2*time.Second)
+	if !globalIAMSys.OpenIDPending() {
+		t.Fatal("OpenID not pending while its provider is down")
+	}
+
+	// A validation's window, longer than one retry period (up to 3 s).
+	unlock := env.LockSetEnv()
+	env.SetEnvOff()
+	time.Sleep(3500 * time.Millisecond)
+	env.SetEnvOn()
+	unlock()
+
+	if !globalIAMSys.OpenIDPending() {
+		t.Fatalf("OpenID no longer pending after the environment was off, with %d providers", len(globalIAMSys.OpenIDConfig().ProviderCfgs))
+	}
+
+	providerUp.Store(true)
+	deadline := time.Now().Add(15 * time.Second)
+	for globalIAMSys.OpenIDPending() {
+		if time.Now().After(deadline) {
+			t.Fatal("OpenID not initialized 15 s after its provider came up")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := len(globalIAMSys.OpenIDConfig().ProviderCfgs); n != 1 {
+		t.Fatalf("OpenID initialized with %d providers, want 1", n)
 	}
 }

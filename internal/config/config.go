@@ -1184,6 +1184,30 @@ const (
 	ValueSourceEnv
 )
 
+// ResolvedTargets returns every target of subSys, stored or named only by
+// the environment, with each parameter set to what ResolveConfigParam gives
+// now: the environment's value, else the stored one, else the default. A
+// configuration holding them gives the same values whether the environment
+// is read or switched off (env.SetEnvOff, as config validation does). The
+// caller holds env.LockSetEnv, so that the environment is on meanwhile.
+func (c Config) ResolvedTargets(subSys string) (map[string]KVS, error) {
+	targets, err := c.GetAvailableTargets(subSys)
+	if err != nil {
+		return nil, err
+	}
+	defKVS := DefaultKVS[subSys]
+	resolved := make(map[string]KVS, len(targets))
+	for _, target := range targets {
+		kvs := make(KVS, 0, len(defKVS))
+		for _, param := range defKVS {
+			value, _, _ := c.ResolveConfigParam(subSys, target, param.Key, false)
+			kvs = append(kvs, KV{Key: param.Key, Value: value})
+		}
+		resolved[target] = kvs
+	}
+	return resolved, nil
+}
+
 // ResolveConfigParam returns the effective value of a configuration parameter,
 // within a subsystem and subsystem target. The effective value is, in order of
 // decreasing precedence:
