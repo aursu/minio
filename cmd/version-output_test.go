@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minio/cli"
 	"github.com/minio/minio/internal/color"
 )
 
@@ -86,6 +87,53 @@ func TestVersionOutput(t *testing.T) {
 			// writer nothing more to write into a closed pipe.
 			if out.writes != 1 {
 				t.Fatalf("minio %v wrote %d times, want 1", tc.args, out.writes)
+			}
+		})
+	}
+}
+
+// TestVersionFlagsWithArguments: an unknown sub-command reaches
+// CommandNotFound, as before -vv and -vvv existed, and -vv, -vvv or
+// --copyright with a sub-command is refused before the sub-command runs
+// (fork note 126). CommandNotFound and the server command are replaced by
+// recorders, so that neither exits the test nor starts a server.
+func TestVersionFlagsWithArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		args         []string
+		wantNotFound string // the command CommandNotFound is called with
+		wantErr      bool   // Run returns an error (the Before check)
+	}{
+		{"unknown sub-command", []string{"bogus"}, "bogus", false},
+		{"mistyped sub-command", []string{"servr", "/data"}, "servr", false},
+		{"help as a word", []string{"help"}, "help", false},
+		{"vv with unknown", []string{"-vv", "bogus"}, "", true},
+		{"copyright with unknown", []string{"--copyright", "bogus"}, "", true},
+		{"vv with server", []string{"-vv", "server", "/data"}, "", true},
+		{"vvv with server", []string{"-vvv", "server", "/data"}, "", true},
+		{"copyright with server", []string{"--copyright", "server", "/data"}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newApp("minio")
+			out := &versionWriteCounter{}
+			app.Writer = out
+			notFound := ""
+			app.CommandNotFound = func(_ *cli.Context, command string) { notFound = command }
+			serverRan := false
+			for i := range app.Commands {
+				if app.Commands[i].Name == "server" {
+					app.Commands[i].Action = func(*cli.Context) error { serverRan = true; return nil }
+				}
+			}
+			err := app.Run(append([]string{"minio"}, tc.args...))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("minio %v: error %v, want error %v", tc.args, err, tc.wantErr)
+			}
+			if notFound != tc.wantNotFound {
+				t.Fatalf("minio %v: CommandNotFound(%q), want %q", tc.args, notFound, tc.wantNotFound)
+			}
+			if serverRan {
+				t.Fatalf("minio %v: the server command ran", tc.args)
 			}
 		})
 	}

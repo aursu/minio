@@ -160,10 +160,23 @@ func newApp(name string) *cli.App {
 	app.Usage = "High Performance Object Storage"
 	app.Description = `Build high performance data infrastructure for machine learning, analytics and application data workloads with MinIO`
 	app.Flags = slices.Concat(GlobalFlags, versionFlags)
-	// The cli package handles -v and --version itself; -vv, -vvv and
-	// --copyright alone are handled here, anything else shows the help as
-	// the cli package's default action does.
+	// -vv, -vvv and --copyright print and exit, so they take no
+	// sub-command: without this check the cli package would run it and
+	// ignore the flag. (It handles -v and --version itself.)
+	app.Before = func(ctx *cli.Context) error {
+		if (ctx.Bool("vv") || ctx.Bool("vvv") || ctx.Bool("copyright")) && ctx.Args().Present() {
+			return fmt.Errorf("‘%s’: -vv, -vvv and --copyright take no sub-command or argument", ctx.Args().First())
+		}
+		return nil
+	}
+	// The action runs when no sub-command matched. With arguments it is an
+	// unknown sub-command, handled as the cli package's default action
+	// does (ShowCommandHelp calls CommandNotFound, which exits 1); without,
+	// it prints what -vv, -vvv or --copyright ask for, or the help.
 	app.Action = func(ctx *cli.Context) error {
+		if ctx.Args().Present() {
+			return cli.ShowCommandHelp(ctx, ctx.Args().First())
+		}
 		if ctx.Bool("vv") || ctx.Bool("vvv") {
 			printMinIOVersion(ctx)
 			return nil
