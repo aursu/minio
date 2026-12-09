@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,6 +147,10 @@ func newApp(name string) *cli.App {
 		Name:  "help, h",
 		Usage: "show help",
 	}
+	cli.VersionFlag = cli.BoolFlag{
+		Name:  "version, v",
+		Usage: "print the version in one line; -vv on two lines, -vvv with the license and copyright",
+	}
 	cli.VersionPrinter = printMinIOVersion
 
 	app := cli.NewApp()
@@ -154,7 +159,21 @@ func newApp(name string) *cli.App {
 	app.Version = ReleaseTag
 	app.Usage = "High Performance Object Storage"
 	app.Description = `Build high performance data infrastructure for machine learning, analytics and application data workloads with MinIO`
-	app.Flags = GlobalFlags
+	app.Flags = slices.Concat(GlobalFlags, versionFlags)
+	// The cli package handles -v and --version itself; -vv, -vvv and
+	// --copyright alone are handled here, anything else shows the help as
+	// the cli package's default action does.
+	app.Action = func(ctx *cli.Context) error {
+		if ctx.Bool("vv") || ctx.Bool("vvv") {
+			printMinIOVersion(ctx)
+			return nil
+		}
+		if ctx.Bool("copyright") {
+			fmt.Fprint(ctx.App.Writer, copyrightText())
+			return nil
+		}
+		return cli.ShowAppHelp(ctx)
+	}
 	app.HideHelpCommand = true // Hide `help, h` command, we already have `minio --help`.
 	app.Commands = commands
 	app.CustomAppHelpTemplate = minioHelpTemplate
@@ -182,17 +201,61 @@ func startupBanner(banner io.Writer) {
 	fmt.Fprintln(banner, color.Blue("Version:")+color.Bold(" %s (%s %s/%s)", ReleaseTag, runtime.Version(), runtime.GOOS, runtime.GOARCH))
 }
 
-func versionBanner(c *cli.Context) io.Reader {
-	banner := &strings.Builder{}
-	fmt.Fprintln(banner, color.Bold("%s version %s (commit-id=%s)", c.App.Name, c.App.Version, CommitID))
-	fmt.Fprintln(banner, color.Blue("Runtime:")+color.Bold(" %s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH))
-	fmt.Fprintln(banner, color.Blue("License:")+color.Bold(" GNU AGPLv3 - https://www.gnu.org/licenses/agpl-3.0.html"))
-	fmt.Fprintln(banner, color.Blue("Copyright:")+color.Bold(" 2015-%s MinIO, Inc.", CopyrightYear))
-	return strings.NewReader(banner.String())
+// versionFlags are the app-level flags that choose the version text; they
+// are not server flags. -vv and -vvv are flags of their own: Go's flag
+// package does not count repeated letters, so "-v -v" is -v.
+var versionFlags = []cli.Flag{
+	cli.BoolFlag{
+		Name:  "copyright",
+		Usage: "print the license and copyright; with --version, after the version",
+	},
+	cli.BoolFlag{
+		Name:   "vv",
+		Usage:  "print the version on two lines, as minio did before the one-line --version",
+		Hidden: true,
+	},
+	cli.BoolFlag{
+		Name:   "vvv",
+		Usage:  "print the version on two lines and the license and copyright",
+		Hidden: true,
+	},
 }
 
+// versionText is what the version flags print:
+//
+//	-v, --version   one line: name, release, commit; Go runtime
+//	-vv             the same on two lines, the second "Runtime: …"
+//	-vvv            -vv and the license and copyright (-vv --copyright)
+//	--copyright     the license and copyright, after any version text
+func versionText(name, version, commit string, twoLines, copyright bool) string {
+	banner := &strings.Builder{}
+	if twoLines {
+		fmt.Fprintln(banner, color.Bold("%s version %s (commit-id=%s)", name, version, commit))
+		fmt.Fprintln(banner, color.Blue("Runtime:")+color.Bold(" %s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH))
+	} else {
+		fmt.Fprintln(banner, color.Bold("%s version %s (commit-id=%s); %s %s/%s", name, version, commit, runtime.Version(), runtime.GOOS, runtime.GOARCH))
+	}
+	if copyright {
+		banner.WriteString(copyrightText())
+	}
+	return banner.String()
+}
+
+// copyrightText is what --copyright prints.
+func copyrightText() string {
+	banner := &strings.Builder{}
+	fmt.Fprintln(banner, color.Blue("License:")+color.Bold(" GNU AGPLv3 - https://www.gnu.org/licenses/agpl-3.0.html"))
+	fmt.Fprintln(banner, color.Blue("Copyright:")+color.Bold(" 2015-%s MinIO, Inc.", CopyrightYear))
+	return banner.String()
+}
+
+// printMinIOVersion prints the version text the flags ask for in one write:
+// a reader that stops after the first line (`minio --version | head -n 1`)
+// then leaves no later write to fail.
 func printMinIOVersion(c *cli.Context) {
-	io.Copy(c.App.Writer, versionBanner(c))
+	vvv := c.Bool("vvv")
+	fmt.Fprint(c.App.Writer, versionText(c.App.Name, c.App.Version, CommitID,
+		vvv || c.Bool("vv"), vvv || c.Bool("copyright")))
 }
 
 var debugNoExit = env.Get("_MINIO_DEBUG_NO_EXIT", "") != ""
