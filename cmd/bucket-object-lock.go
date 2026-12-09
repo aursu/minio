@@ -343,21 +343,16 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 
 // postPolicyDefaultRetention returns the object-lock metadata that a
 // PostPolicy upload gets from its bucket's default retention, or none when
-// the bucket has no default retention. As checkPutObjectLockAllowed does
-// for a PUT, it requires s3:PutObjectRetention on every key written: the
-// form's key, or each fan-out entry's (fork note 118).
-func postPolicyDefaultRetention(ctx context.Context, bucket string, keys []string, isAllowed func(policy.Action, string) bool) (map[string]string, APIErrorCode) {
+// the bucket has no default retention. Like a PUT without retention
+// headers, it needs no s3:PutObjectRetention: isPutActionAllowed does not
+// check that permission when the request asks for no retention of its own.
+func postPolicyDefaultRetention(ctx context.Context, bucket string) (map[string]string, APIErrorCode) {
 	retentionCfg, err := globalBucketObjectLockSys.Get(bucket)
 	if err != nil {
 		return nil, ErrInvalidBucketObjectLockConfiguration
 	}
 	if !retentionCfg.LockEnabled || retentionCfg.Validity <= 0 {
 		return nil, ErrNone
-	}
-	for _, key := range keys {
-		if !isAllowed(policy.PutObjectRetentionAction, key) {
-			return nil, ErrAccessDenied
-		}
 	}
 	t, err := objectlock.UTCNowNTP()
 	if err != nil {

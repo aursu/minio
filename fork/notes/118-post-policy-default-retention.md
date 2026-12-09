@@ -36,9 +36,15 @@ GOVERNANCE 1d):
 
 ## How
 
-The permission follows PUT (Alexander, 2026-12-08: option A):
+~~The permission follows PUT (Alexander, 2026-12-08: option A):
 `checkPutObjectLockAllowed` refuses a PUT that would get a default retention
-when the signer lacks `s3:PutObjectRetention` on the key. The POST does the
+when the signer lacks `s3:PutObjectRetention` on the key.~~ **Corrected
+2026-12-09 (note 125):** this premise was false. `isPutActionAllowed`
+returns `ErrNone` for `s3:PutObjectRetention` when a request carries no
+retention headers (`cmd/auth-handler.go`, "Can happen when bucket has
+default lock config set"), so a PUT that only gets the bucket's default
+retention needs no such permission. Option A, chosen on that premise, made
+POST stricter than PUT; note 125 removes the check (option B). The POST does the
 same on the form's key, or on each fan-out entry's key (the form's key is not
 written by a fan-out). The check uses the handler's `isAllowed`, because
 `isPutActionAllowed` does not know the PostPolicy authentication type.

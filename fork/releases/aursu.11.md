@@ -16,13 +16,13 @@ aursu.10 plus:
 
 **Changes you may notice**
 
-- **A POST to a bucket with a default retention needs `s3:PutObjectRetention`** on the keys it writes, as a PUT to such a bucket already does (#170); without it the request gets 403 `AccessDenied`.
+- ~~**A POST to a bucket with a default retention needs `s3:PutObjectRetention`** on the keys it writes, as a PUT to such a bucket already does (#170); without it the request gets 403 `AccessDenied`.~~ **Corrected:** a PUT that only gets the bucket's default retention does not need that permission, and from aursu.13 a POST does not either; in this release the POST is refused with 403 without it.
 - **A POST over a bucket's hard quota** gets `XMinioAdminBucketQuotaExceeded`, as a PUT does (#169).
 - **"Unsupported vendor"** in an OpenID configuration error names the configured vendor (#175).
 
 **Upgrade notes**
 
-- **Browser upload forms and clients using PostPolicy on Object Lock buckets with a default retention:** grant `s3:PutObjectRetention` on the keys they write.
+- ~~**Browser upload forms and clients using PostPolicy on Object Lock buckets with a default retention:** grant `s3:PutObjectRetention` on the keys they write.~~ **Corrected:** do not grant `s3:PutObjectRetention` for this; it also lets the uploader set its own retention on new versions. Upgrade to aursu.13, where a POST needs no extra permission for the default retention.
 - **PostPolicy forms whose fields, without the file and the fan-out list, exceed about 20 MiB** are refused with `MalformedPOSTRequest`; a form usually takes a few kilobytes.
 
 **Documentation**

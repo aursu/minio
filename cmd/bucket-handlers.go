@@ -1290,18 +1290,11 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 	}
 
 	// The bucket's default retention (Object Lock) applies to every object
-	// a POST writes, as checkPutObjectLockAllowed applies it to a PUT,
-	// with the same requirement of s3:PutObjectRetention on each key
-	// (fork note 118). A retention requested by the client is not taken:
-	// a POST never accepted one.
-	retentionKeys := []string{object}
-	if len(fanOutEntries) > 0 {
-		retentionKeys = make([]string, 0, len(fanOutEntries))
-		for _, e := range fanOutEntries {
-			retentionKeys = append(retentionKeys, e.Key)
-		}
-	}
-	retentionMeta, s3Err := postPolicyDefaultRetention(ctx, bucket, retentionKeys, isAllowed)
+	// a POST writes, as checkPutObjectLockAllowed applies it to a PUT, and
+	// as for a PUT without retention headers no s3:PutObjectRetention is
+	// needed for it. A retention requested by the client is not taken: a
+	// POST never accepted one.
+	retentionMeta, s3Err := postPolicyDefaultRetention(ctx, bucket)
 	if s3Err != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
 		return
