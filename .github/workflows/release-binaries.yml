@@ -115,7 +115,7 @@ jobs:
           install -D -m 0755 minio-linux-amd64 "$RUNNER_TEMP/run/minio"
           version="$("$RUNNER_TEMP/run/minio" --version)"
           echo "$version"
-          [[ $version == "minio version $TAG (commit-id=$COMMIT); go"*" linux/amd64" ]] ||
+          [[ $version == "minio version $TAG (commit-id=$COMMIT); go"*" linux/amd64" && $version != *$'\n'* ]] ||
             { echo "::error::expected one line: minio version $TAG (commit-id=$COMMIT); go<version> linux/amd64"; exit 1; }
           for bin in minio-linux-amd64 minio-linux-arm64; do
             sha256sum "$bin" >"$bin.sha256sum"
@@ -189,7 +189,7 @@ jobs:
           install -D -m 0755 minio-linux-arm64 "$RUNNER_TEMP/run/minio"
           version="$("$RUNNER_TEMP/run/minio" --version)"
           echo "$version"
-          [[ $version == "minio version $TAG (commit-id=$COMMIT); go"*" linux/arm64" ]] ||
+          [[ $version == "minio version $TAG (commit-id=$COMMIT); go"*" linux/arm64" && $version != *$'\n'* ]] ||
             { echo "::error::expected one line: minio version $TAG (commit-id=$COMMIT); go<version> linux/arm64"; exit 1; }
 
   attach:
