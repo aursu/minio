@@ -77,3 +77,37 @@ func TestResolvedTargets(t *testing.T) {
 	env.SetEnvOn()
 	unlock()
 }
+
+// ResolvedTargets keeps a stored key that is not a parameter of the
+// subsystem (a mistyped key, a comment), so that validation still refuses
+// the first and the second is not lost, and refuses a subsystem whose
+// parameters do not come from the environment (fork note 127).
+func TestResolvedTargetsKeepsUnknownKeys(t *testing.T) {
+	config.RegisterDefaultKVS(map[string]config.KVS{config.IdentityOpenIDSubSys: openid.DefaultKVS})
+
+	stored := slices.Clone(openid.DefaultKVS)
+	stored.Set(openid.ConfigURL, "https://stored.example/.well-known/openid-configuration")
+	stored = append(stored, config.KV{Key: "role_polcy", Value: "readonly"}, config.KV{Key: config.Comment, Value: "the office IdP"})
+	cfg := config.New()
+	cfg[config.IdentityOpenIDSubSys] = map[string]config.KVS{config.Default: stored}
+
+	resolved, err := cfg.ResolvedTargets(config.IdentityOpenIDSubSys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := resolved[config.Default].Lookup("role_polcy"); !ok || v != "readonly" {
+		t.Errorf("role_polcy = %q, %v; want the stored readonly", v, ok)
+	}
+	if v, ok := resolved[config.Default].Lookup(config.Comment); !ok || v != "the office IdP" {
+		t.Errorf("comment = %q, %v; want the stored one", v, ok)
+	}
+	withResolved := config.New()
+	withResolved[config.IdentityOpenIDSubSys] = resolved
+	if err := withResolved.CheckValidKeys(config.IdentityOpenIDSubSys, nil); err == nil {
+		t.Errorf("CheckValidKeys accepted the mistyped key role_polcy")
+	}
+
+	if _, err := cfg.ResolvedTargets(config.APISubSys); err == nil {
+		t.Errorf("ResolvedTargets(%s): no error, want one (not resolvable)", config.APISubSys)
+	}
+}

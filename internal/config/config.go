@@ -1190,7 +1190,15 @@ const (
 // configuration holding them gives the same values whether the environment
 // is read or switched off (env.SetEnvOff, as config validation does). The
 // caller holds env.LockSetEnv, so that the environment is on meanwhile.
+//
+// A stored key that is not one of the subsystem's parameters (a comment, or
+// a key the subsystem does not know) is kept as stored, so that validation
+// of the result still sees it. Only subsystems whose parameters can come
+// from the environment (resolvableSubsystems) can be resolved.
 func (c Config) ResolvedTargets(subSys string) (map[string]KVS, error) {
+	if !resolvableSubsystems.Contains(subSys) {
+		return nil, Errorf("subsystem %s cannot be resolved from the environment", subSys)
+	}
 	targets, err := c.GetAvailableTargets(subSys)
 	if err != nil {
 		return nil, err
@@ -1202,6 +1210,11 @@ func (c Config) ResolvedTargets(subSys string) (map[string]KVS, error) {
 		for _, param := range defKVS {
 			value, _, _ := c.ResolveConfigParam(subSys, target, param.Key, false)
 			kvs = append(kvs, KV{Key: param.Key, Value: value})
+		}
+		for _, kv := range c[subSys][target] {
+			if _, ok := defKVS.Lookup(kv.Key); !ok {
+				kvs = append(kvs, kv)
+			}
 		}
 		resolved[target] = kvs
 	}
