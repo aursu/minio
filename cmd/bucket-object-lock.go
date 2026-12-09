@@ -22,7 +22,9 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"strings"
 
+	"github.com/minio/minio/internal/amztime"
 	"github.com/minio/minio/internal/auth"
 	objectlock "github.com/minio/minio/internal/bucket/object/lock"
 	"github.com/minio/minio/internal/bucket/replication"
@@ -337,6 +339,35 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 		return "", objectlock.RetentionDate{}, legalHold, ErrNone
 	}
 	return mode, retainDate, legalHold, ErrNone
+}
+
+// postPolicyDefaultRetention returns the object-lock metadata that a
+// PostPolicy upload gets from its bucket's default retention, or none when
+// the bucket has no default retention. As checkPutObjectLockAllowed does
+// for a PUT, it requires s3:PutObjectRetention on every key written: the
+// form's key, or each fan-out entry's (fork note 118).
+func postPolicyDefaultRetention(ctx context.Context, bucket string, keys []string, isAllowed func(policy.Action, string) bool) (map[string]string, APIErrorCode) {
+	retentionCfg, err := globalBucketObjectLockSys.Get(bucket)
+	if err != nil {
+		return nil, ErrInvalidBucketObjectLockConfiguration
+	}
+	if !retentionCfg.LockEnabled || retentionCfg.Validity <= 0 {
+		return nil, ErrNone
+	}
+	for _, key := range keys {
+		if !isAllowed(policy.PutObjectRetentionAction, key) {
+			return nil, ErrAccessDenied
+		}
+	}
+	t, err := objectlock.UTCNowNTP()
+	if err != nil {
+		internalLogIf(ctx, err, logger.WarningKind)
+		return nil, ErrObjectLocked
+	}
+	return map[string]string{
+		strings.ToLower(xhttp.AmzObjectLockMode):            string(retentionCfg.Mode),
+		strings.ToLower(xhttp.AmzObjectLockRetainUntilDate): amztime.ISO8601Format(t.Add(retentionCfg.Validity).UTC()),
+	}, ErrNone
 }
 
 // NewBucketObjectLockSys returns initialized BucketObjectLockSys

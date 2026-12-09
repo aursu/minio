@@ -256,9 +256,10 @@ func TestIAMInitWithOpenIDProviderDown(t *testing.T) {
 	}
 }
 
-// Credentials issued through OpenID with a role ARN before a restart are
-// authorized while the provider is down (fork note 115): the role ARNs are
-// read from the configuration alone. New logins still wait.
+// Credentials issued through OpenID before a restart are authorized while
+// the provider is down: the role ARNs (fork note 115) and the policy claim
+// name (note 120) are read from the configuration alone. New logins still
+// wait.
 func TestIAMInitOpenIDDownIssuedCredentials(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "provider down", http.StatusServiceUnavailable)
@@ -337,6 +338,22 @@ func TestIAMInitOpenIDDownIssuedCredentials(t *testing.T) {
 				roleArnClaim:           roleArn.String(),
 				iamPolicyClaimNameSA(): inheritedPolicyType,
 			}), "openid-role-user")
+		}},
+		// A claim-based parent without a policy mapping: on the etcd IAM
+		// store the mapping expires with the STS session that stored it,
+		// and its service accounts fall back to the claim (fork note 120).
+		{"STS credential with the policy claim, parent without a mapping", true, func() bool {
+			return globalIAMSys.IsAllowedSTS(args(map[string]any{"groups": "readwrite"}), "openid-claim-user")
+		}},
+		{"service account of a claim parent without a mapping", true, func() bool {
+			return globalIAMSys.IsAllowedServiceAccount(args(map[string]any{
+				parentClaim:            "openid-claim-user",
+				"groups":               "readwrite",
+				iamPolicyClaimNameSA(): inheritedPolicyType,
+			}), "openid-claim-user")
+		}},
+		{"STS credential with another claim", false, func() bool {
+			return globalIAMSys.IsAllowedSTS(args(map[string]any{"policy": "readwrite"}), "openid-claim-user")
 		}},
 		{"STS credential with an unknown role ARN", false, func() bool {
 			return globalIAMSys.IsAllowedSTS(args(map[string]any{roleArnClaim: "arn:minio:iam:::role/unknown"}), "openid-role-user")

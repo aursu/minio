@@ -91,7 +91,7 @@ func addOrUpdateIDPHandler(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 
 	// Check that this is a valid Create vs Update API call.
-	s := globalServerConfig.Clone()
+	s := cloneServerConfig()
 	if apiErrCode := handleCreateUpdateValidation(s, subSys, cfgTarget, isUpdate); apiErrCode != ErrNone {
 		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(apiErrCode), r.URL)
 		return
@@ -234,10 +234,10 @@ func (a adminAPIHandlers) ListIdentityProviderCfg(w http.ResponseWriter, r *http
 	var err error
 	switch idpCfgType {
 	case madmin.OpenidIDPCfg:
-		cfg := globalServerConfig.Clone()
+		cfg := cloneServerConfig()
 		cfgList, err = globalIAMSys.OpenIDConfig().GetConfigList(cfg)
 	case madmin.LDAPIDPCfg:
-		cfg := globalServerConfig.Clone()
+		cfg := cloneServerConfig()
 		cfgList, err = globalIAMSys.LDAPConfig.GetConfigList(cfg)
 
 	default:
@@ -285,7 +285,7 @@ func (a adminAPIHandlers) GetIdentityProviderCfg(w http.ResponseWriter, r *http.
 		return
 	}
 
-	cfg := globalServerConfig.Clone()
+	cfg := cloneServerConfig()
 	var cfgInfos []madmin.IDPCfgInfo
 	var err error
 	switch idpCfgType {
@@ -342,7 +342,7 @@ func (a adminAPIHandlers) DeleteIdentityProviderCfg(w http.ResponseWriter, r *ht
 		return
 	}
 
-	cfgCopy := globalServerConfig.Clone()
+	cfgCopy := cloneServerConfig()
 	var subSys string
 	switch idpCfgType {
 	case madmin.OpenidIDPCfg:

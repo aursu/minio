@@ -47,8 +47,8 @@ func lookupRolesTestConfig(configURL string, targets map[string]map[string]strin
 }
 
 // LookupRoles reads from the configuration alone the role ARNs and policies
-// LookupConfig makes with the provider (fork note 115), and still when the
-// provider is down.
+// and the policy claim name LookupConfig makes with the provider (fork notes
+// 115, 120), and still when the provider is down.
 func TestLookupRoles(t *testing.T) {
 	config.RegisterDefaultKVS(map[string]config.KVS{config.IdentityOpenIDSubSys: DefaultKVS})
 
@@ -72,14 +72,14 @@ func TestLookupRoles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LookupConfig with the provider up: %v", err)
 	}
-	wantRoles := full.GetRoleInfo()
-	if len(wantRoles) != 2 {
-		t.Fatalf("LookupConfig: roles %v; want 2", wantRoles)
+	wantRoles, wantClaim := full.GetRoleInfo(), full.GetIAMPolicyClaimName()
+	if len(wantRoles) != 2 || wantClaim != "minio-groups" {
+		t.Fatalf("LookupConfig: roles %v, claim name %q; want 2 roles and minio-groups", wantRoles, wantClaim)
 	}
 
-	roles, err := LookupRoles(cfg, "us-east-1")
-	if err != nil || !maps.Equal(roles, wantRoles) {
-		t.Fatalf("provider up: LookupRoles = %v, %v; want %v", roles, err, wantRoles)
+	roles, claim, err := LookupRoles(cfg, "us-east-1")
+	if err != nil || !maps.Equal(roles, wantRoles) || claim != wantClaim {
+		t.Fatalf("provider up: LookupRoles = %v, %q, %v; want %v, %q", roles, claim, err, wantRoles, wantClaim)
 	}
 
 	discovery.Close()
@@ -87,12 +87,28 @@ func TestLookupRoles(t *testing.T) {
 	if _, err = LookupConfig(cfg.Clone(), http.DefaultTransport, func(rc io.ReadCloser) { rc.Close() }, "us-east-1"); err == nil {
 		t.Fatal("LookupConfig succeeded with the provider down")
 	}
-	roles, err = LookupRoles(cfg, "us-east-1")
-	if err != nil || !maps.Equal(roles, wantRoles) {
-		t.Fatalf("provider down: LookupRoles = %v, %v; want %v", roles, err, wantRoles)
+	roles, claim, err = LookupRoles(cfg, "us-east-1")
+	if err != nil || !maps.Equal(roles, wantRoles) || claim != wantClaim {
+		t.Fatalf("provider down: LookupRoles = %v, %q, %v; want %v, %q", roles, claim, err, wantRoles, wantClaim)
 	}
 	if !reflect.DeepEqual(cfg, before) {
 		t.Fatal("LookupRoles changed the configuration")
+	}
+
+	// A target that still holds the removed jwks_url key: LookupConfig
+	// deletes it before its key check, and so does LookupRoles, on a copy
+	// (fork note 122).
+	legacy := lookupRolesTestConfig(configURL, map[string]map[string]string{
+		"rw": {ClientID: "rw-client", RolePolicy: "readwrite"},
+	})
+	legacy[config.IdentityOpenIDSubSys]["rw"] = append(legacy[config.IdentityOpenIDSubSys]["rw"],
+		config.KV{Key: JwksURL, Value: "https://legacy.example/jwks"})
+	legacyBefore := legacy.Clone()
+	if roles, _, err := LookupRoles(legacy, "us-east-1"); err != nil || len(roles) != 1 {
+		t.Errorf("with jwks_url: LookupRoles = %v, %v; want 1 role", roles, err)
+	}
+	if !reflect.DeepEqual(legacy, legacyBefore) {
+		t.Error("with jwks_url: LookupRoles changed the configuration")
 	}
 
 	// The configuration errors LookupConfig refuses without asking the
@@ -113,8 +129,19 @@ func TestLookupRoles(t *testing.T) {
 			"a": {RolePolicy: "readonly"},
 		},
 	} {
-		if roles, err := LookupRoles(lookupRolesTestConfig(configURL, targets), "us-east-1"); err == nil {
-			t.Errorf("%s: LookupRoles = %v, no error", name, roles)
+		if roles, claim, err := LookupRoles(lookupRolesTestConfig(configURL, targets), "us-east-1"); err == nil {
+			t.Errorf("%s: LookupRoles = %v, %q, no error", name, roles, claim)
 		}
+	}
+}
+
+// An unknown vendor is named in the error, not keycloak (fork note 122).
+func TestUnsupportedVendorMessage(t *testing.T) {
+	kvs := config.KVS{}
+	kvs.Set(Vendor, "okta")
+	p := providerCfg{}
+	err := p.initializeProvider(func(param string) string { return kvs.Get(param) }, http.DefaultTransport)
+	if err == nil || err.Error() != "Unsupported vendor okta" {
+		t.Fatalf("got %v, want Unsupported vendor okta", err)
 	}
 }

@@ -109,6 +109,10 @@ type IAMSys struct {
 	// initialized (its provider has not answered).
 	openIDPending atomic.Bool
 
+	// openIDPendingClaimName is the policy claim name read from the
+	// configuration alone while OpenID is pending (loadOpenIDRoles).
+	openIDPendingClaimName atomic.Pointer[string]
+
 	usersSysType UsersSysType
 
 	// roles maps role ARNs (OpenID, AuthN plugin) to their policies. It
@@ -233,6 +237,18 @@ func (sys *IAMSys) OpenIDPending() bool {
 	return sys.openIDPending.Load()
 }
 
+// openIDPolicyClaimName returns the policy claim name of the OpenID
+// configuration without a role policy; while OpenID is pending, the one read
+// from the configuration alone (loadOpenIDRoles, fork note 120).
+func (sys *IAMSys) openIDPolicyClaimName() string {
+	if sys.OpenIDPending() {
+		if name := sys.openIDPendingClaimName.Load(); name != nil {
+			return *name
+		}
+	}
+	return sys.OpenIDConfig().GetIAMPolicyClaimName()
+}
+
 // roleMap returns the role ARNs and their policies.
 func (sys *IAMSys) roleMap() map[arn.ARN]string {
 	if m := sys.roles.Load(); m != nil {
@@ -272,19 +288,22 @@ func (sys *IAMSys) loadOpenID(ctx context.Context, s config.Config) bool {
 	return true
 }
 
-// loadOpenIDRoles reads the OpenID role ARNs and their policies from the
-// configuration alone, for a provider that did not answer at start-up:
-// credentials issued through OpenID earlier with a role ARN, which this
+// loadOpenIDRoles reads the OpenID role ARNs, their policies and the policy
+// claim name from the configuration alone, for a provider that did not
+// answer at start-up: credentials issued through OpenID earlier, which this
 // server signed, are then authorized as on a server that was running when
-// the provider went away. Credentials issued with a policy claim need no
-// such help: their policy is stored as their parent user's mapping. New
-// OpenID logins still wait for the provider (fork note 115).
+// the provider went away. New OpenID logins still wait for the provider
+// (fork notes 115, 120).
 func (sys *IAMSys) loadOpenIDRoles(ctx context.Context, s config.Config) map[arn.ARN]string {
-	roles, err := openid.LookupRoles(s, globalSite.Region())
+	roles, claimName, err := openid.LookupRoles(s, globalSite.Region())
 	if err != nil {
-		iamLogIf(ctx, fmt.Errorf("Unable to read the OpenID role ARNs from the configuration, credentials issued through OpenID with a role ARN are refused until its provider answers: %w", err), logger.WarningKind)
+		iamLogIf(ctx, fmt.Errorf("Unable to read the OpenID role ARNs and claim name from the configuration, credentials issued through OpenID may be refused until its provider answers: %w", err), logger.WarningKind)
 		return nil
 	}
+	// A credential whose policy comes from the claim has it stored as its
+	// parent's mapping, except where that mapping expired with the STS
+	// session (etcd IAM store): then the claim is read (fork note 120).
+	sys.openIDPendingClaimName.Store(&claimName)
 	return roles
 }
 
@@ -372,9 +391,7 @@ func (sys *IAMSys) Init(ctx context.Context, objAPI ObjectLayer, etcdClient *etc
 	// A copy: the lookups below delete removed keys from the configuration
 	// they are given, and OpenID keeps looking it up in the background
 	// while the server serves (fork note 114).
-	globalServerConfigMu.RLock()
-	s := globalServerConfig.Clone()
-	globalServerConfigMu.RUnlock()
+	s := cloneServerConfig()
 	resolveOpenIDEnv(ctx, s)
 
 	sys.Lock()

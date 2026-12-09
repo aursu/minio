@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -1036,7 +1037,6 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 				buf := bytebufferpool.Get()
 				n, err := io.CopyN(buf, part, listLimit+1)
 				fanOutList = buf.String()
-				buf.Reset()
 				bytebufferpool.Put(buf)
 				part.Close()
 				if err != nil && err != io.EOF {
@@ -1060,7 +1060,6 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 			// maxFormFieldSize is refused below, so no more is read.
 			n, err := io.CopyN(buf, part, min(maxMemoryBytes, maxFormFieldSize)+1)
 			value := buf.String()
-			buf.Reset()
 			bytebufferpool.Put(buf)
 			part.Close()
 
@@ -1290,6 +1289,25 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		return
 	}
 
+	// The bucket's default retention (Object Lock) applies to every object
+	// a POST writes, as checkPutObjectLockAllowed applies it to a PUT,
+	// with the same requirement of s3:PutObjectRetention on each key
+	// (fork note 118). A retention requested by the client is not taken:
+	// a POST never accepted one.
+	retentionKeys := []string{object}
+	if len(fanOutEntries) > 0 {
+		retentionKeys = make([]string, 0, len(fanOutEntries))
+		for _, e := range fanOutEntries {
+			retentionKeys = append(retentionKeys, e.Key)
+		}
+	}
+	retentionMeta, s3Err := postPolicyDefaultRetention(ctx, bucket, retentionKeys, isAllowed)
+	if s3Err != ErrNone {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
+		return
+	}
+	maps.Copy(metadata, retentionMeta)
+
 	rawReader := hashReader
 	pReader := NewPutObjReader(rawReader)
 	var objectEncryptionKey crypto.ObjectKey
@@ -1390,6 +1408,8 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 	}
 
 	if len(fanOutEntries) > 0 {
+		fanOutOpts.Retention = retentionMeta
+
 		// Fan-out requires no copying, and must be carried from original source
 		// https://en.wikipedia.org/wiki/Copy_protection so the incoming stream
 		// is always going to be in-memory as we cannot re-read from what we

@@ -126,7 +126,7 @@ func (a adminAPIHandlers) ListAccessKeysOpenIDBulk(w http.ResponseWriter, r *htt
 		return
 	}
 
-	s := globalServerConfig.Clone()
+	s := cloneServerConfig()
 	roleArnMap := make(map[string]string)
 	// Map of configs to a map of users to their access keys
 	cfgToUsersMap := make(map[string]map[string]madmin.OpenIDUserAccessKeys)
