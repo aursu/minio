@@ -74,10 +74,10 @@ github.com/araddon/dateparse v0.0.0-20210429162001-6b43995a97de/go.mod h1:DCaWoU
 github.com/armon/consul-api v0.0.0-20180202201655-eb2c6b5be1b6/go.mod h1:grANhF5doyWs3UAsr3K4I6qtAmlQcZDesFNEHPZAzj8=
 github.com/armon/go-metrics v0.4.1 h1:hR91U9KYmb6bLBYLQjyM+3j+rcd/UhE+G78SFnF8gJA=
 github.com/armon/go-metrics v0.4.1/go.mod h1:E6amYzXo6aW1tqzoZGT755KkbgrJsSdpwZ+3JqfkOG4=
-github.com/aursu/console v1.7.7-0.20261208011210-35e17aadd7bf h1:0S/KjEzICYI/PjuB0llfJYbixqkdigtJjemNh6m3DTM=
-github.com/aursu/console v1.7.7-0.20261208011210-35e17aadd7bf/go.mod h1:XRJRDXt67xfWgSbmEOs2haIpQRzDjU7OAz2yZj6xrv8=
-github.com/aursu/mc v0.0.0-20261205173720-f10820c7c25d h1:aM0WmKG1x7B22gb0e9PP/OySUacBCx5I9QvpHMk6HGM=
-github.com/aursu/mc v0.0.0-20261205173720-f10820c7c25d/go.mod h1:7ZApjyH66UNO99Eig0v7m4Fc1ufooaV465I0xLr7y6Q=
+github.com/aursu/console v1.7.7-0.20261209121646-400906e42293 h1:hsyp9/z1Q4Gftk6xDS7ORcGa9ZFFipMOKnfXOx9r5TU=
+github.com/aursu/console v1.7.7-0.20261209121646-400906e42293/go.mod h1:q/Z105Obm+5H/RQajxPtkEboK065iadlOGCCCwshopA=
+github.com/aursu/mc v0.0.0-20261209112814-3f69bc89b5d4 h1:ZP3j37zlVdayJ47Y/TyM2e9reP9FLTXiys+XLFw5ibk=
+github.com/aursu/mc v0.0.0-20261209112814-3f69bc89b5d4/go.mod h1:RRGz3X6sZ1m2sn32DzkUlKVJ5BsoqSMYB7ETIeKtzwM=
 github.com/aursu/minio-madmin-go/v3 v3.0.110-aursu.2 h1:+yPpPyMJ8a6KOkh8dJzqsPIAQa6lI9iYyuLU+32aXss=
 github.com/aursu/minio-madmin-go/v3 v3.0.110-aursu.2/go.mod h1:CDqRRuo4wGY4uWpxjZa/8X3HWVHPfjX2If2gte9CRJc=
 github.com/aursu/msgp v1.6.5-aursu.3 h1:0jufDVOQAPNPvtOxXYFM2QJ9R4VgKEWI2VDLUHvgjGw=
