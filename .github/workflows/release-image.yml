@@ -87,11 +87,11 @@ jobs:
           RELEASE: ${{ steps.release.outputs.release }}
         run: |
           set -euo pipefail
-          version="$(docker run --rm --entrypoint minio "$TEST_TAG" --version | head -n 1)"
+          version="$(docker run --rm --entrypoint minio "$TEST_TAG" --version)"
           echo "$version"
           if [[ -n $RELEASE ]]; then
-            [[ $version == "minio version $RELEASE (commit-id=$GITHUB_SHA)" ]] ||
-              { echo "::error::expected minio version $RELEASE (commit-id=$GITHUB_SHA)"; exit 1; }
+            [[ $version == "minio version $RELEASE (commit-id=$GITHUB_SHA); go"*" linux/amd64" ]] ||
+              { echo "::error::expected one line: minio version $RELEASE (commit-id=$GITHUB_SHA); go<version> linux/amd64"; exit 1; }
           fi
 
       - name: Console login through Keycloak
