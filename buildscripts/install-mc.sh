@@ -14,8 +14,8 @@
 # MC_COMMIT together, e.g. RELEASE.2021-03-12T03-36-59Z / 501b7914...
 set -euo pipefail
 
-readonly DEFAULT_RELEASE_TAG="RELEASE.2026-12-05T17-47-52Z.aursu.5"
-readonly DEFAULT_COMMIT="f10820c7c25df326a14303c54379b9be25f0283a"
+readonly DEFAULT_RELEASE_TAG="RELEASE.2026-12-09T11-44-12Z.aursu.6"
+readonly DEFAULT_COMMIT="3f69bc89b5d47000e83f5e38e788d99dfad2b78f"
 
 MC_GIT_URL="${MC_GIT_URL:-https://github.com/aursu/mc}"
 MC_RELEASE_TAG="${MC_RELEASE_TAG:-}"
@@ -79,7 +79,7 @@ main() {
 		cp "$SOURCE_DIR/functional-tests.sh" "$functional_tests_destination"
 	fi
 
-	printf 'install-mc: %s\n' "$("$mc_destination" --version | head -n 1)"
+	printf 'install-mc: %s\n' "$("$mc_destination" --version)"
 }
 
 main "$@"
