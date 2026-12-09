@@ -42,9 +42,16 @@ The quota check needs a size before the data is written. A plain upload
 that is not inlined is streamed into `PutObject`, so its size is not known
 in advance; the request body less the form fields read so far is an upper
 bound, larger than the file by the multipart boundaries and the file
-part's headers (a few hundred bytes). A file a few hundred bytes below the
-remaining quota may therefore be refused where a PUT of the same file is
-not; the quota is approximate anyway (its usage part follows the scanner).
+part's headers ~~(a few hundred bytes). A file a few hundred bytes below the
+remaining quota may therefore be refused~~ (**corrected 2026-12-09**, review
+06, measured: the upper bound exceeds the file by 1209 bytes for a 9-field
+form, 3389 for 29 fields, 12 109 for 109: the boundaries and headers of every
+form part count, not only the file's; under a 1 MiB hard quota files 300,
+600 and 1000 bytes below it were refused by POST and accepted by PUT, 1500
+and 3000 below accepted by both). A file that close to the remaining quota
+may therefore be refused where a PUT of the same file is not; it is always
+an over-estimate, so the quota cannot be bypassed; the quota is approximate
+anyway (its usage part follows the scanner).
 
 A fan-out writes one copy of the data per entry; the check counts all of
 them before the first is written, so a request is refused as a whole, as

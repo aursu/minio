@@ -90,7 +90,7 @@ jobs:
           version="$(docker run --rm --entrypoint minio "$TEST_TAG" --version)"
           echo "$version"
           if [[ -n $RELEASE ]]; then
-            [[ $version == "minio version $RELEASE (commit-id=$GITHUB_SHA); go"*" linux/amd64" ]] ||
+            [[ $version == "minio version $RELEASE (commit-id=$GITHUB_SHA); go"*" linux/amd64" && $version != *$'\n'* ]] ||
               { echo "::error::expected one line: minio version $RELEASE (commit-id=$GITHUB_SHA); go<version> linux/amd64"; exit 1; }
           fi
 
