@@ -18,6 +18,9 @@
 package cmd
 
 import (
+	"bytes"
+	"crypto/md5"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,10 +32,10 @@ import (
 )
 
 // TestPostPolicyDefaultRetention sends PostPolicy uploads, plain and
-// fan-out, to a bucket with Object Lock and a default retention (fork note
-// 118): every object written gets the bucket's retention, as a PUT does,
-// and a signer without s3:PutObjectRetention on a key is refused, as for a
-// PUT. A bucket without Object Lock is unchanged.
+// fan-out, to a bucket with Object Lock and a default retention (fork notes
+// 118, 125): every object written gets the bucket's retention, as a PUT
+// does, and, as for a PUT, a signer needs no s3:PutObjectRetention for it.
+// A bucket without Object Lock is unchanged.
 func TestPostPolicyDefaultRetention(t *testing.T) {
 	ExecObjectLayerAPITest(ExecObjectLayerAPITestArgs{t: t, objAPITest: testPostPolicyDefaultRetention})
 }
@@ -100,26 +103,34 @@ func testPostPolicyDefaultRetention(obj ObjectLayer, instanceType, plainBucket s
 		wantLocked("fan-out", lockBucket, e.Key)
 	}
 
-	// A signer without s3:PutObjectRetention is refused, as for a PUT;
-	// with it the upload gets the retention.
+	// A signer without s3:PutObjectRetention: a PUT gets the bucket's
+	// retention (isPutActionAllowed does not check the permission without
+	// retention headers), and so do a plain POST and a fan-out.
 	noRet := fanOutTestUser(t, lockBucket, "noret/", `"s3:PutObject","s3:PutObjectFanOut"`)
-	if rec := post(lockBucket, "noret/plain", noRet, ""); rec.Code != http.StatusForbidden {
-		t.Errorf("%s: plain POST without s3:PutObjectRetention: got %d %.300s, want 403", instanceType, rec.Code, rec.Body.String())
+	sum := md5.Sum([]byte("hello")) // a PUT to an Object Lock bucket needs Content-MD5
+	putReq, err := newTestSignedRequestV4(http.MethodPut, getPutObjectURL("", lockBucket, "noret/put.txt"),
+		int64(len("hello")), bytes.NewReader([]byte("hello")), noRet.AccessKey, noRet.SecretKey,
+		map[string]string{"Content-Md5": base64.StdEncoding.EncodeToString(sum[:])})
+	if err != nil {
+		t.Fatal(err)
 	}
-	noRetEntries := []minio.PutObjectFanOutEntry{{Key: "noret/fan/1"}}
-	if rec := post(lockBucket, "noret/form", noRet, fanOutTestList(t, noRetEntries...)); rec.Code != http.StatusForbidden {
-		t.Errorf("%s: fan-out without s3:PutObjectRetention: got %d %.300s, want 403", instanceType, rec.Code, rec.Body.String())
+	putRec := httptest.NewRecorder()
+	router.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("%s: PUT without s3:PutObjectRetention: got %d %.300s, want 200", instanceType, putRec.Code, putRec.Body.String())
 	}
-	for _, key := range []string{"noret/plain/upload.txt", "noret/fan/1"} {
-		if _, ok := retention(lockBucket, key); ok {
-			t.Errorf("%s: without s3:PutObjectRetention: %s was written", instanceType, key)
-		}
+	wantLocked("PUT without s3:PutObjectRetention", lockBucket, "noret/put.txt")
+	if rec := post(lockBucket, "noret/plain", noRet, ""); rec.Code != http.StatusNoContent {
+		t.Errorf("%s: plain POST without s3:PutObjectRetention: got %d %.300s, want 204", instanceType, rec.Code, rec.Body.String())
 	}
-	withRet := fanOutTestUser(t, lockBucket, "withret/", `"s3:PutObject","s3:PutObjectFanOut","s3:PutObjectRetention"`)
-	if rec := post(lockBucket, "withret/plain", withRet, ""); rec.Code != http.StatusNoContent {
-		t.Errorf("%s: plain POST with s3:PutObjectRetention: got %d %.300s, want 204", instanceType, rec.Code, rec.Body.String())
+	wantLocked("plain POST without s3:PutObjectRetention", lockBucket, "noret/plain/upload.txt")
+	noRetEntries := []minio.PutObjectFanOutEntry{{Key: "noret/fan/1"}, {Key: "noret/fan/2"}}
+	if rec := post(lockBucket, "noret/form", noRet, fanOutTestList(t, noRetEntries...)); rec.Code != http.StatusOK {
+		t.Errorf("%s: fan-out without s3:PutObjectRetention: got %d %.300s, want 200", instanceType, rec.Code, rec.Body.String())
 	}
-	wantLocked("plain POST with s3:PutObjectRetention", lockBucket, "withret/plain/upload.txt")
+	for _, e := range noRetEntries {
+		wantLocked("fan-out without s3:PutObjectRetention", lockBucket, e.Key)
+	}
 
 	// A bucket without Object Lock: no retention, no extra permission.
 	plainUser := fanOutTestUser(t, plainBucket, "nolock/", `"s3:PutObject"`)
