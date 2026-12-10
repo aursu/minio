@@ -479,8 +479,10 @@ func (sts *stsAPIHandlers) AssumeRoleWithSSO(w http.ResponseWriter, r *http.Requ
 	// names in it would be read as MinIO's (a roleArn picks a role's
 	// policy before the policy claim). They are the server's to set (fork
 	// note 135).
-	for _, name := range []string{roleArnClaim, parentClaim, iamPolicyClaimNameSA(), policy.SessionPolicyName,
-		sessionPolicyNameExtracted, "accessKey", tokenRevokeTypeClaim, ldapUser, ldapUserN} {
+	for _, name := range []string{
+		roleArnClaim, parentClaim, iamPolicyClaimNameSA(), policy.SessionPolicyName,
+		sessionPolicyNameExtracted, "accessKey", tokenRevokeTypeClaim, ldapUser, ldapUserN,
+	} {
 		delete(claims, name)
 	}
 

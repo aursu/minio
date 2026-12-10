@@ -25,19 +25,15 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/minio/madmin-go/v3"
 	minio "github.com/minio/minio-go/v7"
@@ -184,11 +180,6 @@ func scHdr(kv ...string) map[string][]string {
 	return m
 }
 
-func scMD5(body []byte) string {
-	sum := md5.Sum(body)
-	return base64.StdEncoding.EncodeToString(sum[:])
-}
-
 type scCreds struct{ ak, sk, token string }
 
 var scCredRe = regexp.MustCompile(`(?s)<AccessKeyId>([^<]+)</AccessKeyId>.*<SecretAccessKey>([^<]+)</SecretAccessKey>.*<SessionToken>([^<]+)</SessionToken>`)
@@ -238,56 +229,4 @@ func (e *scEnv) stsForm(form url.Values) (int, string, scCreds, bool) {
 
 func (c scCreds) req(method, path, rawQuery string, headers map[string][]string, body []byte) scReq {
 	return scReq{method: method, path: path, rawQuery: rawQuery, headers: headers, body: body, accessKey: c.ak, secretKey: c.sk, sessionToken: c.token}
-}
-
-// postPolicy sends a browser-style POST upload. conds are the policy's
-// conditions besides the signature fields, fields the form fields besides
-// them (in order), file the content.
-func (e *scEnv) postPolicy(bucket, ak, sk string, conds [][]string, fields [][2]string, file []byte) (int, string) {
-	now := time.Now().UTC()
-	date := now.Format("20060102T150405Z")
-	cred := fmt.Sprintf("%s/%s/us-east-1/s3/aws4_request", ak, now.Format("20060102"))
-	var cb strings.Builder
-	for _, c := range conds {
-		fmt.Fprintf(&cb, `["%s","%s","%s"],`, c[0], c[1], c[2])
-	}
-	policyJSON := fmt.Sprintf(`{"expiration":"%s","conditions":[%s["eq","$x-amz-algorithm","AWS4-HMAC-SHA256"],["eq","$x-amz-date","%s"],["eq","$x-amz-credential","%s"]]}`,
-		now.Add(10*time.Minute).Format("2006-01-02T15:04:05.000Z"), cb.String(), date, cred)
-	policyB64 := base64.StdEncoding.EncodeToString([]byte(policyJSON))
-	signature := getSignature(getSigningKey(sk, now, "us-east-1", serviceS3), policyB64)
-
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	for _, f := range fields {
-		_ = mw.WriteField(f[0], f[1])
-	}
-	_ = mw.WriteField("policy", policyB64)
-	_ = mw.WriteField("x-amz-algorithm", "AWS4-HMAC-SHA256")
-	_ = mw.WriteField("x-amz-date", date)
-	_ = mw.WriteField("x-amz-credential", cred)
-	_ = mw.WriteField("x-amz-signature", signature)
-	fw, _ := mw.CreateFormFile("file", "upload.bin")
-	_, _ = fw.Write(file)
-	_ = mw.Close()
-
-	req, err := http.NewRequest("POST", e.s.endPoint+"/"+bucket, &buf)
-	if err != nil {
-		e.c.Fatalf("post: %v", err)
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	resp, err := e.s.TestSuiteCommon.client.Do(req)
-	if err != nil {
-		e.c.Fatalf("post do: %v", err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(body)
-}
-
-func (e *scEnv) exists(ctx context.Context, bucket, object string) string {
-	oi, err := newObjectLayerFn().GetObjectInfo(ctx, bucket, object, ObjectOptions{})
-	if err != nil {
-		return "absent"
-	}
-	return fmt.Sprintf("present (%d bytes)", oi.Size)
 }
