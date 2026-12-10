@@ -92,33 +92,49 @@ func TestVersionOutput(t *testing.T) {
 	}
 }
 
-// TestVersionFlagsWithArguments: an unknown sub-command reaches
-// CommandNotFound, as before -vv and -vvv existed, and -vv, -vvv or
-// --copyright with a sub-command is refused before the sub-command runs
-// (fork note 126). CommandNotFound and the server command are replaced by
-// recorders, so that neither exits the test nor starts a server.
+// TestVersionFlagsWithArguments: an unknown sub-command, an empty one
+// included, reaches CommandNotFound, and a version flag (-v and --version
+// included) with a sub-command or argument is refused before the
+// sub-command runs (fork notes 126, 128). CommandNotFound and the server
+// command are replaced by recorders, so that neither exits the test nor
+// starts a server.
 func TestVersionFlagsWithArguments(t *testing.T) {
+	refusal := func(arg string) string {
+		return "‘" + arg + "’: -v, -vv, -vvv and --copyright take no sub-command or argument\n\n"
+	}
 	for _, tc := range []struct {
 		name         string
 		args         []string
-		wantNotFound string // the command CommandNotFound is called with
+		wantNotFound bool   // CommandNotFound is called
+		notFound     string // with this command
 		wantErr      bool   // Run returns an error (the Before check)
 	}{
-		{"unknown sub-command", []string{"bogus"}, "bogus", false},
-		{"mistyped sub-command", []string{"servr", "/data"}, "servr", false},
-		{"help as a word", []string{"help"}, "help", false},
-		{"vv with unknown", []string{"-vv", "bogus"}, "", true},
-		{"copyright with unknown", []string{"--copyright", "bogus"}, "", true},
-		{"vv with server", []string{"-vv", "server", "/data"}, "", true},
-		{"vvv with server", []string{"-vvv", "server", "/data"}, "", true},
-		{"copyright with server", []string{"--copyright", "server", "/data"}, "", true},
+		{"unknown sub-command", []string{"bogus"}, true, "bogus", false},
+		{"mistyped sub-command", []string{"servr", "/data"}, true, "servr", false},
+		{"help as a word", []string{"help"}, true, "help", false},
+		{"empty sub-command", []string{""}, true, "", false},
+		{"no arguments", []string{}, false, "", false},
+		{"vv with unknown", []string{"-vv", "bogus"}, false, "", true},
+		{"vvv with unknown", []string{"-vvv", "bogus"}, false, "", true},
+		{"copyright with unknown", []string{"--copyright", "bogus"}, false, "", true},
+		{"vv with empty", []string{"-vv", ""}, false, "", true},
+		{"vv with server", []string{"-vv", "server", "/data"}, false, "", true},
+		{"vvv with server", []string{"-vvv", "server", "/data"}, false, "", true},
+		{"copyright with server", []string{"--copyright", "server", "/data"}, false, "", true},
+		{"v with server", []string{"-v", "server", "/data"}, false, "", true},
+		{"version with unknown", []string{"--version", "bogus"}, false, "", true},
+		{"v and vv with server", []string{"-v", "-vv", "server", "/data"}, false, "", true},
+		{"v and copyright with server", []string{"-v", "--copyright", "server", "/data"}, false, "", true},
+		{"v and vvv with unknown", []string{"-v", "-vvv", "bogus"}, false, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := newApp("minio")
 			out := &versionWriteCounter{}
 			app.Writer = out
-			notFound := ""
-			app.CommandNotFound = func(_ *cli.Context, command string) { notFound = command }
+			help := &bytes.Buffer{}
+			app.HelpWriter = help
+			notFoundCalled, notFound := false, ""
+			app.CommandNotFound = func(_ *cli.Context, command string) { notFoundCalled, notFound = true, command }
 			serverRan := false
 			for i := range app.Commands {
 				if app.Commands[i].Name == "server" {
@@ -127,14 +143,38 @@ func TestVersionFlagsWithArguments(t *testing.T) {
 			}
 			err := app.Run(append([]string{"minio"}, tc.args...))
 			if (err != nil) != tc.wantErr {
-				t.Fatalf("minio %v: error %v, want error %v", tc.args, err, tc.wantErr)
+				t.Fatalf("minio %q: error %v, want error %v", tc.args, err, tc.wantErr)
 			}
-			if notFound != tc.wantNotFound {
-				t.Fatalf("minio %v: CommandNotFound(%q), want %q", tc.args, notFound, tc.wantNotFound)
+			if notFoundCalled != tc.wantNotFound || notFound != tc.notFound {
+				t.Fatalf("minio %q: CommandNotFound called %v with %q, want %v with %q",
+					tc.args, notFoundCalled, notFound, tc.wantNotFound, tc.notFound)
 			}
 			if serverRan {
-				t.Fatalf("minio %v: the server command ran", tc.args)
+				t.Fatalf("minio %q: the server command ran", tc.args)
+			}
+			// A refusal prints only itself; nothing else prints a version.
+			want := ""
+			if tc.wantErr {
+				want = refusal(firstOperand(tc.args))
+			}
+			if got := out.String(); got != want {
+				t.Fatalf("minio %q printed\n%q\nwant\n%q", tc.args, got, want)
+			}
+			// Without arguments the help is printed, with its VERSION section.
+			if len(tc.args) == 0 && !strings.Contains(help.String(), "VERSION:") {
+				t.Fatalf("minio: help without VERSION:\n%s", help.String())
 			}
 		})
 	}
+}
+
+// firstOperand is the first argument that is not a flag: what the refusal
+// names.
+func firstOperand(args []string) string {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") {
+			return arg
+		}
+	}
+	return ""
 }
