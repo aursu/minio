@@ -75,6 +75,18 @@ func getSTSConditionValues(r *http.Request, lc string, cred auth.Credentials) ma
 	return m
 }
 
+// setStoredObjectTags makes the object's stored tags, and only them, what
+// policy conditions on existing object tags see: the request's own
+// X-Amz-Tagging header is replaced, or removed when the object has no tags
+// (fork note 132).
+func setStoredObjectTags(r *http.Request, userTags string) {
+	if userTags == "" {
+		r.Header.Del(xhttp.AmzObjectTagging)
+		return
+	}
+	r.Header.Set(xhttp.AmzObjectTagging, userTags)
+}
+
 func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[string][]string {
 	currTime := UTCNow()
 
@@ -165,8 +177,12 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 			tagMap := tag.ToMap()
 			keys := make([]string, 0, len(tagMap))
 			for k, v := range tagMap {
-				args[pathJoin("ExistingObjectTag", k)] = []string{v}
-				args[pathJoin("RequestObjectTag", k)] = []string{v}
+				// Concatenated, not path-joined: a tag key is any string,
+				// and path cleaning would let a key like "../username"
+				// leave the tag namespace and set another condition key
+				// (fork note 132).
+				args["ExistingObjectTag/"+k] = []string{v}
+				args["RequestObjectTag/"+k] = []string{v}
 				keys = append(keys, k)
 			}
 			args["RequestObjectTagKeys"] = keys
