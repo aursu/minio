@@ -140,7 +140,11 @@ Indicates STS API version information, the only supported value is '2011-06-15'.
 
 ### DurationSeconds
 
-The duration, in seconds. The value can range from 900 seconds (15 minutes) up to 365 days. If value is higher than this setting, then operation fails. By default, the value is set to 3600 seconds. If no *DurationSeconds* is specified expiry seconds is obtained from *WebIdentityToken*.
+The duration, in seconds. The value can range from 900 seconds (15 minutes) up to 365 days. If value is higher than this setting, then operation fails. By default, the value is set to 3600 seconds. If no *DurationSeconds* is specified expiry seconds is obtained from *WebIdentityToken*, which must carry an `exp` claim.
+
+A requested duration may outlast the token: a token valid for minutes can buy credentials for a year, and they stay valid after the user is disabled at the identity provider. `MINIO_STS_DURATION` sets the duration of every session instead, and a policy can limit it with a condition on `sts:DurationSeconds`.
+
+An access key created with OpenID credentials from a provider that maps policies by a claim keeps the policy named in that claim when it was created; it does not follow later changes of the claim. Delete the access key, or the policy, to end it.
 
 | Params        | Value                                              |
 | :--           | :--                                                |
