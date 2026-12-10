@@ -21,8 +21,10 @@ import (
 	"bytes"
 	"crypto/md5"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +37,9 @@ import (
 // fan-out, to a bucket with Object Lock and a default retention (fork notes
 // 118, 125): every object written gets the bucket's retention, as a PUT
 // does, and, as for a PUT, a signer needs no s3:PutObjectRetention for it.
-// A bucket without Object Lock is unchanged.
+// Lock fields in the form are refused unless the policy names them, and
+// are then ignored (fork note 128). A bucket without Object Lock, or with
+// Object Lock and no default retention, gives no retention.
 func TestPostPolicyDefaultRetention(t *testing.T) {
 	ExecObjectLayerAPITest(ExecObjectLayerAPITestArgs{t: t, objAPITest: testPostPolicyDefaultRetention})
 }
@@ -61,6 +65,29 @@ func testPostPolicyDefaultRetention(obj ObjectLayer, instanceType, plainBucket s
 		policyDoc := buildGenericPolicy(now, cred.AccessKey, region, bucket, prefix, false)
 		req, err := newPostRequestV4Generic("", bucket, prefix, []byte("hello"),
 			cred.AccessKey, cred.SecretKey, region, now, policyDoc, form, false, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	// postFields sends a plain POST with extra form fields; named puts them
+	// in the policy's conditions as well.
+	postFields := func(bucket, prefix string, cred auth.Credentials, fields map[string]string, named bool) *httptest.ResponseRecorder {
+		t.Helper()
+		now := UTCNow()
+		region := globalSite.Region()
+		policyDoc := buildGenericPolicy(now, cred.AccessKey, region, bucket, prefix, false)
+		if named {
+			conditions := make([]string, 0, len(fields))
+			for k, v := range fields {
+				conditions = append(conditions, fmt.Sprintf(`["eq", "$%s", %q]`, k, v))
+			}
+			policyDoc = bytes.Replace(policyDoc, []byte(`"conditions":[`), []byte(`"conditions":[`+strings.Join(conditions, ", ")+", "), 1)
+		}
+		req, err := newPostRequestV4Generic("", bucket, prefix, []byte("hello"),
+			cred.AccessKey, cred.SecretKey, region, now, policyDoc, fields, false, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,6 +157,47 @@ func testPostPolicyDefaultRetention(obj ObjectLayer, instanceType, plainBucket s
 	}
 	for _, e := range noRetEntries {
 		wantLocked("fan-out without s3:PutObjectRetention", lockBucket, e.Key)
+	}
+
+	// Lock fields in the form. Not named by the policy, they are refused as
+	// any such field is; named, they are accepted and not taken: the object
+	// gets the bucket's retention and no legal hold.
+	lockFields := map[string]string{
+		"x-amz-object-lock-mode":              "COMPLIANCE",
+		"x-amz-object-lock-retain-until-date": UTCNow().AddDate(10, 0, 0).Format(time.RFC3339),
+		"x-amz-object-lock-legal-hold":        "ON",
+	}
+	if rec := postFields(lockBucket, "noret/unnamed", noRet, lockFields, false); rec.Code != http.StatusForbidden {
+		t.Errorf("%s: POST with lock fields the policy does not name: got %d %.300s, want 403", instanceType, rec.Code, rec.Body.String())
+	}
+	if rec := postFields(lockBucket, "noret/named", noRet, lockFields, true); rec.Code != http.StatusNoContent {
+		t.Errorf("%s: POST with lock fields the policy names: got %d %.300s, want 204", instanceType, rec.Code, rec.Body.String())
+	}
+	wantLocked("POST with lock fields", lockBucket, "noret/named/upload.txt")
+	if oi, err := obj.GetObjectInfo(t.Context(), lockBucket, "noret/named/upload.txt", ObjectOptions{}); err == nil {
+		if lh := objectlock.GetObjectLegalHoldMeta(oi.UserDefined); lh.Status != "" {
+			t.Errorf("%s: POST with lock fields: legal hold %q, want none", instanceType, lh.Status)
+		}
+	}
+
+	// A bucket with Object Lock and no default retention: written, no
+	// retention.
+	noRuleBucket := "norule-" + plainBucket[:min(len(plainBucket), 20)]
+	if err := obj.MakeBucket(t.Context(), noRuleBucket, MakeBucketOptions{LockEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := post(noRuleBucket, "plain", root, ""); rec.Code != http.StatusNoContent {
+		t.Errorf("%s: plain POST, lock without a default: got %d %.300s, want 204", instanceType, rec.Code, rec.Body.String())
+	}
+	if r, ok := retention(noRuleBucket, "plain/upload.txt"); !ok || r.Mode != "" {
+		t.Errorf("%s: plain POST, lock without a default: written %v, retention %q; want written, none", instanceType, ok, r.Mode)
+	}
+	noRuleEntries := []minio.PutObjectFanOutEntry{{Key: "fanout/1"}}
+	if rec := post(noRuleBucket, "fanout", root, fanOutTestList(t, noRuleEntries...)); rec.Code != http.StatusOK {
+		t.Errorf("%s: fan-out, lock without a default: got %d %.300s, want 200", instanceType, rec.Code, rec.Body.String())
+	}
+	if r, ok := retention(noRuleBucket, "fanout/1"); !ok || r.Mode != "" {
+		t.Errorf("%s: fan-out, lock without a default: written %v, retention %q; want written, none", instanceType, ok, r.Mode)
 	}
 
 	// A bucket without Object Lock: no retention, no extra permission.

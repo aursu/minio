@@ -147,11 +147,6 @@ func newApp(name string) *cli.App {
 		Name:  "help, h",
 		Usage: "show help",
 	}
-	cli.VersionFlag = cli.BoolFlag{
-		Name:  "version, v",
-		Usage: "print the version in one line; -vv on two lines, -vvv with the license and copyright",
-	}
-	cli.VersionPrinter = printMinIOVersion
 
 	app := cli.NewApp()
 	app.Name = name
@@ -160,24 +155,28 @@ func newApp(name string) *cli.App {
 	app.Usage = "High Performance Object Storage"
 	app.Description = `Build high performance data infrastructure for machine learning, analytics and application data workloads with MinIO`
 	app.Flags = slices.Concat(GlobalFlags, versionFlags)
-	// -vv, -vvv and --copyright print and exit, so they take no
-	// sub-command: without this check the cli package would run it and
-	// ignore the flag. (It handles -v and --version itself.)
+	// All version flags, -v and --version included, are ours (versionFlags):
+	// the cli package's own version flag would print before Before runs
+	// and so accept "-v server /data" or "-v -vv bogus" (fork note 128).
+	app.HideVersion = true
+	// The version flags print and exit, so they take no sub-command: without
+	// this check the cli package would run it and ignore the flag.
 	app.Before = func(ctx *cli.Context) error {
-		if (ctx.Bool("vv") || ctx.Bool("vvv") || ctx.Bool("copyright")) && ctx.Args().Present() {
-			return fmt.Errorf("‘%s’: -vv, -vvv and --copyright take no sub-command or argument", ctx.Args().First())
+		if versionAsked(ctx) && ctx.Args().Present() {
+			return fmt.Errorf("‘%s’: -v, -vv, -vvv and --copyright take no sub-command or argument", ctx.Args().First())
 		}
 		return nil
 	}
 	// The action runs when no sub-command matched. With arguments it is an
-	// unknown sub-command, handled as the cli package's default action
-	// does (ShowCommandHelp calls CommandNotFound, which exits 1); without,
-	// it prints what -vv, -vvv or --copyright ask for, or the help.
+	// unknown sub-command, an empty one ("") included: CommandNotFound
+	// reports it and exits 1. Without, it prints what the version flags ask
+	// for, or the help.
 	app.Action = func(ctx *cli.Context) error {
 		if ctx.Args().Present() {
-			return cli.ShowCommandHelp(ctx, ctx.Args().First())
+			ctx.App.CommandNotFound(ctx, ctx.Args().First())
+			return nil
 		}
-		if ctx.Bool("vv") || ctx.Bool("vvv") {
+		if ctx.Bool("version") || ctx.Bool("vv") || ctx.Bool("vvv") {
 			printMinIOVersion(ctx)
 			return nil
 		}
@@ -223,6 +222,10 @@ var versionFlags = []cli.Flag{
 		Usage: "print the license and copyright; with --version, after the version",
 	},
 	cli.BoolFlag{
+		Name:  "version, v",
+		Usage: "print the version in one line; -vv on two lines, -vvv with the license and copyright",
+	},
+	cli.BoolFlag{
 		Name:   "vv",
 		Usage:  "print the version on two lines, as minio did before the one-line --version",
 		Hidden: true,
@@ -232,6 +235,11 @@ var versionFlags = []cli.Flag{
 		Usage:  "print the version on two lines and the license and copyright",
 		Hidden: true,
 	},
+}
+
+// versionAsked tells whether any version flag is given.
+func versionAsked(ctx *cli.Context) bool {
+	return ctx.Bool("version") || ctx.Bool("vv") || ctx.Bool("vvv") || ctx.Bool("copyright")
 }
 
 // versionText is what the version flags print:

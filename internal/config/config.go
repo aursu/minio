@@ -1191,28 +1191,38 @@ const (
 // is read or switched off (env.SetEnvOff, as config validation does). The
 // caller holds env.LockSetEnv, so that the environment is on meanwhile.
 //
-// A stored key that is not one of the subsystem's parameters (a comment, or
-// a key the subsystem does not know) is kept as stored, so that validation
-// of the result still sees it. Only subsystems whose parameters can come
-// from the environment (resolvableSubsystems) can be resolved.
+// The comment is resolved the same way (ResolveConfigParam knows
+// MINIO_<SUBSYS>_COMMENT) and is present when the environment or the store
+// has one. Any other stored key that is not one of the subsystem's
+// parameters is kept as stored, so that validation of the result still sees
+// it. Only subsystems whose parameters can come from the environment
+// (resolvableSubsystems) and whose defaults are registered can be resolved.
 func (c Config) ResolvedTargets(subSys string) (map[string]KVS, error) {
 	if !resolvableSubsystems.Contains(subSys) {
 		return nil, Errorf("subsystem %s cannot be resolved from the environment", subSys)
+	}
+	// GetAvailableTargets does not look for the defaults of a single-target
+	// subsystem; without them nothing would be resolved.
+	defKVS, ok := DefaultKVS[subSys]
+	if !ok {
+		return nil, Errorf("unknown subsystem: %s", subSys)
 	}
 	targets, err := c.GetAvailableTargets(subSys)
 	if err != nil {
 		return nil, err
 	}
-	defKVS := DefaultKVS[subSys]
 	resolved := make(map[string]KVS, len(targets))
 	for _, target := range targets {
-		kvs := make(KVS, 0, len(defKVS))
+		kvs := make(KVS, 0, len(defKVS)+1)
 		for _, param := range defKVS {
 			value, _, _ := c.ResolveConfigParam(subSys, target, param.Key, false)
 			kvs = append(kvs, KV{Key: param.Key, Value: value})
 		}
+		if value, source, _ := c.ResolveConfigParam(subSys, target, Comment, false); source != ValueSourceDef {
+			kvs = append(kvs, KV{Key: Comment, Value: value})
+		}
 		for _, kv := range c[subSys][target] {
-			if _, ok := defKVS.Lookup(kv.Key); !ok {
+			if _, ok := defKVS.Lookup(kv.Key); !ok && kv.Key != Comment {
 				kvs = append(kvs, kv)
 			}
 		}

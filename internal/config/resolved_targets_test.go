@@ -111,3 +111,77 @@ func TestResolvedTargetsKeepsUnknownKeys(t *testing.T) {
 		t.Errorf("ResolvedTargets(%s): no error, want one (not resolvable)", config.APISubSys)
 	}
 }
+
+// ResolvedTargets resolves the comment as ResolveConfigParam does: the
+// environment's over the stored one, also for a target named only by the
+// environment, and none when neither has one; the result then reads the
+// same with the environment off (fork note 128).
+func TestResolvedTargetsComment(t *testing.T) {
+	config.RegisterDefaultKVS(map[string]config.KVS{config.IdentityOpenIDSubSys: openid.DefaultKVS})
+
+	stored := slices.Clone(openid.DefaultKVS)
+	stored.Set(openid.ConfigURL, "https://stored.example/.well-known/openid-configuration")
+	stored = append(stored, config.KV{Key: config.Comment, Value: "stored"})
+	plain := slices.Clone(openid.DefaultKVS)
+	plain.Set(openid.ConfigURL, "https://plain.example/.well-known/openid-configuration")
+	cfg := config.New()
+	cfg[config.IdentityOpenIDSubSys] = map[string]config.KVS{config.Default: stored, "plain": plain}
+
+	t.Setenv("MINIO_IDENTITY_OPENID_COMMENT", "from-env")
+	t.Setenv("MINIO_IDENTITY_OPENID_CONFIG_URL_EXTRA", "https://extra.example/.well-known/openid-configuration")
+	t.Setenv("MINIO_IDENTITY_OPENID_COMMENT_EXTRA", "extra from env")
+
+	resolved, err := cfg.ResolvedTargets(config.IdentityOpenIDSubSys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{config.Default: "from-env", "EXTRA": "extra from env"}
+	check := func(when string) {
+		for target, comment := range want {
+			if v, ok := resolved[target].Lookup(config.Comment); !ok || v != comment {
+				t.Errorf("%s: %s comment = %q, %v; want %q", when, target, v, ok, comment)
+			}
+		}
+		if v, ok := resolved["plain"].Lookup(config.Comment); ok {
+			t.Errorf("%s: plain comment = %q, want none", when, v)
+		}
+		n := 0
+		for _, kv := range resolved[config.Default] {
+			if kv.Key == config.Comment {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: %d comments in the default target, want 1", when, n)
+		}
+	}
+	check("environment on")
+
+	withResolved := config.New()
+	withResolved[config.IdentityOpenIDSubSys] = resolved
+	unlock := env.LockSetEnv()
+	env.SetEnvOff()
+	for target, comment := range want {
+		if got, _, _ := withResolved.ResolveConfigParam(config.IdentityOpenIDSubSys, target, config.Comment, false); got != comment {
+			t.Errorf("environment off: %s comment = %q, want %q", target, got, comment)
+		}
+	}
+	env.SetEnvOn()
+	unlock()
+}
+
+// ResolvedTargets refuses a resolvable single-target subsystem whose
+// defaults are not registered, instead of returning its stored keys
+// unresolved (fork note 128).
+func TestResolvedTargetsUnregisteredDefaults(t *testing.T) {
+	if _, ok := config.DefaultKVS[config.IdentityLDAPSubSys]; ok {
+		t.Skipf("%s defaults are registered in this test binary", config.IdentityLDAPSubSys)
+	}
+	cfg := config.New()
+	cfg[config.IdentityLDAPSubSys] = map[string]config.KVS{
+		config.Default: {config.KV{Key: "server_addr", Value: "ldap.example:636"}},
+	}
+	if resolved, err := cfg.ResolvedTargets(config.IdentityLDAPSubSys); err == nil {
+		t.Errorf("ResolvedTargets(%s) = %v, nil; want an error", config.IdentityLDAPSubSys, resolved)
+	}
+}
