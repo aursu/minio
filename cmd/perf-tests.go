@@ -34,6 +34,7 @@ import (
 	"github.com/minio/madmin-go/v3"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/minio/minio-go/v7/pkg/signer"
 	xhttp "github.com/minio/minio/internal/http"
 	xioutil "github.com/minio/minio/internal/ioutil"
 	"github.com/minio/pkg/v3/randreader"
@@ -431,11 +432,21 @@ func perfNetRequest(ctx context.Context, deploymentID, reqPath string, reader io
 		Path:   reqPath,
 	}
 	result.Endpoint = rp.String()
+	creds, err := globalSiteReplicationSys.getPeerCreds()
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), reader)
 	if err != nil {
 		result.Error = err.Error()
 		return result
 	}
+	// The peer's endpoints need an admin signature (fork note 133), made as
+	// getAdminClient's client makes it: access and secret key only. The body
+	// is a stream for the test's duration, so it is not hashed.
+	req.Header.Set(xhttp.AmzContentSha256, unsignedPayload)
+	req = signer.SignV4(*req, creds.AccessKey, creds.SecretKey, "", "")
 	client := &http.Client{
 		Transport: globalRemoteTargetTransport,
 	}
