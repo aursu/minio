@@ -380,3 +380,80 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 		t.Errorf("%s: GET x-amz-meta-color = %q, want red", instanceType, got)
 	}
 }
+
+// TestPostPolicyFanOutSignedList: a POST form carries a fan-out list only
+// if its signed policy names it, each entry's key must meet the policy's
+// $key conditions, and every condition of the policy is checked, also on
+// fields outside x-amz-* (fork note 134).
+func TestPostPolicyFanOutSignedList(t *testing.T) {
+	ExecObjectLayerAPITest(ExecObjectLayerAPITestArgs{t: t, objAPITest: testPostPolicyFanOutSignedList})
+}
+
+func testPostPolicyFanOutSignedList(obj ObjectLayer, instanceType, bucket string, router http.Handler, root auth.Credentials, t *testing.T) {
+	const prefix = "up/u1"
+	post := func(policyDoc []byte, form map[string]string) *httptest.ResponseRecorder {
+		t.Helper()
+		now := UTCNow()
+		region := globalSite.Region()
+		req, err := newPostRequestV4Generic("", bucket, prefix, []byte("hello"),
+			root.AccessKey, root.SecretKey, region, now, policyDoc, form, false, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	policy := func(extra ...string) []byte {
+		doc := buildGenericPolicy(UTCNow(), root.AccessKey, globalSite.Region(), bucket, prefix, false)
+		for i := 0; i+1 < len(extra); i += 2 {
+			doc = bytes.Replace(doc, []byte(extra[i]), []byte(extra[i+1]), 1)
+		}
+		return doc
+	}
+	keyEq := fmt.Sprintf(`["eq", "$key", "%s/upload.txt"]`, prefix)
+	keyPrefix := `["starts-with", "$key", "up/u1/"]`
+	withList := `"conditions":[["starts-with", "$x-minio-fanout-list", ""], `
+	written := func(key string) bool {
+		_, err := obj.GetObjectInfo(t.Context(), bucket, key, ObjectOptions{})
+		return err == nil
+	}
+	for _, c := range []struct {
+		name    string
+		doc     []byte
+		entries []string
+		want    int
+	}{
+		{"list not named in the policy", policy(), []string{"up/u2/victim.jpg"}, http.StatusForbidden},
+		{"list named, entry outside the pinned key", policy(`"conditions":[`, withList), []string{"up/u2/victim.jpg"}, http.StatusForbidden},
+		{"list named, key prefix, entry outside it", policy(`"conditions":[`, withList, keyEq, keyPrefix), []string{"other/planted.html"}, http.StatusForbidden},
+		{"list named, key prefix, entries inside it", policy(`"conditions":[`, withList, keyEq, keyPrefix), []string{"up/u1/a.txt", "up/u1/b.txt"}, http.StatusOK},
+	} {
+		entries := make([]minio.PutObjectFanOutEntry, 0, len(c.entries))
+		for _, k := range c.entries {
+			entries = append(entries, minio.PutObjectFanOutEntry{Key: k})
+		}
+		rec := post(c.doc, map[string]string{"x-minio-fanout-list": fanOutTestList(t, entries...)})
+		if rec.Code != c.want {
+			t.Errorf("%s: %s: got %d, want %d: %s", instanceType, c.name, rec.Code, c.want, rec.Body.String())
+		}
+		for _, k := range c.entries {
+			if written(k) != (c.want == http.StatusOK) {
+				t.Errorf("%s: %s: %s written: %v", instanceType, c.name, k, written(k))
+			}
+		}
+	}
+
+	// Conditions on fields the old checker skipped.
+	for _, c := range []struct {
+		name, cond, field, value string
+	}{
+		{"x-minio-meta-*", `["eq", "$x-minio-meta-level", "low"]`, "x-minio-meta-level", "high"},
+		{"content-language", `["eq", "$content-language", "en"]`, "content-language", "fr"},
+	} {
+		rec := post(policy(`"conditions":[`, `"conditions":[`+c.cond+", "), map[string]string{c.field: c.value})
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s: %s %s=%s against %s: got %d, want 403", instanceType, c.name, c.field, c.value, c.cond, rec.Code)
+		}
+	}
+}
