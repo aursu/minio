@@ -212,6 +212,18 @@ func Enabled(kvs config.KVS) bool {
 
 // Lookup - initializes LDAP config, overrides config, if any ENV values are set.
 func Lookup(s config.Config, rootCAs *x509.CertPool) (l Config, err error) {
+	return lookup(s, rootCAs, true)
+}
+
+// ParseConfig reads the LDAP configuration as Lookup does without
+// connecting to the server: of Lookup's validation it applies only the
+// checks made before the connection. minio server --check-config uses it
+// (fork note 131).
+func ParseConfig(s config.Config, rootCAs *x509.CertPool) (l Config, err error) {
+	return lookup(s, rootCAs, false)
+}
+
+func lookup(s config.Config, rootCAs *x509.CertPool, connect bool) (l Config, err error) {
 	l = Config{}
 
 	// Purge all removed keys first
@@ -312,6 +324,19 @@ func Lookup(s config.Config, rootCAs *x509.CertPool) (l Config, err error) {
 	if !isEnableFlagExplicitlySet && !l.LDAP.Enabled {
 		l.LDAP.Enabled = true
 	}
+	if !connect {
+		// What ldap.Config.Validate checks before it connects; the server
+		// address is set at this point.
+		switch l.LDAP.SRVRecordName {
+		case "", "ldap", "ldaps", "on":
+		default:
+			if l.LDAP.Enabled {
+				return l, errors.New("SRV Record Name is invalid")
+			}
+		}
+		return l, nil
+	}
+
 	// Validate and test configuration.
 	valResult := l.LDAP.Validate()
 	if !valResult.IsOk() {
