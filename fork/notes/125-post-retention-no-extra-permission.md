@@ -44,8 +44,10 @@ retention, COMPLIANCE included, on new versions.
   than PUT for no protection: the default retention is the bucket owner's
   setting, not the uploader's choice.
 - **Check `s3:PutObjectRetention` only when a POST asks for a retention:** a
-  POST never accepts one (form fields `x-amz-object-lock-*` are dropped), so
-  there is nothing to check.
+  POST never accepts one, so there is nothing to check. Form fields
+  `x-amz-object-lock-*` are refused (403) when the policy does not name
+  them, as any form field is, and ignored when it does (corrected
+  2026-12-10, note 128: "dropped" said only the second).
 - **Also check `retentionCfg.Mode.Valid()`** (the review's suggestion):
   dead code — the lock configuration parser refuses any other mode.
 
