@@ -31,7 +31,14 @@ The release text (`fork/releases/aursu.12.md`) has the details; in short:
 - Chart 5.4.7 and report 16 (#177).
 
 The server binary changes only in the version output; console and mc code
-the server links is otherwise unchanged (note 124).
+the server links is otherwise unchanged (note 124). **Corrected 2026-12-10:**
+the version change also changed the command line. An unknown sub-command
+prints the help and exits 0 instead of 1, and `-vv`, `-vvv` or
+`--copyright` given with a sub-command run it (note 126). `-v` with a
+sub-command prints the version and exits 0 without running it, and so do
+`-v -vv`, `-v -vvv`, `-v --copyright` with one (note 128). All fixed in
+aursu.13. The server also keeps #170's `s3:PutObjectRetention` check on POST
+(note 125).
 
 ## Checklist before the tag (`fork/releases/README.md`)
 
@@ -63,7 +70,8 @@ On the build server, everything downloaded from GitHub and ghcr:
   to an anonymous token. Image size 244 MB.
 - `minio -v` prints the one line with the tag and `89ee24cfc`; `-vv`,
   `-vvv`, `--copyright` as designed; the bundled `mc -v` prints aursu/mc
-  aursu.6 and `3f69bc89`.
+  aursu.6 and `3f69bc89`. **Corrected 2026-12-10:** checked without
+  arguments only; with a sub-command they misbehave (see above).
 - **Binaries**: `sha256sum -c` OK for both; `minisign -V` with the public
   key `RWTvgOld+/06Lrk1N2l2Xl/dlFuXqfNFB94zvnrREww9vLNQix3OIt16` verified,
   trusted comment `minio-linux-<arch> RELEASE.2026-12-09T17-46-39Z.aursu.12`

@@ -34,9 +34,11 @@ help. Measured on the published images (an independent check of a review of
 | `minio -vv server /data` (also `-vvv`, `--copyright`) | exit 1 (flag unknown) | **starts the server** | exit 1, takes no sub-command |
 
 A mistyped sub-command in a script or a unit file "succeeded"; a flag meant
-to print the version started a server. `minio -v server /data` prints the
+to print the version started a server. ~~`minio -v server /data` prints the
 version and exits, as before: the cli package handles `-v` before any
-sub-command.
+sub-command.~~ **Superseded 2026-12-10 (note 128):** that left a way around
+this check (`-v -vv server …` exited 0); `-v` and `--version` with a
+sub-command are now refused too.
 
 ## Alternatives rejected
 
