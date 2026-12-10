@@ -366,9 +366,12 @@ func newConfigDir(dir string, dirSet bool, getDefaultDir func() string) (*Config
 	if err != nil {
 		return nil, err
 	}
-	err = mkdirAllIgnorePerm(dirAbs)
-	if err != nil {
-		return nil, fmt.Errorf("unable to create the directory `%s`: %w", dirAbs, err)
+	// --check-config writes nothing (fork note 131).
+	if !globalCheckConfig {
+		err = mkdirAllIgnorePerm(dirAbs)
+		if err != nil {
+			return nil, fmt.Errorf("unable to create the directory `%s`: %w", dirAbs, err)
+		}
 	}
 
 	return &ConfigDir{path: dirAbs}, nil
@@ -481,7 +484,10 @@ func handleCommonArgs(ctxt serverCtxt) {
 	certsDir := ctxt.CertsDir
 	certsSet := ctxt.certsDirSet
 
-	if globalBrowserEnabled {
+	// --check-config binds nothing: without a console address it has no
+	// console address to check (fork note 131).
+	checkConsole := globalBrowserEnabled && (!globalCheckConfig || consoleAddr != "")
+	if checkConsole {
 		if consoleAddr == "" {
 			p, err := xnet.GetFreePort()
 			if err != nil {
@@ -505,7 +511,7 @@ func handleCommonArgs(ctxt serverCtxt) {
 	}
 
 	globalMinioHost, globalMinioPort = mustSplitHostPort(addr)
-	if globalMinioPort == "0" {
+	if globalMinioPort == "0" && !globalCheckConfig {
 		p, err := xnet.GetFreePort()
 		if err != nil {
 			logger.FatalIf(err, "Unable to get free port for S3 API on the host")
@@ -514,7 +520,7 @@ func handleCommonArgs(ctxt serverCtxt) {
 		globalDynamicAPIPort = true
 	}
 
-	if globalBrowserEnabled {
+	if checkConsole {
 		globalMinioConsoleHost, globalMinioConsolePort = mustSplitHostPort(consoleAddr)
 	}
 
@@ -540,7 +546,9 @@ func handleCommonArgs(ctxt serverCtxt) {
 
 	globalCertsCADir = &ConfigDir{path: filepath.Join(globalCertsDir.Get(), certsCADir)}
 
-	logger.FatalIf(mkdirAllIgnorePerm(globalCertsCADir.Get()), "Unable to create certs CA directory at %s", globalCertsCADir.Get())
+	if !globalCheckConfig {
+		logger.FatalIf(mkdirAllIgnorePerm(globalCertsCADir.Get()), "Unable to create certs CA directory at %s", globalCertsCADir.Get())
+	}
 }
 
 func runDNSCache(ctx *cli.Context) {
@@ -802,7 +810,13 @@ func serverHandleEnvVars() {
 		minioEndpoints := strings.Split(publicIPs, config.ValueSeparator)
 		domainIPs := set.NewStringSet()
 		for _, endpoint := range minioEndpoints {
-			if net.ParseIP(endpoint) == nil {
+			if net.ParseIP(endpoint) == nil && globalCheckConfig {
+				// --check-config resolves no name, it checks the syntax
+				// (fork note 131).
+				if host, err := xnet.ParseHost(endpoint); err != nil || host.IsPortSet {
+					logger.Fatal(errInvalidArgument, "Invalid MINIO_PUBLIC_IPS value in environment variable")
+				}
+			} else if net.ParseIP(endpoint) == nil {
 				// Checking if the IP is a DNS entry.
 				addrs, err := globalDNSCache.LookupHost(GlobalContext, endpoint)
 				if err != nil {

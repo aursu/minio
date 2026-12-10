@@ -194,6 +194,10 @@ var ServerFlags = []cli.Flag{
 		EnvVar: "MINIO_LOG_PREFIX",
 		Hidden: true,
 	},
+	cli.BoolFlag{
+		Name:  "check-config",
+		Usage: "check the configuration this command would start with, then exit without starting: 0 valid, 2 invalid, 1 the check did not run",
+	},
 }
 
 var serverCmd = cli.Command{
@@ -756,6 +760,10 @@ func initializeLogRotate(ctx *cli.Context) (io.WriteCloser, error) {
 
 // serverMain handler called for 'minio server' command.
 func serverMain(ctx *cli.Context) {
+	if ctx.Bool("check-config") {
+		os.Exit(serverCheckConfig(ctx, os.Stdout))
+	}
+
 	r := rand.New(rand.NewSource(time.Now().UnixNano()))
 
 	var warnings []string

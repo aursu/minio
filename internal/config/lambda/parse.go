@@ -70,6 +70,21 @@ func TestSubSysLambdaTargets(ctx context.Context, cfg config.Config, subSys stri
 	return nil
 }
 
+// ParseSubSysTargets checks the configuration of the given lambda
+// subsystem as fetchSubSysTargets reads it, without creating a target.
+// minio server --check-config uses it (fork note 131).
+func ParseSubSysTargets(cfg config.Config, subSys string) error {
+	if err := checkValidLambdaKeysForSubSys(subSys, cfg[subSys]); err != nil {
+		return err
+	}
+	if subSys == config.LambdaWebhookSubSys {
+		if _, err := GetLambdaWebhook(cfg[subSys], nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func fetchSubSysTargets(ctx context.Context, cfg config.Config, subSys string, transport *http.Transport) (targets []event.Target, err error) {
 	if err := checkValidLambdaKeysForSubSys(subSys, cfg[subSys]); err != nil {
 		return nil, err

@@ -91,6 +91,39 @@ func TestSubSysNotificationTargets(ctx context.Context, cfg config.Config, subSy
 	return nil
 }
 
+// ParseSubSysTargets checks the configuration of the given notification
+// subsystem as fetchSubSysTargets reads it, without creating a target: no
+// connection, no queue directory. minio server --check-config uses it
+// (fork note 131).
+func ParseSubSysTargets(cfg config.Config, subSys string, rootCAs *x509.CertPool) (err error) {
+	if err = checkValidNotificationKeysForSubSys(subSys, cfg[subSys]); err != nil {
+		return err
+	}
+	switch subSys {
+	case config.NotifyAMQPSubSys:
+		_, err = GetNotifyAMQP(cfg[subSys])
+	case config.NotifyESSubSys:
+		_, err = GetNotifyES(cfg[subSys], nil)
+	case config.NotifyKafkaSubSys:
+		_, err = GetNotifyKafka(cfg[subSys])
+	case config.NotifyMQTTSubSys:
+		_, err = GetNotifyMQTT(cfg[subSys], rootCAs)
+	case config.NotifyMySQLSubSys:
+		_, err = GetNotifyMySQL(cfg[subSys])
+	case config.NotifyNATSSubSys:
+		_, err = GetNotifyNATS(cfg[subSys], rootCAs)
+	case config.NotifyNSQSubSys:
+		_, err = GetNotifyNSQ(cfg[subSys])
+	case config.NotifyPostgresSubSys:
+		_, err = GetNotifyPostgres(cfg[subSys])
+	case config.NotifyRedisSubSys:
+		_, err = GetNotifyRedis(cfg[subSys])
+	case config.NotifyWebhookSubSys:
+		_, err = GetNotifyWebhook(cfg[subSys], nil)
+	}
+	return err
+}
+
 func fetchSubSysTargets(ctx context.Context, cfg config.Config, subSys string, transport *http.Transport) (targets []event.Target, err error) {
 	if err := checkValidNotificationKeysForSubSys(subSys, cfg[subSys]); err != nil {
 		return nil, err
