@@ -1965,6 +1965,19 @@ func (store *IAMStoreSys) DeleteUser(ctx context.Context, accessKey string, user
 				}
 			}
 		}
+		// Temporary credentials live in iamSTSAccountsMap (SetTempUser),
+		// not in iamUsersMap (fork note 135).
+		for stsKey, ui := range cache.iamSTSAccountsMap {
+			if ui.Credentials.ParentUser != accessKey {
+				continue
+			}
+			_ = store.deleteUserIdentity(ctx, stsKey, stsUser)
+			delete(cache.iamSTSAccountsMap, stsKey)
+			delete(cache.iamUsersMap, stsKey)
+			if store.group != nil {
+				store.group.Forget(stsKey)
+			}
+		}
 	}
 
 	// It is ok to ignore deletion error on the mapped policy
@@ -2112,6 +2125,23 @@ func (store *IAMStoreSys) DeleteUsers(ctx context.Context, users []string) error
 			deleted = true
 		}
 	}
+	// Temporary credentials live in iamSTSAccountsMap (SetTempUser), not
+	// in iamUsersMap: the purges of LDAP and OpenID users ask for these to
+	// go as well (fork note 135). The parent's own policy mapping stays:
+	// it is the administrator's.
+	for stsKey, ui := range cache.iamSTSAccountsMap {
+		if !usersToDelete.Contains(stsKey) && !usersToDelete.Contains(ui.Credentials.ParentUser) {
+			continue
+		}
+		err := store.deleteUserIdentity(ctx, stsKey, stsUser)
+		iamLogIf(GlobalContext, err)
+		delete(cache.iamSTSAccountsMap, stsKey)
+		delete(cache.iamUsersMap, stsKey)
+		if store.group != nil {
+			store.group.Forget(stsKey)
+		}
+		deleted = true
+	}
 
 	if deleted {
 		cache.updatedAt = time.Now()
@@ -2141,7 +2171,19 @@ func (store *IAMStoreSys) GetAllParentUsers() map[string]ParentUserInfo {
 // assumes store is locked by caller.
 func (store *IAMStoreSys) getParentUsers(cache *iamCache) map[string]ParentUserInfo {
 	res := map[string]ParentUserInfo{}
+	// Temporary credentials live in iamSTSAccountsMap (SetTempUser): a
+	// parent with temporary credentials only is a parent too (fork note
+	// 135).
+	identities := make([]UserIdentity, 0, len(cache.iamUsersMap)+len(cache.iamSTSAccountsMap))
 	for _, ui := range cache.iamUsersMap {
+		identities = append(identities, ui)
+	}
+	for key, ui := range cache.iamSTSAccountsMap {
+		if _, ok := cache.iamUsersMap[key]; !ok {
+			identities = append(identities, ui)
+		}
+	}
+	for _, ui := range identities {
 		cred := ui.Credentials
 		// Only consider service account or STS credentials with
 		// non-empty session tokens.

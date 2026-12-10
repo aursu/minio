@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,11 +40,13 @@ import (
 type publicKeys struct {
 	*sync.RWMutex
 
-	// map of kid to public key
-	pkMap map[string]any
+	// The keys of each provider, by role ARN, then kid: a token is checked
+	// only with the keys of the provider whose role it asks for (fork note
+	// 135).
+	pkMap map[arn.ARN]map[string]any
 }
 
-func (pk *publicKeys) parseAndAdd(b io.Reader) error {
+func (pk *publicKeys) parseAndAdd(roleArn arn.ARN, b io.Reader) error {
 	var jwk JWKS
 	err := json.NewDecoder(b).Decode(&jwk)
 	if err != nil {
@@ -55,23 +58,28 @@ func (pk *publicKeys) parseAndAdd(b io.Reader) error {
 		if err != nil {
 			return err
 		}
-		pk.add(key.Kid, pkey)
+		pk.add(roleArn, key.Kid, pkey)
 	}
 
 	return nil
 }
 
-func (pk *publicKeys) add(keyID string, key any) {
+func (pk *publicKeys) add(roleArn arn.ARN, keyID string, key any) {
 	pk.Lock()
 	defer pk.Unlock()
 
-	pk.pkMap[keyID] = key
+	keys := pk.pkMap[roleArn]
+	if keys == nil {
+		keys = map[string]any{}
+		pk.pkMap[roleArn] = keys
+	}
+	keys[keyID] = key
 }
 
-func (pk *publicKeys) get(kid string) any {
+func (pk *publicKeys) get(roleArn arn.ARN, kid string) any {
 	pk.RLock()
 	defer pk.RUnlock()
-	return pk.pkMap[kid]
+	return pk.pkMap[roleArn][kid]
 }
 
 // PopulatePublicKey - populates a new publickey from the JWKS URL.
@@ -100,7 +108,7 @@ func (r *Config) PopulatePublicKey(arn arn.ARN) error {
 		return errors.New(resp.Status)
 	}
 
-	return r.pubKeys.parseAndAdd(resp.Body)
+	return r.pubKeys.parseAndAdd(arn, resp.Body)
 }
 
 // ErrTokenExpired - error token expired
@@ -109,18 +117,19 @@ var (
 )
 
 func updateClaimsExpiry(dsecs string, claims map[string]any) error {
-	expStr := claims["exp"]
-	if expStr == "" {
-		return ErrTokenExpired
+	// A token must say when it expires (fork note 135): without "exp" the
+	// requested duration alone, up to a year, would decide.
+	exp, ok := claims["exp"]
+	if !ok || exp == nil || exp == "" {
+		return errors.New("STS JWT Token has no `exp` claim")
+	}
+	if _, err := auth.ExpToInt64(exp); err != nil {
+		return err
 	}
 
 	// No custom duration requested, the claims can be used as is.
 	if dsecs == "" {
 		return nil
-	}
-
-	if _, err := auth.ExpToInt64(expStr); err != nil {
-		return err
 	}
 
 	defaultExpiryDuration, err := GetDefaultExpiration(dsecs)
@@ -175,7 +184,7 @@ func (r *Config) Validate(ctx context.Context, arn arn.ARN, token, accessToken, 
 		if !ok {
 			return nil, fmt.Errorf("Invalid kid value %v", jwtToken.Header["kid"])
 		}
-		pubkey := r.pubKeys.get(kid)
+		pubkey := r.pubKeys.get(arn, kid)
 		if pubkey == nil {
 			return nil, fmt.Errorf("No public key found for kid %s", kid)
 		}
@@ -207,11 +216,9 @@ func (r *Config) Validate(ctx context.Context, arn arn.ARN, token, accessToken, 
 		return ErrTokenExpired
 	}
 
-	if err = updateClaimsExpiry(dsecs, mclaims); err != nil {
-		return err
-	}
-
-	if err = r.updateUserinfoClaims(ctx, arn, accessToken, mclaims); err != nil {
+	// The issuer and the audience are the ID token's own: they are checked
+	// before userinfo can add claims (fork note 135).
+	if err = checkIssuer(pCfg.DiscoveryDoc.Issuer, mclaims); err != nil {
 		return err
 	}
 
@@ -247,7 +254,43 @@ func (r *Config) Validate(ctx context.Context, arn arn.ARN, token, accessToken, 
 		}
 	}
 
+	if err = updateClaimsExpiry(dsecs, mclaims); err != nil {
+		return err
+	}
+
+	return r.updateUserinfoClaims(ctx, arn, accessToken, mclaims)
+}
+
+// checkIssuer compares the token's "iss" with the issuer of the provider's
+// discovery document (OpenID Connect Core 3.1.3.7): keys may be shared by
+// the tenants of one identity service (fork note 135). A discovery issuer
+// with the placeholder {tenantid} (Microsoft's multi-tenant endpoints) is
+// matched with the token's "tid". A provider without a discovery document
+// has no issuer to compare.
+func checkIssuer(issuer string, claims jwtgo.MapClaims) error {
+	if issuer == "" {
+		return nil
+	}
+	if strings.Contains(issuer, "{tenantid}") {
+		tid, _ := claims["tid"].(string)
+		if tid == "" {
+			return errors.New("STS JWT Token has no `tid` claim for the provider's issuer")
+		}
+		issuer = strings.ReplaceAll(issuer, "{tenantid}", tid)
+	}
+	// Google documents ID tokens with "accounts.google.com" for the
+	// issuer "https://accounts.google.com": the same host, no scheme.
+	if iss, _ := claims["iss"].(string); iss != issuer && "https://"+iss != issuer {
+		return errors.New("STS JWT Token has `iss` claim invalid, `iss` must match the OpenID provider's issuer")
+	}
 	return nil
+}
+
+// userinfoProtectedClaims are the ID token's own: userinfo never supplies
+// them (fork note 135).
+var userinfoProtectedClaims = map[string]bool{
+	"iss": true, "sub": true, "aud": true, "azp": true,
+	"exp": true, "iat": true, "nbf": true, "nonce": true,
 }
 
 func (r *Config) updateUserinfoClaims(ctx context.Context, arn arn.ARN, accessToken string, claims map[string]any) error {
@@ -262,7 +305,17 @@ func (r *Config) updateUserinfoClaims(ctx context.Context, arn arn.ARN, accessTo
 		if err != nil {
 			return err
 		}
+		// The access token may be another subject's: its userinfo is
+		// used only for the ID token's subject (OpenID Connect Core
+		// 5.3.4).
+		sub, _ := claims["sub"].(string)
+		if usub, _ := uclaims["sub"].(string); sub == "" || usub != sub {
+			return errors.New("STS userinfo `sub` does not match the ID token's `sub`")
+		}
 		for k, v := range uclaims {
+			if userinfoProtectedClaims[k] {
+				continue
+			}
 			if _, ok := claims[k]; !ok { // only add to claims not update it.
 				claims[k] = v
 			}
