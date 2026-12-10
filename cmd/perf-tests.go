@@ -438,16 +438,11 @@ func perfNetRequest(ctx context.Context, deploymentID, reqPath string, reader io
 		result.Error = err.Error()
 		return result
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), reader)
+	req, err := newPerfNetRequest(ctx, reqURL.String(), reader, creds.AccessKey, creds.SecretKey)
 	if err != nil {
 		result.Error = err.Error()
 		return result
 	}
-	// The peer's endpoints need an admin signature (fork note 133), made as
-	// getAdminClient's client makes it: access and secret key only. The body
-	// is a stream for the test's duration, so it is not hashed.
-	req.Header.Set(xhttp.AmzContentSha256, unsignedPayload)
-	req = signer.SignV4(*req, creds.AccessKey, creds.SecretKey, "", "")
 	client := &http.Client{
 		Transport: globalRemoteTargetTransport,
 	}
@@ -457,17 +452,36 @@ func perfNetRequest(ctx context.Context, deploymentID, reqPath string, reader io
 		return result
 	}
 	defer xhttp.DrainBody(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		// A refusal is an error document, not the gob result.
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		result.Error = fmt.Sprintf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
-		return result
-	}
-	err = gob.NewDecoder(resp.Body).Decode(&result)
+	readPerfNetResult(resp, &result)
 	// endpoint have been overwritten
 	result.Endpoint = rp.String()
+	return result
+}
+
+// newPerfNetRequest builds the request to a peer's site network test
+// endpoint. The endpoints need an admin signature (fork note 133), made as
+// getAdminClient's client makes it: access and secret key only, no region
+// (the sender does not know the peer's). The body is a stream for the
+// test's duration, so it is not hashed.
+func newPerfNetRequest(ctx context.Context, target string, body io.Reader, accessKey, secretKey string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, body)
 	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(xhttp.AmzContentSha256, unsignedPayload)
+	return signer.SignV4(*req, accessKey, secretKey, "", ""), nil
+}
+
+// readPerfNetResult reads a peer's answer into result: the gob-encoded
+// result on 200, otherwise the status and the start of the peer's error
+// document - a refusal is not a gob stream.
+func readPerfNetResult(resp *http.Response, result *madmin.SiteNetPerfNodeResult) {
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		result.Error = fmt.Sprintf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return
+	}
+	if err := gob.NewDecoder(resp.Body).Decode(result); err != nil {
 		result.Error = err.Error()
 	}
-	return result
 }
