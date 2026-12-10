@@ -40,6 +40,17 @@ tidy succeeds with no `replace`. A `replace` was rejected in the console for
 a reason that applies here too: it does not reach the modules that depend
 on this one.
 
+> **Correction, 2026-12-10.** The paragraph above says that swag 0.29.2
+> "moves `testify/enable/yaml/v2` out into its own module". It already was
+> one: swag/loading 0.25.4 requires `github.com/go-openapi/testify/enable/yaml/v2`
+> v2.0.2 as a module of its own. What differs is the helper's version.
+> v2.0.2 imports `github.com/go-openapi/testify/v2/assert/yaml`, the package
+> that the newer `testify/v2` chosen by version selection no longer has.
+> v2.7.0, which swag/loading 0.29.2 requires, imports
+> `testify/v2/enable/stubs/yaml` instead. Checked 2026-12-10 against the
+> `.mod` files and module zips on proxy.golang.org. The conclusion, no
+> `replace` needed with swag 0.29.2, is unchanged.
+
 The server needs none of the console's `swag.*` → `swag/conv` rewrite: its
 only go-openapi call is `loads.Embedded` in `cmd/common-main.go` (the
 console's swagger spec), and it calls no `swag.*` function.
