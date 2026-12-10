@@ -1,6 +1,11 @@
-A PostPolicy upload needs no s3:PutObjectRetention for the default retention; unknown sub-commands exit 1 again; version flags take no sub-command
+minio server --check-config; a PostPolicy upload needs no s3:PutObjectRetention for the default retention; unknown sub-commands and version flags with a sub-command exit 1
 
 aursu.12 plus:
+
+**New**
+
+- **`minio server --check-config`** (#189) checks the configuration a start would use, then exits without starting. Give it the same arguments and environment as the server. It runs the start-up checks of the environment (a `MINIO_CONFIG_ENV_FILE` file included), the drive layout, the addresses, TLS, KMS, the root credentials and every configuration subsystem. It opens no drive, binds no port, writes nothing, resolves no name and connects to nothing, so it can run in a container of its own. It prints one JSON line on stdout and exits 0 when the configuration is valid, 2 when it is not, and 1 when the check could not run:
+  `{"check":"config","result":"invalid","findings":[{"subsystem":"storage_class","keys":["MINIO_STORAGE_CLASS_STANDARD"],"effect":"fatal"}]}`. A finding names the variables or flags involved, never their values. `effect` says whether a real start would exit (`fatal`) or run without the setting (`ignored`). It checks the environment over the defaults, not the configuration stored on the drives, and not whether identity providers, LDAP, etcd or notification targets can be reached. It is made for aursu/operator, to check a new configuration before a tenant's servers are restarted.
 
 **Fixed**
 
