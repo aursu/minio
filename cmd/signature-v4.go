@@ -335,7 +335,7 @@ func doesPresignedSignatureMatch(hashedPayload string, r *http.Request, region s
 		return ErrSignatureDoesNotMatch
 	}
 
-	r.Header.Set("x-amz-signature-age", strconv.FormatInt(UTCNow().Sub(pSignValues.Date).Milliseconds(), 10))
+	r.Header.Set(signatureAgeHeader, strconv.FormatInt(UTCNow().Sub(pSignValues.Date).Milliseconds(), 10))
 
 	return ErrNone
 }

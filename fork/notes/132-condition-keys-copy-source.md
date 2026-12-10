@@ -1,36 +1,57 @@
-# 132 — Tag keys stay inside the tag condition keys; the copy source is checked like a URL bucket
+# 132 — Policy condition values from the request, stored tags, copy and batch source buckets
 
 Date: 2026-12-10.
 
 ## What
 
-1. **Tag condition keys** (`getConditionValues`, `cmd/bucket-policy.go`):
-   a tag key from `X-Amz-Tagging` becomes the condition keys
-   `ExistingObjectTag/<key>` and `RequestObjectTag/<key>` by concatenation,
-   not `pathJoin`. A tag key is any string; path cleaning could turn it into
-   another condition key.
-2. **Stored tags only** (`setStoredObjectTags`): GetObject, HeadObject and
-   DeleteObjectTagging replace the request's `X-Amz-Tagging` with the
-   object's stored tags before authorizing, and remove it when the object
-   has none. Before, the header was replaced only when the object had tags.
-3. **Copy source** (`CopyObjectHandler`, `CopyObjectPartHandler`): a source
-   in the meta bucket (`.minio.sys`) or the reserved bucket (`minio`) is
-   refused with `AllAccessDisabled`, as a request naming them in its URL is
-   refused by `setRequestValidityMiddleware`. The copy source comes from a
-   header, which that check does not read.
+1. **Condition values from the request** (`getConditionValues`,
+   `cmd/bucket-policy.go`): a request contributes condition values only from
+   where the server takes the value it acts on:
+   - `X-Amz-*` headers, the object-lock ones under their trimmed names as
+     before;
+   - the query parameters `prefix`, `delimiter` and `max-keys`.
+
+   Other headers and query parameters are no longer condition values. The
+   policy engine looks a key up in its header spelling first, so such a
+   header or parameter could add to or replace a value the server sets.
+2. **Tag keys.** Request tags (`RequestObjectTag/<key>`,
+   `RequestObjectTagKeys`) come from `X-Amz-Tagging`. Existing tags
+   (`ExistingObjectTag/<key>`) come only from the object's stored tags,
+   which a handler passes with `setStoredObjectTags` in the internal header
+   `X-Minio-Internal-Stored-Object-Tagging`. A client cannot send that
+   header: requests carrying `X-Minio-Internal-*` are refused in
+   `setRequestLimitMiddleware`. GetObject, HeadObject, GetObjectTagging and
+   DeleteObjectTagging pass the stored tags. Handlers that do not load them
+   see no existing tags. A key is joined by concatenation, not `pathJoin`,
+   so it stays inside its prefix.
+3. **Signature age.** The age of a presigned signature reaches
+   `s3:signatureAge` in the internal header
+   `X-Minio-Internal-Signature-Age`, set by the signature check, instead of
+   `x-amz-signature-age`.
+4. **POST policy.** Conditions on request tags see the form's `tagging`
+   field, which is what the upload stores, not an HTTP header.
+5. **Copy source.** CopyObject and UploadPartCopy refuse the meta bucket
+   (`.minio.sys`) and the reserved bucket (`minio`) as a source with
+   `AllAccessDisabled`, as a request naming them in its URL is refused.
+6. **Batch jobs.** Replicate (local side), expire and key rotation refuse
+   the meta and reserved buckets.
 
 ## Tests
 
-- `TestConditionValuesTagKeys`, `TestSetStoredObjectTags`.
+- `TestConditionValuesTagKeys`, `TestConditionValuesServerKeys`,
+  `TestSetStoredObjectTags`, `TestBatchJobsRefuseReservedBuckets`.
 - `TestConditionKeysThroughHandlers`: anonymous GET, HEAD and
-  DeleteObjectTagging under a bucket policy with tag conditions and policy
-  variables, with and without the header; stored tags still decide.
-- `TestCopyFromReservedBuckets`: CopyObject and UploadPartCopy from both
-  buckets refused, nothing written; a control copy from an ordinary bucket
-  passes through the part handler.
+  DeleteObjectTagging under a bucket policy (test router).
+- `TestCopyFromReservedBuckets`: CopyObject and UploadPartCopy, both
+  buckets, plus a control copy through the part handler.
+- `TestConditionValuesFromRequest`: a full test server with IAM users. It
+  sends requests under user and bucket policies: controls, legitimate uses
+  of request and existing tags (keys with `/`, CopyObject, multipart, POST
+  policy), and the request inputs listed above. Every answer must match
+  the policy.
 - `cmd/test-utils_test.go`: the test router can register
   DeleteObjectTagging.
-- Mutation check, 9 mutations (each part of the change undone in turn),
+- Mutation check, 16 mutations, one part of the change undone in each,
   all killed.
 
 The full analysis follows with the release.

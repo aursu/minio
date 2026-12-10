@@ -798,6 +798,14 @@ func (r *BatchJobExpire) Validate(ctx context.Context, job BatchJobRequest, o Ob
 			HTTPStatusCode: http.StatusBadRequest,
 		}
 	}
+	if isMinioMetaBucket(r.Bucket) || isMinioReservedBucket(r.Bucket) {
+		// Not a bucket of the S3 API (fork note 132).
+		return batchExpireJobError{
+			Code:           "InvalidArgument",
+			Description:    "Invalid bucket",
+			HTTPStatusCode: http.StatusBadRequest,
+		}
+	}
 
 	if _, err := o.GetBucketInfo(ctx, r.Bucket, BucketOptions{}); err != nil {
 		if isErrBucketNotFound(err) {

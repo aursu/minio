@@ -30,8 +30,9 @@ import (
 	xhttp "github.com/minio/minio/internal/http"
 )
 
-// TestConditionValuesTagKeys: a tag key is part of the condition key
-// as it is, so no tag key reaches another condition key (fork note 132).
+// TestConditionValuesTagKeys: request tags come from X-Amz-Tagging,
+// existing tags only from the stored tags a handler passes; a tag key stays
+// inside its prefix (fork note 132).
 func TestConditionValuesTagKeys(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/bucket/object", nil)
 	r.Header.Set(xhttp.AmzObjectTagging, url.Values{
@@ -46,36 +47,90 @@ func TestConditionValuesTagKeys(t *testing.T) {
 			t.Errorf("args[%q] = %q, want [alice]", key, got)
 		}
 	}
-	for key, want := range map[string]string{
-		"ExistingObjectTag/../username": "victim",
-		"RequestObjectTag/../username":  "victim",
-		"ExistingObjectTag/dept":        "eng",
-		"RequestObjectTag/dept":         "eng",
+	for key, want := range map[string][]string{
+		"RequestObjectTag/../username":  {"victim"},
+		"RequestObjectTag/dept":         {"eng"},
+		"ExistingObjectTag/../username": nil,
+		"ExistingObjectTag/dept":        nil,
 	} {
-		if got := args[key]; !reflect.DeepEqual(got, []string{want}) {
-			t.Errorf("args[%q] = %q, want [%s]", key, got, want)
+		if got := args[key]; !reflect.DeepEqual(got, want) {
+			t.Errorf("args[%q] = %q, want %q", key, got, want)
+		}
+	}
+
+	setStoredObjectTags(r, url.Values{"dept": {"ops"}, "team/sub": {"core"}, "../userid": {"victim"}}.Encode())
+	args = getConditionValues(r, "", auth.Credentials{AccessKey: "alice"})
+	for key, want := range map[string][]string{
+		"ExistingObjectTag/dept":      {"ops"},
+		"ExistingObjectTag/team/sub":  {"core"},
+		"ExistingObjectTag/../userid": {"victim"},
+		"RequestObjectTag/dept":       {"eng"},
+		"userid":                      {"alice"},
+	} {
+		if got := args[key]; !reflect.DeepEqual(got, want) {
+			t.Errorf("with stored tags: args[%q] = %q, want %q", key, got, want)
 		}
 	}
 }
 
-// TestSetStoredObjectTags: the stored tags replace the request's header,
-// and no stored tags remove it.
+// TestConditionValuesServerKeys: no header or query parameter, in any
+// spelling, supplies a value the server sets, and only x-amz-* headers and
+// the listing's query parameters are condition values.
+func TestConditionValuesServerKeys(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet,
+		"/bucket?prefix=home%2Falice%2F&SourceIp=10.99.1.1&username=bob&groups=auditors&preferred_username=bob&ExistingObjectTag%2Fpublic=yes&RequestObjectTag%2Fdept=eng&x-amz-server-side-encryption=AES256", nil)
+	r.RemoteAddr = "127.0.0.1:1234"
+	if err := r.ParseForm(); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{
+		"SourceIp": "10.99.1.1", "Username": "bob", "Userid": "bob", "Groups": "auditors",
+		"Preferred_username": "bob", "Principaltype": "Account", "Authtype": "POST",
+		"Signatureage": "1", "X-Amz-Signature-Age": "1", "Prefix": "home/bob/",
+		"Existingobjecttag/public": "yes", "Currenttime": "2000-01-01T00:00:00Z",
+		"X-Amz-Acl": "private",
+	} {
+		r.Header.Set(k, v)
+	}
+	args := getConditionValues(r, "", auth.Credentials{AccessKey: "alice"})
+
+	for _, key := range []string{
+		"Sourceip", "Username", "Userid", "Groups", "Preferred_username", "Principaltype",
+		"Authtype", "Signatureage", "Prefix", "Existingobjecttag/public", "Currenttime",
+		"groups", "preferred_username", "signatureAge",
+		"ExistingObjectTag/public", "RequestObjectTag/dept", "x-amz-server-side-encryption",
+	} {
+		if got, ok := args[key]; ok {
+			t.Errorf("args[%q] = %q, from the request", key, got)
+		}
+	}
+	for key, want := range map[string][]string{
+		"SourceIp":  {"127.0.0.1"},
+		"username":  {"alice"},
+		"prefix":    {"home/alice/"},
+		"X-Amz-Acl": {"private"},
+	} {
+		if got := args[key]; !reflect.DeepEqual(got, want) {
+			t.Errorf("args[%q] = %q, want %q", key, got, want)
+		}
+	}
+}
+
+// TestSetStoredObjectTags: the stored tags travel in a header a client
+// cannot send, and the request's own X-Amz-Tagging is left as it came.
 func TestSetStoredObjectTags(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/bucket/object", nil)
 	r.Header.Set(xhttp.AmzObjectTagging, "owner=client")
-
 	setStoredObjectTags(r, "owner=stored")
-	if got := r.Header.Get(xhttp.AmzObjectTagging); got != "owner=stored" {
-		t.Errorf("with stored tags: header %q, want owner=stored", got)
+	if got := r.Header.Get(storedObjectTagsHeader); got != "owner=stored" {
+		t.Errorf("stored tags header %q, want owner=stored", got)
 	}
-
-	r.Header.Set(xhttp.AmzObjectTagging, "owner=client")
-	setStoredObjectTags(r, "")
-	if got, ok := r.Header[xhttp.AmzObjectTagging]; ok {
-		t.Errorf("without stored tags: header still %q", got)
+	if got := r.Header.Get(xhttp.AmzObjectTagging); got != "owner=client" {
+		t.Errorf("X-Amz-Tagging %q, want it unchanged", got)
 	}
-	if args := getConditionValues(r, "", auth.Credentials{AccessKey: "alice"}); args["ExistingObjectTag/owner"] != nil {
-		t.Errorf("without stored tags: ExistingObjectTag/owner = %q", args["ExistingObjectTag/owner"])
+	if !containsReservedMetadata(http.Header{storedObjectTagsHeader: {"x"}}) ||
+		!containsReservedMetadata(http.Header{signatureAgeHeader: {"1"}}) {
+		t.Error("a client could send the server-only headers")
 	}
 }
 
@@ -240,5 +295,38 @@ func testConditionKeysThroughHandlers(obj ObjectLayer, instanceType, bucketName 
 	apiRouter.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("%s: anonymous DeleteObjectTagging with X-Amz-Tagging public=yes: HTTP %d, want 403", instanceType, rec.Code)
+	}
+}
+
+// TestBatchJobsRefuseReservedBuckets: replicate, expire and key-rotate jobs
+// refuse the meta and reserved buckets before they look at the object layer.
+func TestBatchJobsRefuseReservedBuckets(t *testing.T) {
+	ctx := context.Background()
+	creds := BatchJobReplicateCredentials{AccessKey: "access", SecretKey: "secret-key"}
+	for _, bucket := range []string{minioMetaBucket, minioReservedBucket} {
+		replicate := &BatchJobReplicateV1{
+			APIVersion: batchReplJobAPIVersion,
+			Source:     BatchJobReplicateSource{Bucket: bucket},
+			Target:     BatchJobReplicateTarget{Bucket: "target", Endpoint: "http://127.0.0.1:1", Creds: creds},
+		}
+		if err := replicate.Validate(ctx, BatchJobRequest{}, nil); err == nil {
+			t.Errorf("replicate from %s: accepted", bucket)
+		}
+		pull := &BatchJobReplicateV1{
+			APIVersion: batchReplJobAPIVersion,
+			Source:     BatchJobReplicateSource{Bucket: "source", Endpoint: "http://127.0.0.1:1", Creds: creds},
+			Target:     BatchJobReplicateTarget{Bucket: bucket},
+		}
+		if err := pull.Validate(ctx, BatchJobRequest{}, nil); err == nil {
+			t.Errorf("replicate into %s: accepted", bucket)
+		}
+		expire := &BatchJobExpire{APIVersion: batchExpireAPIVersion, Bucket: bucket}
+		if err := expire.Validate(ctx, BatchJobRequest{}, nil); err == nil {
+			t.Errorf("expire on %s: accepted", bucket)
+		}
+		rotate := &BatchJobKeyRotateV1{APIVersion: batchKeyRotateAPIVersion, Bucket: bucket}
+		if err := rotate.Validate(ctx, BatchJobRequest{}, nil); err == nil {
+			t.Errorf("key rotation on %s: accepted", bucket)
+		}
 	}
 }

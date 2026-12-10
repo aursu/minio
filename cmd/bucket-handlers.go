@@ -1176,6 +1176,18 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		return
 	}
 
+	// The form's tagging field is what the upload stores, so it, not an HTTP
+	// header, is what conditions on request tags see (fork note 132).
+	r.Header.Del(xhttp.AmzObjectTagging)
+	if formTagging := formValues.Get(postPolicyBucketTagging); formTagging != "" {
+		formTags, err := tags.ParseObjectXML(strings.NewReader(formTagging))
+		if err != nil {
+			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrMalformedPOSTRequest), r.URL)
+			return
+		}
+		r.Header.Set(xhttp.AmzObjectTagging, formTags.String())
+	}
+
 	// Once signature is validated, check if the user has
 	// explicit permissions for the user.
 	isAllowed := func(action policy.Action, object string) bool {

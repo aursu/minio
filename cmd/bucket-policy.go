@@ -19,7 +19,6 @@ package cmd
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -75,16 +74,22 @@ func getSTSConditionValues(r *http.Request, lc string, cred auth.Credentials) ma
 	return m
 }
 
-// setStoredObjectTags makes the object's stored tags, and only them, what
-// policy conditions on existing object tags see: the request's own
-// X-Amz-Tagging header is replaced, or removed when the object has no tags
+// Headers the server sets on a request after its own checks; a request
+// carrying any X-Minio-Internal- header is refused before that
+// (setRequestLimitMiddleware), so their values come from the server only
 // (fork note 132).
+var (
+	// The object's stored tags, for conditions on existing tags.
+	storedObjectTagsHeader = ReservedMetadataPrefix + "Stored-Object-Tagging"
+	// The age of a presigned request's signature.
+	signatureAgeHeader = ReservedMetadataPrefix + "Signature-Age"
+)
+
+// setStoredObjectTags makes the object's stored tags what policy conditions
+// on existing object tags see. A handler that does not call it gets no
+// existing tags, so such a condition does not hold.
 func setStoredObjectTags(r *http.Request, userTags string) {
-	if userTags == "" {
-		r.Header.Del(xhttp.AmzObjectTagging)
-		return
-	}
-	r.Header.Set(xhttp.AmzObjectTagging, userTags)
+	r.Header.Set(storedObjectTagsHeader, userTags)
 }
 
 func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[string][]string {
@@ -165,71 +170,55 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 		args["LocationConstraint"] = []string{lc}
 	}
 
-	cloneHeader := r.Header.Clone()
-	if v := cloneHeader.Get("x-amz-signature-age"); v != "" {
+	if v := r.Header.Get(signatureAgeHeader); v != "" {
 		args["signatureAge"] = []string{v}
-		cloneHeader.Del("x-amz-signature-age")
 	}
 
-	if userTags := cloneHeader.Get(xhttp.AmzObjectTagging); userTags != "" {
-		tag, _ := tags.ParseObjectTags(userTags)
-		if tag != nil {
+	// Values from the request itself, each from where the server takes the
+	// value it acts on: x-amz-* settings from headers, the listing's prefix,
+	// delimiter and max-keys from the query. Nothing else from the request
+	// is a condition value. The policy engine looks a key up in its header
+	// spelling first, so any other header or parameter could replace or add
+	// to a value the server sets (SourceIp, username, groups, claims, tags)
+	// or one taken from the other source (fork note 132). No x-amz-* name
+	// and none of the three parameters is a key the server sets.
+	for key, values := range r.Header {
+		if !strings.HasPrefix(key, "X-Amz-") || key == xhttp.AmzObjectTagging {
+			continue
+		}
+		switch key {
+		case xhttp.AmzObjectLockMode, xhttp.AmzObjectLockLegalHold, xhttp.AmzObjectLockRetainUntilDate:
+			key = strings.TrimPrefix(key, "X-Amz-")
+		}
+		args[key] = values
+	}
+	for _, key := range []string{"prefix", "delimiter", "max-keys"} {
+		if values, ok := r.Form[key]; ok {
+			args[key] = values
+		}
+	}
+
+	// Request tags are the tags the request sets; existing tags are only
+	// the object's stored tags, which a handler passes in
+	// storedObjectTagsHeader (setStoredObjectTags). A tag key is any
+	// string: it is concatenated, not path-joined, so that it stays inside
+	// its prefix.
+	if userTags := r.Header.Get(xhttp.AmzObjectTagging); userTags != "" {
+		if tag, _ := tags.ParseObjectTags(userTags); tag != nil {
 			tagMap := tag.ToMap()
 			keys := make([]string, 0, len(tagMap))
 			for k, v := range tagMap {
-				// Concatenated, not path-joined: a tag key is any string,
-				// and path cleaning would let a key like "../username"
-				// leave the tag namespace and set another condition key
-				// (fork note 132).
-				args["ExistingObjectTag/"+k] = []string{v}
 				args["RequestObjectTag/"+k] = []string{v}
 				keys = append(keys, k)
 			}
 			args["RequestObjectTagKeys"] = keys
 		}
 	}
-
-	for _, objLock := range []string{
-		xhttp.AmzObjectLockMode,
-		xhttp.AmzObjectLockLegalHold,
-		xhttp.AmzObjectLockRetainUntilDate,
-	} {
-		if values, ok := cloneHeader[objLock]; ok {
-			args[strings.TrimPrefix(objLock, "X-Amz-")] = values
-		}
-		cloneHeader.Del(objLock)
-	}
-
-	for key, values := range cloneHeader {
-		if strings.EqualFold(key, xhttp.AmzObjectTagging) {
-			continue
-		}
-		if existingValues, found := args[key]; found {
-			args[key] = append(existingValues, values...)
-		} else {
-			args[key] = values
-		}
-	}
-
-	cloneURLValues := make(url.Values, len(r.Form))
-	maps.Copy(cloneURLValues, r.Form)
-
-	for _, objLock := range []string{
-		xhttp.AmzObjectLockMode,
-		xhttp.AmzObjectLockLegalHold,
-		xhttp.AmzObjectLockRetainUntilDate,
-	} {
-		if values, ok := cloneURLValues[objLock]; ok {
-			args[strings.TrimPrefix(objLock, "X-Amz-")] = values
-		}
-		cloneURLValues.Del(objLock)
-	}
-
-	for key, values := range cloneURLValues {
-		if existingValues, found := args[key]; found {
-			args[key] = append(existingValues, values...)
-		} else {
-			args[key] = values
+	if storedTags := r.Header.Get(storedObjectTagsHeader); storedTags != "" {
+		if tag, _ := tags.ParseObjectTags(storedTags); tag != nil {
+			for k, v := range tag.ToMap() {
+				args["ExistingObjectTag/"+k] = []string{v}
+			}
 		}
 	}
 
