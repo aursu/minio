@@ -2406,8 +2406,12 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 	entryAllowed := func(object string, action policy.Action, entry http.Header) APIErrorCode {
 		entryMu.Lock()
 		defer entryMu.Unlock()
-		// A copy: the other entries read r.Header while this one is checked.
-		er := r.Clone(r.Context())
+		// A copy with its own header: the other entries read r.Header while
+		// this one is checked. Not r.Clone: that copies r.Trailer, which
+		// the body's reader fills while entries are checked.
+		er := new(http.Request)
+		*er = *r
+		er.Header = r.Header.Clone()
 		er.Header.Set(requestTaggingHeader, entry.Get(xhttp.AmzObjectTagging))
 		if _, ok := entry[http.CanonicalHeaderKey(xhttp.AmzStorageClass)]; ok {
 			er.Header.Set(requestStorageClassHeader, entry.Get(xhttp.AmzStorageClass))
