@@ -26,6 +26,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -456,6 +457,12 @@ func perfNetRequest(ctx context.Context, deploymentID, reqPath string, reader io
 		return result
 	}
 	defer xhttp.DrainBody(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		// A refusal is an error document, not the gob result.
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		result.Error = fmt.Sprintf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return result
+	}
 	err = gob.NewDecoder(resp.Body).Decode(&result)
 	// endpoint have been overwritten
 	result.Endpoint = rp.String()

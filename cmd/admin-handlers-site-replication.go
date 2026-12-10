@@ -586,7 +586,8 @@ func (a adminAPIHandlers) SiteReplicationResyncOp(w http.ResponseWriter, r *http
 // layer, so the signature is checked here rather than by validateAdminReq
 // (fork note 133).
 func siteNetPerfAllowed(ctx context.Context, w http.ResponseWriter, r *http.Request) bool {
-	if _, errCode := checkAdminRequestAuth(ctx, r, policy.SiteReplicationOperationAction, globalSite.Region()); errCode != ErrNone {
+	// Region "" as validateAdminReq checks: the peer signs with no region.
+	if _, errCode := checkAdminRequestAuth(ctx, r, policy.SiteReplicationOperationAction, ""); errCode != ErrNone {
 		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(errCode), r.URL)
 		return false
 	}
