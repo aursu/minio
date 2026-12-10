@@ -20,6 +20,9 @@ Date: 2026-12-10.
   peers' endpoints during `speedtest/site`, signs its request with the site
   replication service account, as `getAdminClient`'s client signs: access
   and secret key only, `UNSIGNED-PAYLOAD` for the streamed body.
+- `perfNetRequest`'s request and its reading of the answer are the
+  functions `newPerfNetRequest` and `readPerfNetResult`, so that tests
+  reach them.
 - `perfNetRequest` reads a response other than 200 as an error document:
   the peer's status and the first 4 KiB of its body go into the node
   result's error. Before, a peer's refusal reached the `gob` decoder and
@@ -31,6 +34,12 @@ Date: 2026-12-10.
 - `TestSiteNetPerfEndpointsAuth`: unsigned requests to both endpoints are
   refused (403); a signed devnull is accepted (204); a signed netperf
   without site replication gets `NotImplemented`.
+- `TestSiteNetPerfSender`: the request `newPerfNetRequest` builds reaches
+  devnull through the router and is accepted (204), with no site region
+  and with one set on the receiving side; a wrong secret and a user with
+  other admin permissions get 403.
+- `TestReadPerfNetResult`: a 403 document is reported as status and
+  message, a 200 `gob` result is decoded, a broken 200 body is an error.
 - Two sites with site replication on the build host: `speedtest/site`
   works both ways after the change, with no site region and with
   `MINIO_SITE_REGION` set on both sites; unsigned devnull and netperf get
