@@ -194,6 +194,9 @@ func TestUploadSettingsConditionValues(t *testing.T) {
 		{"Q8b", "PutObjectExtract into drop/, PAX class REDUCED_REDUNDANCY only", usReq{"PUT", "/" + b + "/drop/q8b.tar", "", snow(), mkTar("q8b.txt", map[string]string{
 			"minio.metadata.X-Amz-Storage-Class": "REDUCED_REDUNDANCY",
 		})}, 4, "drop/q8b.txt", "", "", false, true},
+		{"Q8d", "PutObjectExtract into drop/, PAX tags public=yes only", usReq{"PUT", "/" + b + "/drop/q8d.tar", "", snow(), mkTar("q8d.txt", map[string]string{
+			"minio.metadata.X-Amz-Tagging": "public=yes",
+		})}, 4, "drop/q8d.txt", "", "", false, true},
 		{"Q8c", "PutObjectExtract into drop/, PAX tags that do not parse", usReq{"PUT", "/" + b + "/drop/q8c.tar", "", snow(), mkTar("q8c.txt", map[string]string{
 			"minio.metadata.X-Amz-Tagging": "a=1&a=2",
 		})}, 4, "drop/q8c.txt", "", "", false, true},

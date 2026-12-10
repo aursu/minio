@@ -128,6 +128,10 @@ func setStoredObjectTags(r *http.Request, userTags string) {
 // read reports the error after its checks, as before.
 func loadStoredObjectTags(ctx context.Context, r *http.Request, objAPI ObjectLayer, bucket, object string, opts ObjectOptions) {
 	userTags := ""
+	if bucket == "" || object == "" {
+		setStoredObjectTags(r, userTags)
+		return
+	}
 	if oi, err := objAPI.GetObjectInfo(ctx, bucket, object, opts); err == nil {
 		userTags = oi.UserTags
 	}
