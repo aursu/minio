@@ -244,6 +244,15 @@ func s3APIMiddleware(f http.HandlerFunc, flags ...s3HFlag) http.HandlerFunc {
 		// `getHandlerName`.
 		statsCollectedHandler := collectAPIStats(handlerName, throttledHandler)
 
+		// Only a replication principal may mark a request as a peer's
+		// replication (fork note 134).
+		vars := mux.Vars(r)
+		object, _ := unescapePath(vars["object"])
+		if isUnauthorizedReplicationRequest(r, vars["bucket"], object) {
+			writeErrorResponse(r.Context(), w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+			return
+		}
+
 		// Call the final handler.
 		statsCollectedHandler(w, r)
 	}

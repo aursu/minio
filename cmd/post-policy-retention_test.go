@@ -59,10 +59,11 @@ func testPostPolicyDefaultRetention(obj ObjectLayer, instanceType, plainBucket s
 		now := UTCNow()
 		region := globalSite.Region()
 		var form map[string]string
+		policyDoc := buildGenericPolicy(now, cred.AccessKey, region, bucket, prefix, false)
 		if list != "" {
 			form = map[string]string{"x-minio-fanout-list": list}
+			policyDoc = fanOutPolicyDoc(policyDoc, prefix)
 		}
-		policyDoc := buildGenericPolicy(now, cred.AccessKey, region, bucket, prefix, false)
 		req, err := newPostRequestV4Generic("", bucket, prefix, []byte("hello"),
 			cred.AccessKey, cred.SecretKey, region, now, policyDoc, form, false, false, false)
 		if err != nil {

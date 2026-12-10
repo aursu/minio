@@ -836,6 +836,10 @@ func (api objectAPIHandlers) headObjectHandler(ctx context.Context, objectAPI Ob
 			}
 			if proxy.Err != nil {
 				globalReplicationStats.Load().incProxy(bucket, headObjectAPI, true)
+				if !mayLearnObjectAbsence(ctx, r, policy.GetObjectAction) {
+					writeErrorResponseHeadersOnly(w, errorCodes.ToAPIErr(ErrAccessDenied))
+					return
+				}
 				writeErrorResponseHeadersOnly(w, toAPIError(ctx, proxy.Err))
 				return
 			}
@@ -2246,8 +2250,7 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 
 	vars := mux.Vars(r)
 	bucket := vars["bucket"]
-	object, err := unescapePath(vars["object"])
-	if err != nil {
+	if _, err := unescapePath(vars["object"]); err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
 	}
@@ -2375,9 +2378,6 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 		AutoEncrypt: globalAutoEncryption,
 	})
 
-	retPerms := isPutActionAllowed(ctx, getRequestAuthType(r), bucket, object, r, policy.PutObjectRetentionAction)
-	holdPerms := isPutActionAllowed(ctx, getRequestAuthType(r), bucket, object, r, policy.PutObjectLegalHoldAction)
-
 	getObjectInfo := objectAPI.GetObjectInfo
 
 	// These are static for all objects extracted.
@@ -2403,7 +2403,7 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 	// An entry is stored with the tags and the storage class of its PAX
 	// records (entry, nil without records), else with no tags and the
 	// request's class; its policy check reads those (fork note 132).
-	entryAllowed := func(object string, action policy.Action, entry http.Header) APIErrorCode {
+	entryCheck := func(object string, action policy.Action, entry http.Header) APIErrorCode {
 		entryMu.Lock()
 		defer entryMu.Unlock()
 		// A copy with its own header: the other entries read r.Header while
@@ -2416,9 +2416,18 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 		if _, ok := entry[http.CanonicalHeaderKey(xhttp.AmzStorageClass)]; ok {
 			er.Header.Set(requestStorageClassHeader, entry.Get(xhttp.AmzStorageClass))
 		}
-		errCode := isPutActionAllowed(ctx, rAuthType, bucket, object, er, action)
-		if errCode != ErrNone && entryDenied == ErrNone {
-			entryDenied = errCode
+		return isPutActionAllowed(ctx, rAuthType, bucket, object, er, action)
+	}
+	// entryAllowed is entryCheck for a permission the entry cannot be stored
+	// without: the first refusal becomes the handler's answer.
+	entryAllowed := func(object string, action policy.Action, entry http.Header) APIErrorCode {
+		errCode := entryCheck(object, action, entry)
+		if errCode != ErrNone {
+			entryMu.Lock()
+			if entryDenied == ErrNone {
+				entryDenied = errCode
+			}
+			entryMu.Unlock()
 		}
 		return errCode
 	}
@@ -2517,6 +2526,10 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 		}
 		opts.IndexCB = idxCb
 
+		// Retention and legal hold rights for this entry's key, not the
+		// archive's (fork note 134).
+		retPerms := entryCheck(object, policy.PutObjectRetentionAction, entry)
+		holdPerms := entryCheck(object, policy.PutObjectLegalHoldAction, entry)
 		retentionMode, retentionDate, legalHold, s3err := checkPutObjectLockAllowed(ctx, r, bucket, object, getObjectInfo, retPerms, holdPerms)
 		if s3err == ErrNone && retentionMode.Valid() {
 			metadata[strings.ToLower(xhttp.AmzObjectLockMode)] = string(retentionMode)
@@ -3242,12 +3255,20 @@ func (api objectAPIHandlers) GetObjectTaggingHandler(w http.ResponseWriter, r *h
 				tags, gerr := proxyGetTaggingToRepTarget(ctx, bucket, object, opts, proxytgts)
 				if gerr.Err != nil || tags == nil {
 					globalReplicationStats.Load().incProxy(bucket, getObjectTaggingAPI, true)
+					if !mayLearnObjectAbsence(ctx, r, policy.GetObjectTaggingAction) {
+						writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+						return
+					}
 					writeErrorResponse(ctx, w, toAPIError(ctx, gerr.Err), r.URL)
 					return
 				} // overlay tags from peer site.
 				ot = tags
 				w.Header()[xhttp.MinIOTaggingProxied] = []string{"true"} // indicate that the request was proxied.
 			} else {
+				if !mayLearnObjectAbsence(ctx, r, policy.GetObjectTaggingAction) {
+					writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+					return
+				}
 				writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 				return
 			}
@@ -3423,6 +3444,13 @@ func (api objectAPIHandlers) DeleteObjectTaggingHandler(w http.ResponseWriter, r
 		return
 	}
 
+	// The signature first; the permission once the object's tags are
+	// known, here or on the replication target (fork note 134).
+	if s3Error := authenticateRequest(ctx, r, policy.DeleteObjectTaggingAction); s3Error != ErrNone {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+		return
+	}
+
 	opts, err := getOpts(ctx, r, bucket, object)
 	if err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
@@ -3437,6 +3465,21 @@ func (api objectAPIHandlers) DeleteObjectTaggingHandler(w http.ResponseWriter, r
 		if isErrObjectNotFound(err) || isErrVersionNotFound(err) {
 			proxytgts := getProxyTargets(ctx, bucket, object, opts)
 			if !proxytgts.Empty() {
+				// The caller's permission, with the target's tags.
+				tags, gerr := proxyGetTaggingToRepTarget(ctx, bucket, object, opts, proxytgts)
+				if gerr.Err != nil || tags == nil {
+					if !mayLearnObjectAbsence(ctx, r, policy.DeleteObjectTaggingAction) {
+						writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+						return
+					}
+					writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+					return
+				}
+				setStoredObjectTags(r, tags.String())
+				if s3Error := authorizeRequest(ctx, r, policy.DeleteObjectTaggingAction); s3Error != ErrNone {
+					writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+					return
+				}
 				globalReplicationStats.Load().incProxy(bucket, removeObjectTaggingAPI, false)
 				// proxy to replication target if active-active replication is in place.
 				perr := proxyTaggingToRepTarget(ctx, bucket, object, nil, opts, proxytgts)
@@ -3461,6 +3504,10 @@ func (api objectAPIHandlers) DeleteObjectTaggingHandler(w http.ResponseWriter, r
 				return
 			}
 		}
+		if (isErrObjectNotFound(err) || isErrVersionNotFound(err)) && !mayLearnObjectAbsence(ctx, r, policy.DeleteObjectTaggingAction) {
+			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+			return
+		}
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
 	}
@@ -3468,7 +3515,7 @@ func (api objectAPIHandlers) DeleteObjectTaggingHandler(w http.ResponseWriter, r
 	setStoredObjectTags(r, oi.UserTags)
 
 	// Allow deleteObjectTagging if policy action is set
-	if s3Error := checkRequestAuthType(ctx, r, policy.DeleteObjectTaggingAction, bucket, object); s3Error != ErrNone {
+	if s3Error := authorizeRequest(ctx, r, policy.DeleteObjectTaggingAction); s3Error != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
 	}

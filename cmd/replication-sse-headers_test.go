@@ -209,7 +209,7 @@ func testAPIPutObjectSSEReplicationHeaders(obj ObjectLayer, instanceType, bucket
 		wantMapped bool
 	}{
 		{"regular-user", regular, sseReplTestHeaders(), http.StatusOK, false},
-		{"regular-user-source-flag", regular, sseReplTestMerge(sseReplTestHeaders(), sseReplSourceFlag), http.StatusOK, false},
+		{"regular-user-source-flag", regular, sseReplTestMerge(sseReplTestHeaders(), sseReplSourceFlag), http.StatusForbidden, false},
 		{"regular-user-replica", regular, sseReplTestMerge(sseReplTestHeaders(), sseReplSourceFlag, sseReplReplica), http.StatusForbidden, false},
 		{"replicator-without-source-flag", replicator, sseReplTestMerge(sseReplTestHeaders(), sseReplReplica), http.StatusOK, false},
 		{"replicator", replicator, sseReplTestMerge(sseReplTestHeaders(), sseReplSourceFlag, sseReplReplica), http.StatusOK, true},
@@ -274,8 +274,15 @@ func testAPIMultipartSSEReplicationHeaders(obj ObjectLayer, instanceType, bucket
 		wantMapped bool
 	}{
 		{"regular-user", regular, sseReplTestHeaders(), false},
-		{"regular-user-source-flag", regular, sseReplTestMerge(sseReplTestHeaders(), sseReplSourceFlag), false},
 		{"replicator", replicator, sseReplTestMerge(sseReplTestHeaders(), sseReplSourceFlag, sseReplReplica), true},
+	}
+	// The replication marker from a caller without a replication
+	// permission is refused (fork note 134).
+	if rec := sseReplTestDo(t, router, http.MethodPost, getNewMultipartURL("", bucket, "mp-init-flag"), nil, regular, sseReplTestMerge(sseReplTestHeaders(), sseReplSourceFlag)); rec.Code != http.StatusForbidden {
+		t.Errorf("%s: initiate with the source flag as a regular user: HTTP %d, want 403", instanceType, rec.Code)
+	}
+	if rec := sseReplTestDo(t, router, http.MethodPost, getNewMultipartURL("", bucket, "mp-init-replica"), nil, regular, sseReplReplica); rec.Code != http.StatusForbidden {
+		t.Errorf("%s: initiate with replica status as a regular user: HTTP %d, want 403", instanceType, rec.Code)
 	}
 	for _, tc := range initCases {
 		t.Run(instanceType+"/init/"+tc.name, func(t *testing.T) {
@@ -300,7 +307,6 @@ func testAPIMultipartSSEReplicationHeaders(obj ObjectLayer, instanceType, bucket
 		headers  map[string]string
 		wantSize string
 	}{
-		{"regular-user-source-flag", regular, sseReplTestMerge(sseReplTestHeaders(), sseReplSourceFlag), ""},
 		{"replicator", replicator, sseReplTestMerge(sseReplTestHeaders(), sseReplSourceFlag), "4242"},
 	}
 	for _, tc := range completeCases {
@@ -357,6 +363,13 @@ func testAPICopyObjectSSEReplicationHeaders(obj ObjectLayer, instanceType, bucke
 			}
 			object := "copy-" + name
 			rec := sseReplTestDo(t, router, http.MethodPut, getCopyObjectURL("", bucket, object), nil, regular, headers)
+			if name == "regular-user-source-flag" {
+				// Refused: no replication permission (fork note 134).
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("HTTP %d, want 403: %s", rec.Code, rec.Body.String())
+				}
+				return
+			}
 			if rec.Code != http.StatusOK {
 				t.Fatalf("HTTP %d: %s", rec.Code, rec.Body.String())
 			}

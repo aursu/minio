@@ -266,6 +266,18 @@ func checkPolicyCond(op string, input1, input2 string) bool {
 // that have an x-ignore- prefix) must appear in the list of conditions."
 // https://docs.aws.amazon.com/AmazonS3/latest/API/sigv4-HTTPPOSTConstructPolicy.html
 // keyInPolicyExceptions - list of keys that, when present in the form, can be missing in the conditions of the policy.
+// checkPostPolicyKey checks key against the policy's $key conditions: a
+// fan-out entry's key must meet what the signer allowed for the form's key
+// (fork note 134).
+func checkPostPolicyKey(postPolicyForm PostPolicyForm, key string) error {
+	for _, policy := range postPolicyForm.Conditions.Policies {
+		if policy.Key == "$key" && !checkPolicyCond(policy.Operator, key, policy.Value) {
+			return fmt.Errorf("Invalid according to Policy: Policy Condition failed: [%s, %s, %s]", policy.Operator, policy.Key, policy.Value)
+		}
+	}
+	return nil
+}
+
 var keyInPolicyExceptions = map[string]bool{
 	xhttp.AmzSignature: true,
 	"File":             true,
@@ -323,12 +335,11 @@ func checkPostPolicy(formValues http.Header, postPolicyForm PostPolicyForm) erro
 			if !checkPolicyCond(op, formValues.Get(formCanonicalName), policy.Value) {
 				return fmt.Errorf("Invalid according to Policy: Policy Condition failed")
 			}
-		} else if strings.HasPrefix(policy.Key, "$x-amz-meta-") || strings.HasPrefix(policy.Key, "$x-amz-") {
-			// This covers all conditions X-Amz-Meta-* and X-Amz-*
-			// Check if policy condition is satisfied
-			if !checkPolicyCond(op, formValues.Get(formCanonicalName), policy.Value) {
-				return fmt.Errorf("Invalid according to Policy: Policy Condition failed: [%s, %s, %s]", op, policy.Key, policy.Value)
-			}
+		} else if !checkPolicyCond(op, formValues.Get(formCanonicalName), policy.Value) {
+			// Every other condition too, not only x-amz-*: x-minio-meta-*,
+			// content-language and the fan-out list are stored or acted on
+			// as well (fork note 134).
+			return fmt.Errorf("Invalid according to Policy: Policy Condition failed: [%s, %s, %s]", op, policy.Key, policy.Value)
 		}
 		delete(mustFindInPolicy, formCanonicalName)
 	}

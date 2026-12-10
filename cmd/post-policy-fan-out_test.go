@@ -18,6 +18,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -136,13 +137,22 @@ func TestParseFanOutList(t *testing.T) {
 	}
 }
 
+// fanOutPolicyDoc turns a policy built by buildGenericPolicy for prefix into
+// one that allows a fan-out list to any key: a form carries a list only if
+// its signed policy names it, and every entry's key must meet the policy's
+// $key condition (fork note 134).
+func fanOutPolicyDoc(policyDoc []byte, prefix string) []byte {
+	policyDoc = bytes.Replace(policyDoc, []byte(fmt.Sprintf(`["eq", "$key", "%s/upload.txt"]`, prefix)), []byte(`["starts-with", "$key", ""]`), 1)
+	return bytes.Replace(policyDoc, []byte(`"conditions":[`), []byte(`"conditions":[["starts-with", "$x-minio-fanout-list", ""], `), 1)
+}
+
 // fanOutTestPost sends a PostPolicy fan-out request signed by cred whose
 // x-minio-fanout-list is list; the form's own key is prefix/upload.txt.
 func fanOutTestPost(t *testing.T, router http.Handler, bucket, prefix string, cred auth.Credentials, list string) *httptest.ResponseRecorder {
 	t.Helper()
 	now := UTCNow()
 	region := globalSite.Region()
-	policyDoc := buildGenericPolicy(now, cred.AccessKey, region, bucket, prefix, false)
+	policyDoc := fanOutPolicyDoc(buildGenericPolicy(now, cred.AccessKey, region, bucket, prefix, false), prefix)
 	req, err := newPostRequestV4Generic("", bucket, prefix, []byte("hello"),
 		cred.AccessKey, cred.SecretKey, region, now, policyDoc,
 		map[string]string{"x-minio-fanout-list": list}, false, false, false)

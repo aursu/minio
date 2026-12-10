@@ -698,8 +698,13 @@ func setAuthMiddleware(h http.Handler) http.Handler {
 	})
 }
 
-func isPutRetentionAllowed(bucketName, objectName string, retDays int, retDate time.Time, retMode objectlock.RetMode, byPassSet bool, r *http.Request, cred auth.Credentials, owner bool) (s3Err APIErrorCode) {
-	var retSet bool
+// isPutRetentionAllowed checks a retention change. s3:PutObjectRetention is
+// always required. needBypass says that the change releases an active
+// GOVERNANCE retention (removes it, changes its mode or shortens it): then
+// the request must also carry the bypass header and the caller must hold
+// s3:BypassGovernanceRetention. The caller decides needBypass from the
+// object's stored retention, not from the new one (fork note 134).
+func isPutRetentionAllowed(bucketName, objectName string, retDays int, retDate time.Time, retMode objectlock.RetMode, needBypass bool, r *http.Request, cred auth.Credentials, owner bool) (s3Err APIErrorCode) {
 	if cred.AccessKey == "" {
 		return ErrAccessDenied
 	}
@@ -710,34 +715,25 @@ func isPutRetentionAllowed(bucketName, objectName string, retDays int, retDate t
 	if retDays > 0 {
 		conditions["object-lock-remaining-retention-days"] = []string{strconv.Itoa(retDays)}
 	}
-	if retMode == objectlock.RetGovernance && byPassSet {
-		byPassSet = globalIAMSys.IsAllowed(policy.Args{
+	allowed := func(action policy.Action) bool {
+		return globalIAMSys.IsAllowed(policy.Args{
 			AccountName:     cred.AccessKey,
 			Groups:          cred.Groups,
-			Action:          policy.BypassGovernanceRetentionAction,
+			Action:          action,
 			BucketName:      bucketName,
-			ObjectName:      objectName,
 			ConditionValues: conditions,
+			ObjectName:      objectName,
 			IsOwner:         owner,
 			Claims:          cred.Claims,
 		})
 	}
-	if globalIAMSys.IsAllowed(policy.Args{
-		AccountName:     cred.AccessKey,
-		Groups:          cred.Groups,
-		Action:          policy.PutObjectRetentionAction,
-		BucketName:      bucketName,
-		ConditionValues: conditions,
-		ObjectName:      objectName,
-		IsOwner:         owner,
-		Claims:          cred.Claims,
-	}) {
-		retSet = true
+	if !allowed(policy.PutObjectRetentionAction) {
+		return ErrAccessDenied
 	}
-	if byPassSet || retSet {
-		return ErrNone
+	if needBypass && (!objectlock.IsObjectLockGovernanceBypassSet(r.Header) || !allowed(policy.BypassGovernanceRetentionAction)) {
+		return ErrAccessDenied
 	}
-	return ErrAccessDenied
+	return ErrNone
 }
 
 // isPutActionAllowed - check if PUT operation is allowed on the resource, this

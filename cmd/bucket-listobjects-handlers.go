@@ -205,6 +205,17 @@ func (api objectAPIHandlers) listObjectsV2Handler(ctx context.Context, w http.Re
 	)
 
 	if r.Header.Get(xMinIOExtract) == "true" && strings.Contains(prefix, archivePattern) {
+		// Listing inside an archive reads the archive: s3:GetObject on it,
+		// with its stored tags, as GET inside it asks (fork note 134).
+		if zipPath, _, zerr := splitZipExtensionPath(prefix); zerr == nil {
+			loadStoredObjectTags(ctx, r, objectAPI, bucket, zipPath, ObjectOptions{})
+			s3Error := checkRequestAuthType(ctx, r, policy.GetObjectAction, bucket, zipPath)
+			r.Header.Del(storedObjectTagsHeader)
+			if s3Error != ErrNone {
+				writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+				return
+			}
+		}
 		// Initiate a list objects operation inside a zip file based in the input params
 		listObjectsV2Info, err = listObjectsV2InArchive(ctx, objectAPI, bucket, prefix, token, delimiter, maxKeys, startAfter, r.Header)
 	} else {
