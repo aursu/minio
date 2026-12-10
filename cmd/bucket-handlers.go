@@ -1292,8 +1292,10 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 	// The bucket's default retention (Object Lock) applies to every object
 	// a POST writes, as checkPutObjectLockAllowed applies it to a PUT, and
 	// as for a PUT without retention headers no s3:PutObjectRetention is
-	// needed for it. A retention requested by the client is not taken: a
-	// POST never accepted one.
+	// needed for it. A retention or legal hold requested in the form is not
+	// taken: a POST never accepted one. Such a field is refused (403) when
+	// the policy does not name it, as any form field is, and ignored when
+	// it does.
 	retentionMeta, s3Err := postPolicyDefaultRetention(ctx, bucket)
 	if s3Err != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
