@@ -82,6 +82,9 @@ func (api objectAPIHandlers) getObjectInArchiveFileHandler(ctx context.Context, 
 
 	getObjectInfo := objectAPI.GetObjectInfo
 
+	// The archive's stored tags (fork note 132).
+	loadStoredObjectTags(ctx, r, objectAPI, bucket, zipPath, opts)
+
 	// Check for auth type to return S3 compatible error.
 	// type to return the correct error (NoSuchKey vs AccessDenied)
 	if s3Error := checkRequestAuthType(ctx, r, policy.GetObjectAction, bucket, zipPath); s3Error != ErrNone {
@@ -378,6 +381,9 @@ func (api objectAPIHandlers) headObjectInArchiveFileHandler(ctx context.Context,
 		writeErrorResponseHeadersOnly(w, toAPIError(ctx, err))
 		return
 	}
+
+	// The archive's stored tags (fork note 132).
+	loadStoredObjectTags(ctx, r, objectAPI, bucket, zipPath, opts)
 
 	if s3Error := checkRequestAuthType(ctx, r, policy.GetObjectAction, bucket, zipPath); s3Error != ErrNone {
 		if getRequestAuthType(r) == authTypeAnonymous {

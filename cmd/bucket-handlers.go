@@ -1183,6 +1183,9 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		}
 		r.Header.Set(xhttp.AmzObjectTagging, formTags.String())
 	}
+	// The other x-amz-* settings (storage class, encryption, object lock)
+	// come from the form too.
+	r = r.WithContext(context.WithValue(r.Context(), postFormFieldsKey{}, formValues))
 
 	// Once signature is validated, check if the user has
 	// explicit permissions for the user.

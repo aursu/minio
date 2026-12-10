@@ -18,9 +18,9 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -90,6 +90,11 @@ var (
 	// handlers that store them (setUploadSettings); empty: none.
 	requestTaggingHeader      = ReservedMetadataPrefix + "Request-Tagging"
 	requestStorageClassHeader = ReservedMetadataPrefix + "Request-Storage-Class"
+	// The version a check is about, when it is not the request's own
+	// versionId: a copy's source.
+	requestVersionIDHeader = ReservedMetadataPrefix + "Request-Version-Id"
+	// The legal hold status from a PutObjectLegalHold body.
+	requestLegalHoldHeader = ReservedMetadataPrefix + "Request-Legal-Hold"
 )
 
 // setListConditionValues sets the s3:prefix and s3:delimiter values a
@@ -103,11 +108,44 @@ func setListConditionValues(r *http.Request) {
 	r.Header.Set(listDelimiterHeader, SlashSeparator)
 }
 
+// postFormFieldsKey is the request context key under which a POST policy
+// upload passes its form fields (http.Header, canonical names): its
+// x-amz-* settings come from them, so conditions read them in place of the
+// POST's HTTP headers (fork note 132).
+type postFormFieldsKey struct{}
+
 // setStoredObjectTags makes the object's stored tags what policy conditions
 // on existing object tags see. A handler that does not call it gets no
 // existing tags, so such a condition does not hold.
 func setStoredObjectTags(r *http.Request, userTags string) {
 	r.Header.Set(storedObjectTagsHeader, userTags)
+}
+
+// loadStoredObjectTags sets the object's stored tags as condition values
+// (setStoredObjectTags) for a handler that checks before it reads the
+// object, so that a Deny on an existing tag applies there as on GET (fork
+// note 132). An object that cannot be read gives none: the handler's own
+// read reports the error after its checks, as before.
+func loadStoredObjectTags(ctx context.Context, r *http.Request, objAPI ObjectLayer, bucket, object string, opts ObjectOptions) {
+	userTags := ""
+	if oi, err := objAPI.GetObjectInfo(ctx, bucket, object, opts); err == nil {
+		userTags = oi.UserTags
+	}
+	setStoredObjectTags(r, userTags)
+}
+
+// checkCopySourceAuth checks action on a copy source with the source's
+// version and stored tags as condition values, and clears both, so that
+// the checks on the destination see neither (fork note 132).
+func checkCopySourceAuth(ctx context.Context, r *http.Request, objAPI ObjectLayer, action policy.Action, bucket, object, versionID string) APIErrorCode {
+	loadStoredObjectTags(ctx, r, objAPI, bucket, object, ObjectOptions{
+		VersionID: versionID,
+		Versioned: globalBucketVersioningSys.PrefixEnabled(bucket, object),
+	})
+	r.Header.Set(requestVersionIDHeader, versionID)
+	defer r.Header.Del(storedObjectTagsHeader)
+	defer r.Header.Del(requestVersionIDHeader)
+	return checkRequestAuthTypeWithVID(ctx, r, action, bucket, object, versionID)
 }
 
 func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[string][]string {
@@ -135,11 +173,11 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 		}
 	}
 
+	// A copy's versionId parameter names the destination's version; the
+	// source's comes in requestVersionIDHeader (checkCopySourceAuth).
 	vid := r.Form.Get(xhttp.VersionID)
-	if vid == "" {
-		if u, err := url.Parse(r.Header.Get(xhttp.AmzCopySource)); err == nil {
-			vid = u.Query().Get(xhttp.VersionID)
-		}
+	if values := r.Header.Values(requestVersionIDHeader); len(values) > 0 {
+		vid = values[0]
 	}
 
 	authType := getRequestAuthType(r)
@@ -188,8 +226,18 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 		args["LocationConstraint"] = []string{lc}
 	}
 
-	if v := r.Header.Get(signatureAgeHeader); v != "" {
-		args["signatureAge"] = []string{v}
+	age := r.Header.Get(signatureAgeHeader)
+	if age == "" && authType == authTypePresigned {
+		// The upload handlers check the policy before they verify the
+		// signature, which sets signatureAgeHeader. The date is part of
+		// what the signature covers, so a date that is not the signer's
+		// fails that verification (fork note 132).
+		if signed, err := time.Parse(iso8601Format, r.Form.Get(xhttp.AmzDate)); err == nil {
+			age = strconv.FormatInt(UTCNow().Sub(signed).Milliseconds(), 10)
+		}
+	}
+	if age != "" {
+		args["signatureAge"] = []string{age}
 	}
 
 	// Values from the request itself, each from where the server takes the
@@ -202,13 +250,22 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 	// and none of the three parameters is a key the server sets.
 	// Only the first value of a repeated header or parameter: the one the
 	// server acts on.
-	for key, values := range r.Header {
+	// A POST upload acts on its form's fields, not on the HTTP headers of
+	// the POST (postFormFieldsKey).
+	amzHeaders := r.Header
+	if form, ok := r.Context().Value(postFormFieldsKey{}).(http.Header); ok {
+		amzHeaders = form
+	}
+	for key, values := range amzHeaders {
 		if !strings.HasPrefix(key, "X-Amz-") || key == xhttp.AmzObjectTagging || len(values) == 0 {
 			continue
 		}
 		switch key {
 		case xhttp.AmzObjectLockMode, xhttp.AmzObjectLockLegalHold, xhttp.AmzObjectLockRetainUntilDate:
-			key = strings.TrimPrefix(key, "X-Amz-")
+			// Under the names the policy engine reads last, so that the
+			// values a handler takes from the body replace the header's
+			// (isPutRetentionAllowed, requestLegalHoldHeader).
+			key = strings.ToLower(strings.TrimPrefix(key, "X-Amz-"))
 		}
 		args[key] = values[:1]
 	}
@@ -228,6 +285,9 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 	// a handler that takes them from elsewhere than its X-Amz-* header
 	// (the query, the tagging directive, an archive entry) passes them in
 	// requestStorageClassHeader and requestTaggingHeader (setUploadSettings).
+	if values := r.Header.Values(requestLegalHoldHeader); len(values) > 0 {
+		args["object-lock-legal-hold"] = values[:1]
+	}
 	if values := r.Header.Values(requestStorageClassHeader); len(values) > 0 {
 		key := http.CanonicalHeaderKey(xhttp.AmzStorageClass)
 		delete(args, key)

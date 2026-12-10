@@ -136,6 +136,8 @@ func (api objectAPIHandlers) SelectObjectContentHandler(w http.ResponseWriter, r
 
 	getObjectInfo := objectAPI.GetObjectInfo
 
+	loadStoredObjectTags(ctx, r, objectAPI, bucket, object, opts)
+
 	// Check for auth type to return S3 compatible error.
 	// type to return the correct error (NoSuchKey vs AccessDenied)
 	if s3Error := checkRequestAuthType(ctx, r, policy.GetObjectAction, bucket, object); s3Error != ErrNone {
@@ -582,6 +584,8 @@ func (api objectAPIHandlers) getObjectAttributesHandler(ctx context.Context, obj
 	if !valid {
 		return
 	}
+
+	loadStoredObjectTags(ctx, r, objectAPI, bucket, object, opts)
 
 	var s3Error APIErrorCode
 	if opts.VersionID != "" {
@@ -1227,7 +1231,7 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	if s3Error := checkRequestAuthType(ctx, r, policy.GetObjectAction, srcBucket, srcObject); s3Error != ErrNone {
+	if s3Error := checkCopySourceAuth(ctx, r, objectAPI, policy.GetObjectAction, srcBucket, srcObject, vid); s3Error != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
 	}
@@ -2405,7 +2409,7 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 		// A copy: the other entries read r.Header while this one is checked.
 		er := r.Clone(r.Context())
 		er.Header.Set(requestTaggingHeader, entry.Get(xhttp.AmzObjectTagging))
-		if _, ok := entry[xhttp.AmzStorageClass]; ok {
+		if _, ok := entry[http.CanonicalHeaderKey(xhttp.AmzStorageClass)]; ok {
 			er.Header.Set(requestStorageClassHeader, entry.Get(xhttp.AmzStorageClass))
 		}
 		errCode := isPutActionAllowed(ctx, rAuthType, bucket, object, er, action)
@@ -2869,8 +2873,9 @@ func (api objectAPIHandlers) PutObjectLegalHoldHandler(w http.ResponseWriter, r 
 		return
 	}
 
-	// Check permissions to perform this legal hold operation
-	if s3Err := checkRequestAuthType(ctx, r, policy.PutObjectLegalHoldAction, bucket, object); s3Err != ErrNone {
+	// The signature here; the permission once the body is read, with the
+	// status it sets as the condition value (fork note 132).
+	if s3Err := authenticateRequest(ctx, r, policy.PutObjectLegalHoldAction); s3Err != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
 		return
 	}
@@ -2894,6 +2899,12 @@ func (api objectAPIHandlers) PutObjectLegalHoldHandler(w http.ResponseWriter, r 
 		apiErr := errorCodes.ToAPIErr(ErrMalformedXML)
 		apiErr.Description = err.Error()
 		writeErrorResponse(ctx, w, apiErr, r.URL)
+		return
+	}
+
+	r.Header.Set(requestLegalHoldHeader, string(legalHold.Status))
+	if s3Err := authorizeRequest(ctx, r, policy.PutObjectLegalHoldAction); s3Err != ErrNone {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
 		return
 	}
 
@@ -3299,19 +3310,21 @@ func (api objectAPIHandlers) PutObjectTaggingHandler(w http.ResponseWriter, r *h
 		return
 	}
 
-	// The new tags are the request's tags (s3:RequestObjectTag); conditions on
-	// existing tags see none here, as the object is not read yet.
-	r.Header.Set(xhttp.AmzObjectTagging, tags.String())
+	opts, err := getOpts(ctx, r, bucket, object)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+
+	// The new tags are the request's tags (s3:RequestObjectTag), the stored
+	// ones the existing tags (fork note 132). A server-only header: the
+	// client's X-Amz-* headers may be signed.
+	r.Header.Set(requestTaggingHeader, tags.String())
+	loadStoredObjectTags(ctx, r, objAPI, bucket, object, opts)
 
 	// Allow putObjectTagging if policy action is set
 	if s3Error := checkRequestAuthType(ctx, r, policy.PutObjectTaggingAction, bucket, object); s3Error != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
-		return
-	}
-
-	opts, err := getOpts(ctx, r, bucket, object)
-	if err != nil {
-		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
 	}
 

@@ -90,7 +90,9 @@ func (api objectAPIHandlers) listObjectVersionsHandler(w http.ResponseWriter, r 
 	}
 	var checkObjMeta metaCheckFn
 	if metadata {
-		checkObjMeta = func(name string, action policy.Action) (s3Err APIErrorCode) {
+		checkObjMeta = func(name, userTags string, action policy.Action) (s3Err APIErrorCode) {
+			setStoredObjectTags(r, userTags)
+			defer r.Header.Del(storedObjectTagsHeader)
 			return checkRequestAuthType(ctx, r, action, bucket, name)
 		}
 	}
@@ -176,7 +178,9 @@ func (api objectAPIHandlers) listObjectsV2Handler(ctx context.Context, w http.Re
 
 	var checkObjMeta metaCheckFn
 	if metadata {
-		checkObjMeta = func(name string, action policy.Action) (s3Err APIErrorCode) {
+		checkObjMeta = func(name, userTags string, action policy.Action) (s3Err APIErrorCode) {
+			setStoredObjectTags(r, userTags)
+			defer r.Header.Del(storedObjectTagsHeader)
 			return checkRequestAuthType(ctx, r, action, bucket, name)
 		}
 	}
