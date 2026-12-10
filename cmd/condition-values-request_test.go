@@ -454,6 +454,28 @@ func TestConditionValuesFromRequest(t *testing.T) {
 		rv.row(fmt.Sprintf("PROBE LB2  | AccountInfo as frank | buckets %d, err %v | BROKEN", len(info.Buckets), err), "BROKEN")
 	}
 
+	// ---- The same with an s3:prefix condition, which only the server's
+	// prefix "" meets: a prefix in the query must not replace it.
+	if err := suite.adm.AddCannedPolicy(ctx, "condreq-listprefix", []byte(`{"Version":"2012-10-17","Statement":[
+ {"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::`+b+`"],"Condition":{"StringEquals":{"s3:prefix":""}}}]}`)); err != nil {
+		c.Fatalf("policy: %v", err)
+	}
+	if err := suite.adm.SetUser(ctx, "gina", "gina-secret-key", madmin.AccountEnabled); err != nil {
+		c.Fatalf("user: %v", err)
+	}
+	if _, err := suite.adm.AttachPolicy(ctx, madmin.PolicyAssociationReq{Policies: []string{"condreq-listprefix"}, User: "gina"}); err != nil {
+		c.Fatalf("attach: %v", err)
+	}
+	for _, q := range []string{"", "prefix=zzz"} {
+		if code, body := rv.do(probeReq{method: "GET", path: "/", rawQuery: q, accessKey: "gina", secretKey: "gina-secret-key"}); code != http.StatusOK || !strings.Contains(body, "<Name>"+b+"</Name>") {
+			rv.row(fmt.Sprintf("PROBE LB3  | ListBuckets ?%s as gina (ListBucket with s3:prefix \"\") | got %d, bucket listed: %v | BROKEN", q, code, strings.Contains(body, b)), "BROKEN")
+		}
+	}
+	ginaAdm := suite.getAdminClient(c, "gina", "gina-secret-key", "")
+	if info, err := ginaAdm.AccountInfo(ctx, madmin.AccountOpts{}); err != nil || len(info.Buckets) == 0 {
+		rv.row(fmt.Sprintf("PROBE LB4  | AccountInfo as gina | buckets %d, err %v | BROKEN", len(info.Buckets), err), "BROKEN")
+	}
+
 	// ---- Q1d: copy source in the meta bucket, as root and as a user with
 	// s3:GetObject on * (readonly-like) plus a home prefix to write to.
 	if err := suite.adm.AddCannedPolicy(ctx, "condreq-getall", []byte(`{"Version":"2012-10-17","Statement":[

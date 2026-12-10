@@ -316,6 +316,9 @@ func TestBatchJobsRefuseReservedBuckets(t *testing.T) {
 	for _, bucket := range []string{
 		minioMetaBucket, minioReservedBucket,
 		minioMetaBucket + "/", minioMetaBucket + "/config", minioMetaBucket + "/buckets",
+		// Neither starts with the meta bucket's name nor equals a reserved
+		// one: only the bucket name check refuses them.
+		"./" + minioMetaBucket, minioReservedBucket + "/",
 	} {
 		replicate := &BatchJobReplicateV1{
 			APIVersion: batchReplJobAPIVersion,
