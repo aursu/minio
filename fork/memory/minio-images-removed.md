@@ -57,11 +57,13 @@ SUBNET), digest `sha256:8391b563…`. aursu.3 `RELEASE.2026-12-01T08-16-46Z.aurs
 `RELEASE.2026-12-01T13-56-00Z.aursu.4` (`mc update` from the fork, signed
 binaries), digest `sha256:5af95936…`. aursu.5
 `RELEASE.2026-12-05T17-47-52Z.aursu.5` (madmin-go and msgp forks, the
-`--json` metrics panic fixed), digest `sha256:5450d29a…`. Current:
+`--json` metrics panic fixed), digest `sha256:5450d29a…`. aursu.6
 `RELEASE.2026-12-09T11-44-12Z.aursu.6` (one-line `mc --version`, `support
 inspect` without `SHELL`, madmin-go and msgp as the server's), digest
-`sha256:6ae4a2f1…`. Use them where a
+`sha256:6ae4a2f1…`. Current: `RELEASE.2026-12-10T01-45-37Z.aursu.7` (the
+version flags take no command; `-vv`, `-vvv`, `--copyright` need no
+writable home), digest `sha256:fc76f42c…`. Use them where a
 released `mc` image is needed; `buildscripts/install-mc.sh` pins the same
-release (notes 69, 72, 75, 81, 101, 124). The server binary links mc's code from the same commit (note 75).
+release (notes 69, 72, 75, 81, 101, 124, 130). The server binary links mc's code from the same commit (note 75).
 
 Related: [[aistor-not-usable]], [[console-source-go-proxy]].
