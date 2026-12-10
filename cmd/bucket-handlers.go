@@ -358,11 +358,7 @@ func (api objectAPIHandlers) ListBucketsHandler(w http.ResponseWriter, r *http.R
 	}
 
 	if s3Error == ErrAccessDenied {
-		// Set prefix value for "s3:prefix" policy conditionals.
-		r.Header.Set("prefix", "")
-
-		// Set delimiter value for "s3:delimiter" policy conditionals.
-		r.Header.Set("delimiter", SlashSeparator)
+		setListConditionValues(r)
 
 		n := 0
 		// Use the following trick to filter in place

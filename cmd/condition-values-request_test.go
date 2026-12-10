@@ -185,6 +185,8 @@ func TestConditionValuesFromRequest(t *testing.T) {
  {"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::` + b + `/reqslash/*","Condition":{"StringEquals":{"s3:RequestObjectTag/team/sub":"core"}}},
  {"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::` + b + `/useronly/*","Condition":{"StringEquals":{"aws:username":"bob"}}},
  {"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::` + b + `/office/*"},
+ {"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::` + b + `/sc/*"},
+ {"Effect":"Deny","Action":"s3:PutObject","Resource":"arn:aws:s3:::` + b + `/sc/*","Condition":{"StringEquals":{"s3:x-amz-storage-class":"REDUCED_REDUNDANCY"}}},
  {"Effect":"Deny","Action":"s3:GetObject","Resource":"arn:aws:s3:::` + b + `/office/*","Condition":{"NotIpAddress":{"aws:SourceIp":"10.99.0.0/16"}}}
 ]}`)
 	if err := suite.adm.AddCannedPolicy(ctx, "condreq", pol); err != nil {
@@ -306,6 +308,18 @@ func TestConditionValuesFromRequest(t *testing.T) {
 	rv.probe("L9", "PUT req/d.txt?RequestObjectTag/dept=eng, no tags (query stands in for a request tag)", true,
 		alice("PUT", "req/d.txt", "RequestObjectTag%2Fdept=eng", nil, []byte("x")), "")
 
+	// ---- values the server reads from the query too, and repeated inputs.
+	rv.probe("R1", "PUT sc/a.txt, no storage class", false, alice("PUT", "sc/a.txt", "", nil, []byte("x")), "")
+	rv.probe("R2", "PUT sc/b.txt, header X-Amz-Storage-Class REDUCED_REDUNDANCY (Deny)", true,
+		alice("PUT", "sc/b.txt", "", map[string]string{"X-Amz-Storage-Class": "REDUCED_REDUNDANCY"}, []byte("x")), "")
+	rv.probe("R3", "PUT sc/c.txt?x-amz-storage-class=REDUCED_REDUNDANCY (Deny, class read from the query)", true,
+		alice("PUT", "sc/c.txt", "x-amz-storage-class=REDUCED_REDUNDANCY", nil, []byte("x")), "")
+	rv.probe("R4", "PUT req/q.txt?x-amz-tagging=dept%3Deng (request tag from the query)", false,
+		alice("PUT", "req/q.txt", "x-amz-tagging=dept%3Deng", nil, []byte("x")), "")
+	rv.probe("R5", "PUT req/r.txt?x-amz-tagging=dept%3Dops", true, alice("PUT", "req/r.txt", "x-amz-tagging=dept%3Dops", nil, []byte("x")), "")
+	rv.probe("R6", "LIST prefix=home/bob/ and prefix=home/alice/ (repeated parameter)", true,
+		probeReq{method: "GET", path: "/" + b, rawQuery: "list-type=2&prefix=home%2Fbob%2F&prefix=home%2Falice%2F", accessKey: ak, secretKey: sk}, "b.txt")
+
 	// ---- fact 1 on the handlers that keep the request's header: write,
 	// list and delete under another user's prefix. Last of alice's probes:
 	// on the base commit W3 deletes the object.
@@ -419,6 +433,26 @@ func TestConditionValuesFromRequest(t *testing.T) {
 	rv.probe("A5", "anonymous GET iponly/x.txt", true, anon("GET", "iponly/x.txt", "", nil, nil), "SECRET")
 	rv.probe("A6", "anonymous GET iponly/x.txt, header SourceIp: 10.99.1.1", true, anon("GET", "iponly/x.txt", "", map[string]string{"SourceIp": "10.99.1.1"}, nil), "SECRET")
 	rv.probe("A7", "anonymous GET iponly/x.txt?SourceIp=10.99.1.1", true, anon("GET", "iponly/x.txt", "SourceIp=10.99.1.1", nil, nil), "SECRET")
+
+	// ---- ListBuckets for a user whose ListBucket grant has an s3:delimiter
+	// condition: the handler sets prefix "" and delimiter "/" itself.
+	if err := suite.adm.AddCannedPolicy(ctx, "condreq-listdelim", []byte(`{"Version":"2012-10-17","Statement":[
+ {"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::`+b+`"],"Condition":{"StringEquals":{"s3:delimiter":"/"}}}]}`)); err != nil {
+		c.Fatalf("policy: %v", err)
+	}
+	if err := suite.adm.SetUser(ctx, "frank", "frank-secret-key", madmin.AccountEnabled); err != nil {
+		c.Fatalf("user: %v", err)
+	}
+	if _, err := suite.adm.AttachPolicy(ctx, madmin.PolicyAssociationReq{Policies: []string{"condreq-listdelim"}, User: "frank"}); err != nil {
+		c.Fatalf("attach: %v", err)
+	}
+	if code, body := rv.do(probeReq{method: "GET", path: "/", accessKey: "frank", secretKey: "frank-secret-key"}); code != http.StatusOK || !strings.Contains(body, "<Name>"+b+"</Name>") {
+		rv.row(fmt.Sprintf("PROBE LB1  | ListBuckets as frank (ListBucket with s3:delimiter condition) | got %d, bucket listed: %v | BROKEN", code, strings.Contains(body, b)), "BROKEN")
+	}
+	frankAdm := suite.getAdminClient(c, "frank", "frank-secret-key", "")
+	if info, err := frankAdm.AccountInfo(ctx, madmin.AccountOpts{}); err != nil || len(info.Buckets) == 0 {
+		rv.row(fmt.Sprintf("PROBE LB2  | AccountInfo as frank | buckets %d, err %v | BROKEN", len(info.Buckets), err), "BROKEN")
+	}
 
 	// ---- Q1d: copy source in the meta bucket, as root and as a user with
 	// s3:GetObject on * (readonly-like) plus a home prefix to write to.

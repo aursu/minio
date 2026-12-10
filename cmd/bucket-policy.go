@@ -83,7 +83,32 @@ var (
 	storedObjectTagsHeader = ReservedMetadataPrefix + "Stored-Object-Tagging"
 	// The age of a presigned request's signature.
 	signatureAgeHeader = ReservedMetadataPrefix + "Signature-Age"
+	// The prefix and delimiter of a whole-bucket listing check.
+	listPrefixHeader    = ReservedMetadataPrefix + "List-Prefix"
+	listDelimiterHeader = ReservedMetadataPrefix + "List-Delimiter"
 )
+
+// formValueCanonical returns the first value of the query parameter whose
+// name is key in header spelling, as extractMetadataFromReq reads it.
+func formValueCanonical(r *http.Request, key string) string {
+	for name, values := range r.Form {
+		if http.CanonicalHeaderKey(name) == key && len(values) > 0 {
+			return values[0]
+		}
+	}
+	return ""
+}
+
+// setListConditionValues sets the s3:prefix and s3:delimiter values a
+// handler checks s3:ListBucket with for a whole bucket: an empty prefix
+// and "/". They travel in server-only headers: condition values take the
+// prefix and delimiter from the query otherwise, and r.Form is rebuilt
+// from the URL on every authorization (getRequestAuthType), so it cannot
+// carry them (fork note 132).
+func setListConditionValues(r *http.Request) {
+	r.Header.Set(listPrefixHeader, "")
+	r.Header.Set(listDelimiterHeader, SlashSeparator)
+}
 
 // setStoredObjectTags makes the object's stored tags what policy conditions
 // on existing object tags see. A handler that does not call it gets no
@@ -182,19 +207,36 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 	// to a value the server sets (SourceIp, username, groups, claims, tags)
 	// or one taken from the other source (fork note 132). No x-amz-* name
 	// and none of the three parameters is a key the server sets.
+	// Only the first value of a repeated header or parameter: the one the
+	// server acts on.
 	for key, values := range r.Header {
-		if !strings.HasPrefix(key, "X-Amz-") || key == xhttp.AmzObjectTagging {
+		if !strings.HasPrefix(key, "X-Amz-") || key == xhttp.AmzObjectTagging || len(values) == 0 {
 			continue
 		}
 		switch key {
 		case xhttp.AmzObjectLockMode, xhttp.AmzObjectLockLegalHold, xhttp.AmzObjectLockRetainUntilDate:
 			key = strings.TrimPrefix(key, "X-Amz-")
 		}
-		args[key] = values
+		args[key] = values[:1]
 	}
 	for _, key := range []string{"prefix", "delimiter", "max-keys"} {
-		if values, ok := r.Form[key]; ok {
-			args[key] = values
+		if value, ok := r.Form[key]; ok && len(value) > 0 {
+			args[key] = value[:1]
+		}
+	}
+	// The prefix and delimiter a handler checks a whole bucket with
+	// (setListConditionValues) replace the query's.
+	for key, header := range map[string]string{"prefix": listPrefixHeader, "delimiter": listDelimiterHeader} {
+		if values := r.Header.Values(header); len(values) > 0 {
+			args[key] = values[:1]
+		}
+	}
+	// The storage class and the tags are also read from the query, the
+	// header taking precedence (extractMetadataFromReq).
+	storageClass := http.CanonicalHeaderKey(xhttp.AmzStorageClass)
+	if _, ok := args[storageClass]; !ok {
+		if value := formValueCanonical(r, storageClass); value != "" {
+			args[storageClass] = []string{value}
 		}
 	}
 
@@ -203,7 +245,11 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 	// storedObjectTagsHeader (setStoredObjectTags). A tag key is any
 	// string: it is concatenated, not path-joined, so that it stays inside
 	// its prefix.
-	if userTags := r.Header.Get(xhttp.AmzObjectTagging); userTags != "" {
+	userTags := r.Header.Get(xhttp.AmzObjectTagging)
+	if userTags == "" {
+		userTags = formValueCanonical(r, xhttp.AmzObjectTagging)
+	}
+	if userTags != "" {
 		if tag, _ := tags.ParseObjectTags(userTags); tag != nil {
 			tagMap := tag.ToMap()
 			keys := make([]string, 0, len(tagMap))

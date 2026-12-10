@@ -457,9 +457,9 @@ func (r *BatchJobKeyRotateV1) Validate(ctx context.Context, job BatchJobRequest,
 		return errInvalidArgument
 	}
 
-	if r.Bucket == "" || isMinioMetaBucket(r.Bucket) || isMinioReservedBucket(r.Bucket) {
-		// The meta and reserved buckets are not buckets of the S3 API (fork
-		// note 132).
+	if isReservedOrInvalidBucket(r.Bucket, false) {
+		// Not a bucket of the S3 API, see BatchJobReplicateV1.Validate
+		// (fork note 132).
 		return errInvalidArgument
 	}
 

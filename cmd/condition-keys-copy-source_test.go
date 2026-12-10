@@ -114,6 +114,15 @@ func TestConditionValuesServerKeys(t *testing.T) {
 			t.Errorf("args[%q] = %q, want %q", key, got, want)
 		}
 	}
+
+	// A repeated header gives only its first value, the one the server acts
+	// on.
+	r2 := httptest.NewRequest(http.MethodPut, "/bucket/object", nil)
+	r2.Header.Add("X-Amz-Storage-Class", "STANDARD")
+	r2.Header.Add("X-Amz-Storage-Class", "REDUCED_REDUNDANCY")
+	if got := getConditionValues(r2, "", auth.Credentials{AccessKey: "alice"})["X-Amz-Storage-Class"]; !reflect.DeepEqual(got, []string{"STANDARD"}) {
+		t.Errorf("repeated header: %q, want [STANDARD]", got)
+	}
 }
 
 // TestSetStoredObjectTags: the stored tags travel in a header a client
@@ -128,9 +137,10 @@ func TestSetStoredObjectTags(t *testing.T) {
 	if got := r.Header.Get(xhttp.AmzObjectTagging); got != "owner=client" {
 		t.Errorf("X-Amz-Tagging %q, want it unchanged", got)
 	}
-	if !containsReservedMetadata(http.Header{storedObjectTagsHeader: {"x"}}) ||
-		!containsReservedMetadata(http.Header{signatureAgeHeader: {"1"}}) {
-		t.Error("a client could send the server-only headers")
+	for _, header := range []string{storedObjectTagsHeader, signatureAgeHeader, listPrefixHeader, listDelimiterHeader} {
+		if !containsReservedMetadata(http.Header{http.CanonicalHeaderKey(header): {"x"}}) {
+			t.Errorf("a client could send the server-only header %s", header)
+		}
 	}
 }
 
@@ -303,7 +313,10 @@ func testConditionKeysThroughHandlers(obj ObjectLayer, instanceType, bucketName 
 func TestBatchJobsRefuseReservedBuckets(t *testing.T) {
 	ctx := context.Background()
 	creds := BatchJobReplicateCredentials{AccessKey: "access", SecretKey: "secret-key"}
-	for _, bucket := range []string{minioMetaBucket, minioReservedBucket} {
+	for _, bucket := range []string{
+		minioMetaBucket, minioReservedBucket,
+		minioMetaBucket + "/", minioMetaBucket + "/config", minioMetaBucket + "/buckets",
+	} {
 		replicate := &BatchJobReplicateV1{
 			APIVersion: batchReplJobAPIVersion,
 			Source:     BatchJobReplicateSource{Bucket: bucket},

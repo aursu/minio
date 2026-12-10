@@ -9,11 +9,19 @@ Date: 2026-12-10.
    where the server takes the value it acts on:
    - `X-Amz-*` headers, the object-lock ones under their trimmed names as
      before;
-   - the query parameters `prefix`, `delimiter` and `max-keys`.
+   - the query parameters `prefix`, `delimiter` and `max-keys`;
+   - the storage class and the tags from the query as well, the header
+     taking precedence, as `extractMetadataFromReq` reads them.
 
-   Other headers and query parameters are no longer condition values. The
-   policy engine looks a key up in its header spelling first, so such a
-   header or parameter could add to or replace a value the server sets.
+   Only the first value of a repeated header or parameter counts: that is
+   the one the server acts on. Other headers and query parameters are no
+   longer condition values. The policy engine looks a key up in its header
+   spelling first, so such a header or parameter could add to or replace a
+   value the server sets.
+   - ListBuckets, AccountInfo and the speedtest access check set the prefix
+     and delimiter they check a whole bucket with in server-only headers
+     (`setListConditionValues`). `r.Form` is rebuilt from the URL on every
+     authorization, so it cannot carry them.
 2. **Tag keys.** Request tags (`RequestObjectTag/<key>`,
    `RequestObjectTagKeys`) come from `X-Amz-Tagging`. Existing tags
    (`ExistingObjectTag/<key>`) come only from the object's stored tags,
@@ -33,8 +41,10 @@ Date: 2026-12-10.
 5. **Copy source.** CopyObject and UploadPartCopy refuse the meta bucket
    (`.minio.sys`) and the reserved bucket (`minio`) as a source with
    `AllAccessDisabled`, as a request naming them in its URL is refused.
-6. **Batch jobs.** Replicate (local side), expire and key rotation refuse
-   the meta and reserved buckets.
+6. **Batch jobs.** Replicate (local side), expire and key rotation refuse a
+   reserved or invalid bucket name (`isReservedOrInvalidBucket`). This
+   covers `.minio.sys/config`, which the object layer would take as inside
+   the meta bucket.
 
 ## Tests
 
@@ -51,7 +61,7 @@ Date: 2026-12-10.
   the policy.
 - `cmd/test-utils_test.go`: the test router can register
   DeleteObjectTagging.
-- Mutation check, 16 mutations, one part of the change undone in each,
+- Mutation check, 22 mutations, one part of the change undone in each,
   all killed.
 
 The full analysis follows with the release.
