@@ -1288,7 +1288,7 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		checkValues := formValues
 		if strings.TrimSpace(fanOutList) != "" {
 			checkValues = formValues.Clone()
-			checkValues.Set(http.CanonicalHeaderKey(postPolicyFanOutList), fanOutList)
+			checkValues.Set(postPolicyFanOutList, fanOutList)
 		}
 		if err = checkPostPolicy(checkValues, postPolicyForm); err != nil {
 			writeErrorResponse(ctx, w, errorCodes.ToAPIErrWithErr(ErrAccessDenied, err), r.URL)

@@ -211,7 +211,7 @@ func TestS3PermissionChecks(t *testing.T) {
 	tw.WriteHeader(&tar.Header{Name: "locked.txt", Mode: 0o644, Size: 4, ModTime: time.Now(), Typeflag: tar.TypeReg})
 	tw.Write([]byte("data"))
 	tw.Close()
-	code, got = send("tara", "PUT", "/"+lb+"/in/x.tar", "", map[string]string{
+	code, _ = send("tara", "PUT", "/"+lb+"/in/x.tar", "", map[string]string{
 		"X-Amz-Meta-Snowball-Auto-Extract": "true", "X-Amz-Meta-Minio-Snowball-Prefix": "out",
 		"X-Amz-Object-Lock-Mode": "COMPLIANCE", "X-Amz-Object-Lock-Retain-Until-Date": until(48 * time.Hour),
 	}, tbuf.Bytes(), true)
