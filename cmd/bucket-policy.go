@@ -86,18 +86,11 @@ var (
 	// The prefix and delimiter of a whole-bucket listing check.
 	listPrefixHeader    = ReservedMetadataPrefix + "List-Prefix"
 	listDelimiterHeader = ReservedMetadataPrefix + "List-Delimiter"
+	// The tags and the storage class the request stores, set by the
+	// handlers that store them (setUploadSettings); empty: none.
+	requestTaggingHeader      = ReservedMetadataPrefix + "Request-Tagging"
+	requestStorageClassHeader = ReservedMetadataPrefix + "Request-Storage-Class"
 )
-
-// formValueCanonical returns the first value of the query parameter whose
-// name is key in header spelling, as extractMetadataFromReq reads it.
-func formValueCanonical(r *http.Request, key string) string {
-	for name, values := range r.Form {
-		if http.CanonicalHeaderKey(name) == key && len(values) > 0 {
-			return values[0]
-		}
-	}
-	return ""
-}
 
 // setListConditionValues sets the s3:prefix and s3:delimiter values a
 // handler checks s3:ListBucket with for a whole bucket: an empty prefix
@@ -231,23 +224,25 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 			args[key] = values[:1]
 		}
 	}
-	// The storage class and the tags are also read from the query, the
-	// header taking precedence (extractMetadataFromReq).
-	storageClass := http.CanonicalHeaderKey(xhttp.AmzStorageClass)
-	if _, ok := args[storageClass]; !ok {
-		if value := formValueCanonical(r, storageClass); value != "" {
-			args[storageClass] = []string{value}
+	// The storage class and the request tags are what the request stores:
+	// a handler that takes them from elsewhere than its X-Amz-* header
+	// (the query, the tagging directive, an archive entry) passes them in
+	// requestStorageClassHeader and requestTaggingHeader (setUploadSettings).
+	if values := r.Header.Values(requestStorageClassHeader); len(values) > 0 {
+		key := http.CanonicalHeaderKey(xhttp.AmzStorageClass)
+		delete(args, key)
+		if values[0] != "" {
+			args[key] = values[:1]
 		}
 	}
-
 	// Request tags are the tags the request sets; existing tags are only
 	// the object's stored tags, which a handler passes in
 	// storedObjectTagsHeader (setStoredObjectTags). A tag key is any
 	// string: it is concatenated, not path-joined, so that it stays inside
 	// its prefix.
 	userTags := r.Header.Get(xhttp.AmzObjectTagging)
-	if userTags == "" {
-		userTags = formValueCanonical(r, xhttp.AmzObjectTagging)
+	if values := r.Header.Values(requestTaggingHeader); len(values) > 0 {
+		userTags = values[0]
 	}
 	if userTags != "" {
 		if tag, _ := tags.ParseObjectTags(userTags); tag != nil {

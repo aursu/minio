@@ -1051,10 +1051,9 @@ func getCpObjMetadataFromHeader(ctx context.Context, r *http.Request, userMeta m
 	// Storage class is special, it can be replaced regardless of the
 	// metadata directive, if set should be preserved and replaced
 	// to the destination metadata.
-	sc := r.Header.Get(xhttp.AmzStorageClass)
-	if sc == "" {
-		sc = r.Form.Get(xhttp.AmzStorageClass)
-	}
+	// The class the policy check saw (setUploadSettings in
+	// CopyObjectHandler): the header's, or the query's without a header.
+	sc := r.Header.Get(requestStorageClassHeader)
 
 	// if x-amz-metadata-directive says REPLACE then
 	// we extract metadata from the input headers.
@@ -1063,6 +1062,9 @@ func getCpObjMetadataFromHeader(ctx context.Context, r *http.Request, userMeta m
 		if err != nil {
 			return nil, err
 		}
+		// A copy's tags follow the tagging directive only, which the
+		// handler applies after this (fork note 132).
+		delete(emetadata, xhttp.AmzObjectTagging)
 		if sc != "" {
 			emetadata[xhttp.AmzStorageClass] = sc
 		}
@@ -1169,6 +1171,19 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// The policy check reads what the copy stores (fork note 132): the
+	// storage class from the header or the query, the tags from the header
+	// and only with tagging directive REPLACE.
+	if s3Error := setUploadSettings(r, xhttp.AmzStorageClass); s3Error != ErrNone {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+		return
+	}
+	copyTags := ""
+	if isDirectiveReplace(r.Header.Get(xhttp.AmzTagDirective)) {
+		copyTags = r.Header.Get(xhttp.AmzObjectTagging)
+	}
+	r.Header.Set(requestTaggingHeader, copyTags)
+
 	if s3Error := checkRequestAuthType(ctx, r, policy.PutObjectAction, dstBucket, dstObject); s3Error != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
@@ -1230,7 +1245,7 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	}
 
 	// Validate storage class metadata if present
-	dstSc := r.Header.Get(xhttp.AmzStorageClass)
+	dstSc := r.Header.Get(requestStorageClassHeader)
 	if dstSc != "" && !storageclass.IsValid(dstSc) {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrInvalidStorageClass), r.URL)
 		return
@@ -1817,8 +1832,14 @@ func (api objectAPIHandlers) PutObjectHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Validate storage class metadata if present
-	if sc := r.Header.Get(xhttp.AmzStorageClass); sc != "" {
+	if s3Err := setUploadSettings(r, xhttp.AmzObjectTagging, xhttp.AmzStorageClass); s3Err != ErrNone {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
+		return
+	}
+
+	// Validate storage class metadata if present: the header's or the
+	// query's (setUploadSettings).
+	if sc := r.Header.Get(requestStorageClassHeader); sc != "" {
 		if !storageclass.IsValid(sc) {
 			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrInvalidStorageClass), r.URL)
 			return
@@ -1866,7 +1887,9 @@ func (api objectAPIHandlers) PutObjectHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	if objTags := r.Header.Get(xhttp.AmzObjectTagging); objTags != "" {
+	// The tags the policy check saw, from the header or the query
+	// (setUploadSettings).
+	if objTags := r.Header.Get(requestTaggingHeader); objTags != "" {
 		if _, err := tags.ParseObjectTags(objTags); err != nil {
 			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 			return
@@ -2373,10 +2396,19 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 		entryDenied APIErrorCode // first failed permission check
 		entryLocked APIErrorCode // first object-lock refusal
 	)
-	entryAllowed := func(object string, action policy.Action) APIErrorCode {
+	// An entry is stored with the tags and the storage class of its PAX
+	// records (entry, nil without records), else with no tags and the
+	// request's class; its policy check reads those (fork note 132).
+	entryAllowed := func(object string, action policy.Action, entry http.Header) APIErrorCode {
 		entryMu.Lock()
 		defer entryMu.Unlock()
-		errCode := isPutActionAllowed(ctx, rAuthType, bucket, object, r, action)
+		// A copy: the other entries read r.Header while this one is checked.
+		er := r.Clone(r.Context())
+		er.Header.Set(requestTaggingHeader, entry.Get(xhttp.AmzObjectTagging))
+		if _, ok := entry[xhttp.AmzStorageClass]; ok {
+			er.Header.Set(requestStorageClassHeader, entry.Get(xhttp.AmzStorageClass))
+		}
+		errCode := isPutActionAllowed(ctx, rAuthType, bucket, object, er, action)
 		if errCode != ErrNone && entryDenied == ErrNone {
 			entryDenied = errCode
 		}
@@ -2386,7 +2418,41 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 
 	putObjectTar := func(reader io.Reader, info os.FileInfo, object string) error {
 		size := info.Size()
-		if errCode := entryAllowed(object, policy.PutObjectAction); errCode != ErrNone {
+
+		// The entry's own metadata, from its PAX records.
+		var (
+			versionID = reqVersionID
+			hdrs      = r.Header
+			entry     http.Header
+			entryMeta map[string]string
+		)
+		if tarHdrs, ok := info.Sys().(*tar.Header); ok && len(tarHdrs.PAXRecords) > 0 {
+			versionID = tarHdrs.PAXRecords["minio.versionId"]
+			entry = make(http.Header)
+			for k, v := range tarHdrs.PAXRecords {
+				if k == "minio.versionId" {
+					continue
+				}
+				if after, ok0 := strings.CutPrefix(k, "minio.metadata."); ok0 {
+					entry.Set(after, v)
+				}
+			}
+			if v := entry.Get(xhttp.AmzObjectTagging); v != "" {
+				if _, err := tags.ParseObjectTags(v); err != nil {
+					return err
+				}
+			}
+			if v := entry.Get(xhttp.AmzStorageClass); v != "" && !storageclass.IsValid(v) {
+				return errors.New(errorCodes.ToAPIErr(ErrInvalidStorageClass).Code)
+			}
+			m, err := extractMetadata(ctx, textproto.MIMEHeader(entry))
+			if err != nil {
+				return err
+			}
+			hdrs, entryMeta = entry, m
+		}
+
+		if errCode := entryAllowed(object, policy.PutObjectAction, entry); errCode != ErrNone {
 			return errors.New(errorCodes.ToAPIErr(errCode).Code)
 		}
 		metadata := map[string]string{
@@ -2423,39 +2489,14 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 		pReader := NewPutObjReader(rawReader)
 
 		if r.Header.Get(xhttp.AmzBucketReplicationStatus) == replication.Replica.String() {
-			if errCode := entryAllowed(object, policy.ReplicateObjectAction); errCode != ErrNone {
+			if errCode := entryAllowed(object, policy.ReplicateObjectAction, entry); errCode != ErrNone {
 				return errors.New(errorCodes.ToAPIErr(errCode).Code)
 			}
 			metadata[ReservedMetadataPrefixLower+ReplicaStatus] = replication.Replica.String()
 			metadata[ReservedMetadataPrefixLower+ReplicaTimestamp] = UTCNow().Format(time.RFC3339Nano)
 		}
 
-		var (
-			versionID string
-			hdrs      http.Header
-		)
-
-		if tarHdrs, ok := info.Sys().(*tar.Header); ok && len(tarHdrs.PAXRecords) > 0 {
-			versionID = tarHdrs.PAXRecords["minio.versionId"]
-			hdrs = make(http.Header)
-			for k, v := range tarHdrs.PAXRecords {
-				if k == "minio.versionId" {
-					continue
-				}
-				if after, ok0 := strings.CutPrefix(k, "minio.metadata."); ok0 {
-					k = after
-					hdrs.Set(k, v)
-				}
-			}
-			m, err := extractMetadata(ctx, textproto.MIMEHeader(hdrs))
-			if err != nil {
-				return err
-			}
-			maps.Copy(metadata, m)
-		} else {
-			versionID = reqVersionID
-			hdrs = r.Header
-		}
+		maps.Copy(metadata, entryMeta)
 
 		opts, err := putOpts(ctx, bucket, object, versionID, hdrs, metadata)
 		if err != nil {

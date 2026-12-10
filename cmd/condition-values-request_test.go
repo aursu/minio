@@ -498,13 +498,29 @@ func TestConditionValuesFromRequest(t *testing.T) {
 
 	// ---- Q1d: a batch replicate job whose source bucket is the meta bucket.
 	if globalBatchJobPool == nil {
-		// As serverMain does; the test server does not start the pool.
+		// The test server does not start the pool. Not newBatchJobPool: its
+		// resume and cleanup goroutine reads globalEndpoints for as long as
+		// the test binary runs, which races with later tests resetting it.
+		// The workers stop with poolCtx, and the next test finds no pool.
 		globalBatchJobsMetrics.Lock()
 		if globalBatchJobsMetrics.metrics == nil {
 			globalBatchJobsMetrics.metrics = make(map[string]*batchJobInfo)
 		}
 		globalBatchJobsMetrics.Unlock()
-		globalBatchJobPool = newBatchJobPool(GlobalContext, newObjectLayerFn(), 10)
+		poolCtx, poolCancel := context.WithCancel(GlobalContext)
+		pool := &BatchJobPool{
+			ctx:          poolCtx,
+			objLayer:     newObjectLayerFn(),
+			jobCh:        make(chan *BatchJobRequest, 100),
+			workerKillCh: make(chan struct{}, 10),
+			jobCancelers: make(map[string]context.CancelFunc),
+		}
+		pool.ResizeWorkers(10)
+		globalBatchJobPool = pool
+		defer func() {
+			poolCancel()
+			globalBatchJobPool = nil
+		}()
 	}
 	if err := suite.client.MakeBucket(ctx, "condreq-loot", minio.MakeBucketOptions{}); err != nil {
 		c.Fatalf("make bucket: %v", err)
