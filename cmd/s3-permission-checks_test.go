@@ -169,7 +169,7 @@ func TestS3PermissionChecks(t *testing.T) {
 		oi, err := newObjectLayerFn().GetObjectInfo(ctx, b, object, ObjectOptions{})
 		return err == nil && (oi.UserDefined["X-Amz-Replication-Status"] == "REPLICA" || oi.ReplicationStatus == "REPLICA")
 	}
-	code, got = send("writer", "PUT", "/"+b+"/w/q.txt", "X-Amz-Replication-Status=REPLICA", nil, []byte("x"), false)
+	code, _ = send("writer", "PUT", "/"+b+"/w/q.txt", "X-Amz-Replication-Status=REPLICA", nil, []byte("x"), false)
 	if code/100 == 2 && replica("w/q.txt") {
 		t.Errorf("W7 PUT ?X-Amz-Replication-Status=REPLICA as writer: stored as a replica")
 	}
@@ -177,11 +177,13 @@ func TestS3PermissionChecks(t *testing.T) {
 	want("W8", "CopyObject as writer with status REPLICA", code, http.StatusForbidden, got)
 	var rbuf bytes.Buffer
 	rtw := tar.NewWriter(&rbuf)
-	rtw.WriteHeader(&tar.Header{Name: "r.txt", Mode: 0o644, Size: 4, ModTime: time.Now(), Typeflag: tar.TypeReg, Format: tar.FormatPAX,
-		PAXRecords: map[string]string{"minio.metadata.X-Amz-Replication-Status": "REPLICA"}})
+	rtw.WriteHeader(&tar.Header{
+		Name: "r.txt", Mode: 0o644, Size: 4, ModTime: time.Now(), Typeflag: tar.TypeReg, Format: tar.FormatPAX,
+		PAXRecords: map[string]string{"minio.metadata.X-Amz-Replication-Status": "REPLICA"},
+	})
 	rtw.Write([]byte("data"))
 	rtw.Close()
-	code, got = send("writer", "PUT", "/"+b+"/w/r.tar", "", map[string]string{"X-Amz-Meta-Snowball-Auto-Extract": "true", "X-Amz-Meta-Minio-Snowball-Prefix": "w"}, rbuf.Bytes(), false)
+	code, _ = send("writer", "PUT", "/"+b+"/w/r.tar", "", map[string]string{"X-Amz-Meta-Snowball-Auto-Extract": "true", "X-Amz-Meta-Minio-Snowball-Prefix": "w"}, rbuf.Bytes(), false)
 	if code/100 == 2 && replica("w/r.txt") {
 		t.Errorf("W10 extract with a PAX record X-Amz-Replication-Status=REPLICA: stored as a replica")
 	}
