@@ -906,6 +906,9 @@ func multipartReader(r *http.Request) (*multipart.Reader, error) {
 	return multipart.NewReader(r.Body, boundary), nil
 }
 
+// postPolicyFanOutList is the POST form field that carries a fan-out list.
+const postPolicyFanOutList = "x-minio-fanout-list"
+
 // PostPolicyBucketHandler - POST policy
 // ----------
 // This implementation of the POST operation handles object creation with a specified
@@ -1016,7 +1019,7 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 
 		headerLen += int64(len(name)) + int64(len(fileName))
 		if name != "file" {
-			if http.CanonicalHeaderKey(name) == http.CanonicalHeaderKey("x-minio-fanout-list") {
+			if http.CanonicalHeaderKey(name) == http.CanonicalHeaderKey(postPolicyFanOutList) {
 				// The list is read before the signature is checked: one list
 				// per request, read within the memory a form value may take.
 				if fanOutListRead {
@@ -1277,10 +1280,25 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 			return
 		}
 
-		// Make sure formValues adhere to policy restrictions.
-		if err = checkPostPolicy(formValues, postPolicyForm); err != nil {
+		// Make sure formValues adhere to policy restrictions. A fan-out
+		// list is a form field like any other: the signed policy must name
+		// it, and every entry's key must meet the policy's $key
+		// conditions, so that a form signed for one key writes no other
+		// (fork note 134).
+		checkValues := formValues
+		if strings.TrimSpace(fanOutList) != "" {
+			checkValues = formValues.Clone()
+			checkValues.Set(postPolicyFanOutList, fanOutList)
+		}
+		if err = checkPostPolicy(checkValues, postPolicyForm); err != nil {
 			writeErrorResponse(ctx, w, errorCodes.ToAPIErrWithErr(ErrAccessDenied, err), r.URL)
 			return
+		}
+		for _, e := range fanOutEntries {
+			if err = checkPostPolicyKey(postPolicyForm, e.Key); err != nil {
+				writeErrorResponse(ctx, w, errorCodes.ToAPIErrWithErr(ErrAccessDenied, err), r.URL)
+				return
+			}
 		}
 
 		// Ensure that the object size is within expected range, also the file size
@@ -1988,14 +2006,16 @@ func (api objectAPIHandlers) PutBucketTaggingHandler(w http.ResponseWriter, r *h
 		return
 	}
 
-	// Check if bucket exists.
-	if _, err := objectAPI.GetBucketInfo(ctx, bucket, BucketOptions{}); err != nil {
-		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+	// The caller first: the bucket's existence is not told to a caller
+	// without the permission (fork note 134).
+	if s3Error := checkRequestAuthType(ctx, r, policy.PutBucketTaggingAction, bucket, ""); s3Error != ErrNone {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
 	}
 
-	if s3Error := checkRequestAuthType(ctx, r, policy.PutBucketTaggingAction, bucket, ""); s3Error != ErrNone {
-		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+	// Check if bucket exists.
+	if _, err := objectAPI.GetBucketInfo(ctx, bucket, BucketOptions{}); err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
 	}
 

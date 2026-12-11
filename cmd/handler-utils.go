@@ -84,7 +84,9 @@ var supportedHeaders = []string{
 	xhttp.AmzStorageClass,
 	xhttp.AmzObjectTagging,
 	"expires",
-	xhttp.AmzBucketReplicationStatus,
+	// Not X-Amz-Replication-Status: a REPLICA status keeps an object from
+	// being replicated, so the handlers set it themselves after checking
+	// s3:ReplicateObject (fork note 134).
 	// Add more supported headers here.
 	// Replication-only headers (replicationToInternalHeaders) must not be
 	// listed here; see extractSSEReplicationMetadata.
@@ -265,6 +267,63 @@ func extractMetadataFromMime(ctx context.Context, v textproto.MIMEHeader, m map[
 		}
 	}
 	return nil
+}
+
+// isUnauthorizedReplicationRequest reports whether r carries the
+// replication request marker (X-Minio-Source-Replication-Request) while its
+// caller holds no replication permission on its bucket or object (fork note
+// 134). Handlers and object options take the marker as "a peer replicates
+// this": the write is not replicated onwards, SSE-C is not applied to a
+// part, a delete is not replicated. Such a request is refused rather than
+// stripped: the marker may be a signed header. The signature is not
+// verified here; a request that is not the named caller's fails its
+// handler's own check.
+func isUnauthorizedReplicationRequest(r *http.Request, bucket, object string) bool {
+	if _, ok := r.Header[xhttp.MinIOSourceReplicationRequest]; !ok {
+		return false
+	}
+	return !isReplicationPrincipal(r, bucket, object)
+}
+
+// isReplicationPrincipal reports whether the request's caller may replicate
+// objects, deletes or tags into bucket (object: within it).
+func isReplicationPrincipal(r *http.Request, bucket, object string) bool {
+	var (
+		cred  auth.Credentials
+		owner bool
+		s3Err APIErrorCode
+	)
+	switch getRequestAuthType(r) {
+	case authTypeSignedV2, authTypePresignedV2:
+		cred, owner, s3Err = getReqAccessKeyV2(r)
+	case authTypeStreamingSigned, authTypePresigned, authTypeSigned, authTypeStreamingSignedTrailer:
+		cred, owner, s3Err = getReqAccessKeyV4(r, globalSite.Region(), serviceS3)
+	case authTypeStreamingUnsignedTrailer:
+		if !isRequestSignatureV4(r) {
+			return false
+		}
+		cred, owner, s3Err = getReqAccessKeyV4(r, globalSite.Region(), serviceS3)
+	default:
+		return false
+	}
+	if s3Err != ErrNone || cred.AccessKey == "" {
+		return false
+	}
+	for _, action := range []policy.Action{policy.ReplicateObjectAction, policy.ReplicateDeleteAction, policy.ReplicateTagsAction} {
+		if globalIAMSys.IsAllowed(policy.Args{
+			AccountName:     cred.AccessKey,
+			Groups:          cred.Groups,
+			Action:          action,
+			BucketName:      bucket,
+			ConditionValues: getConditionValues(r, "", cred),
+			ObjectName:      object,
+			IsOwner:         owner,
+			Claims:          cred.Claims,
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // isAuthorizedReplicationRequest reports whether r is marked as server-side

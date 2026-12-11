@@ -138,6 +138,27 @@ func loadStoredObjectTags(ctx context.Context, r *http.Request, objAPI ObjectLay
 	setStoredObjectTags(r, userTags)
 }
 
+// mayLearnObjectAbsence reports whether the caller may be told that an
+// object or version does not exist, by a handler that looks it up before it
+// checks the caller's permission (fork note 134): when the caller may do
+// action on it without regard to its tags, or may list the bucket, as
+// GetObject decides. Others get AccessDenied, so that the lookup does not
+// tell them which keys exist. The request must be authenticated.
+func mayLearnObjectAbsence(ctx context.Context, r *http.Request, action policy.Action) bool {
+	setStoredObjectTags(r, "")
+	if authorizeRequest(ctx, r, action) == ErrNone {
+		return true
+	}
+	reqInfo := logger.GetReqInfo(ctx)
+	if reqInfo == nil {
+		return false
+	}
+	object := reqInfo.ObjectName
+	reqInfo.ObjectName = ""
+	defer func() { reqInfo.ObjectName = object }()
+	return authorizeRequest(ctx, r, policy.ListBucketAction) == ErrNone
+}
+
 // checkCopySourceAuth checks action on a copy source with the source's
 // version and stored tags as condition values, and clears both, so that
 // the checks on the destination see neither (fork note 132).

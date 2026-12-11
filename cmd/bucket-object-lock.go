@@ -185,7 +185,7 @@ func enforceRetentionBypassForPut(ctx context.Context, r *http.Request, oi Objec
 		if ret.RetainUntilDate.Before(t) {
 			apiErr := isPutRetentionAllowed(oi.Bucket, oi.Name,
 				days, objRetention.RetainUntilDate.Time,
-				objRetention.Mode, byPassSet, r, cred,
+				objRetention.Mode, false, r, cred,
 				owner)
 			if apiErr == ErrAccessDenied {
 				return errAuthentication
@@ -195,15 +195,16 @@ func enforceRetentionBypassForPut(ctx context.Context, r *http.Request, oi Objec
 
 		switch ret.Mode {
 		case objectlock.RetGovernance:
+			// Removing the retention, changing its mode or shortening it
+			// releases the active one: that needs the bypass header and
+			// s3:BypassGovernanceRetention (fork note 134).
+			releases := objRetention.Mode != objectlock.RetGovernance || objRetention.RetainUntilDate.Before(ret.RetainUntilDate.Time)
+			if releases && !byPassSet {
+				return ObjectLocked{Bucket: oi.Bucket, Object: oi.Name, VersionID: oi.VersionID}
+			}
 			govPerm := isPutRetentionAllowed(oi.Bucket, oi.Name, days,
 				objRetention.RetainUntilDate.Time, objRetention.Mode,
-				byPassSet, r, cred, owner)
-			// Governance mode retention period cannot be shortened, if x-amz-bypass-governance is not set.
-			if !byPassSet {
-				if objRetention.Mode != objectlock.RetGovernance || objRetention.RetainUntilDate.Before(ret.RetainUntilDate.Time) {
-					return ObjectLocked{Bucket: oi.Bucket, Object: oi.Name, VersionID: oi.VersionID}
-				}
-			}
+				releases, r, cred, owner)
 			if govPerm == ErrAccessDenied {
 				return errAuthentication
 			}
@@ -227,7 +228,7 @@ func enforceRetentionBypassForPut(ctx context.Context, r *http.Request, oi Objec
 
 	apiErr := isPutRetentionAllowed(oi.Bucket, oi.Name,
 		days, objRetention.RetainUntilDate.Time,
-		objRetention.Mode, byPassSet, r, cred, owner)
+		objRetention.Mode, false, r, cred, owner)
 	if apiErr == ErrAccessDenied {
 		return errAuthentication
 	}

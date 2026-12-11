@@ -49,10 +49,11 @@ func testPostPolicyBucketQuota(obj ObjectLayer, instanceType, bucket string, rou
 		now := UTCNow()
 		region := globalSite.Region()
 		var form map[string]string
+		policyDoc := buildGenericPolicy(now, root.AccessKey, region, bucket, prefix, false)
 		if list != "" {
 			form = map[string]string{"x-minio-fanout-list": list}
+			policyDoc = fanOutPolicyDoc(policyDoc, prefix)
 		}
-		policyDoc := buildGenericPolicy(now, root.AccessKey, region, bucket, prefix, false)
 		req, err := newPostRequestV4Generic("", bucket, prefix, data,
 			root.AccessKey, root.SecretKey, region, now, policyDoc, form, false, false, false)
 		if err != nil {
