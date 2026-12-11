@@ -84,7 +84,9 @@ var supportedHeaders = []string{
 	xhttp.AmzStorageClass,
 	xhttp.AmzObjectTagging,
 	"expires",
-	xhttp.AmzBucketReplicationStatus,
+	// Not X-Amz-Replication-Status: a REPLICA status keeps an object from
+	// being replicated, so the handlers set it themselves after checking
+	// s3:ReplicateObject (fork note 134).
 	// Add more supported headers here.
 	// Replication-only headers (replicationToInternalHeaders) must not be
 	// listed here; see extractSSEReplicationMetadata.

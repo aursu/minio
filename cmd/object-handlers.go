@@ -1655,6 +1655,12 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if rs := r.Header.Get(xhttp.AmzBucketReplicationStatus); rs != "" {
+		// A replica is not replicated onwards: only a caller who may
+		// replicate marks one (fork note 134).
+		if s3Err = isPutActionAllowed(ctx, getRequestAuthType(r), dstBucket, dstObject, r, policy.ReplicateObjectAction); s3Err != ErrNone {
+			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
+			return
+		}
 		srcInfo.UserDefined[ReservedMetadataPrefixLower+ReplicaStatus] = replication.Replica.String()
 		srcInfo.UserDefined[ReservedMetadataPrefixLower+ReplicaTimestamp] = UTCNow().Format(time.RFC3339Nano)
 		srcInfo.UserDefined[xhttp.AmzBucketReplicationStatus] = rs
@@ -1971,6 +1977,7 @@ func (api objectAPIHandlers) PutObjectHandler(w http.ResponseWriter, r *http.Req
 			// Replicated SSE metadata is accepted only after the ReplicateObject check above.
 			extractSSEReplicationMetadata(r.Header, metadata)
 		}
+		metadata[xhttp.AmzBucketReplicationStatus] = replication.Replica.String()
 		metadata[ReservedMetadataPrefixLower+ReplicaStatus] = replication.Replica.String()
 		metadata[ReservedMetadataPrefixLower+ReplicaTimestamp] = UTCNow().Format(time.RFC3339Nano)
 		defer globalReplicationStats.Load().UpdateReplicaStat(bucket, size)
@@ -2451,6 +2458,11 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 					continue
 				}
 				if after, ok0 := strings.CutPrefix(k, "minio.metadata."); ok0 {
+					// Replication markers are the server's, not an
+					// archive's (fork note 134).
+					if strings.EqualFold(after, xhttp.AmzBucketReplicationStatus) || stringsHasPrefixFold(after, "X-Minio-Source-") {
+						continue
+					}
 					entry.Set(after, v)
 				}
 			}
@@ -2509,6 +2521,7 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 			if errCode := entryAllowed(object, policy.ReplicateObjectAction, entry); errCode != ErrNone {
 				return errors.New(errorCodes.ToAPIErr(errCode).Code)
 			}
+			metadata[xhttp.AmzBucketReplicationStatus] = replication.Replica.String()
 			metadata[ReservedMetadataPrefixLower+ReplicaStatus] = replication.Replica.String()
 			metadata[ReservedMetadataPrefixLower+ReplicaTimestamp] = UTCNow().Format(time.RFC3339Nano)
 		}
@@ -3062,9 +3075,18 @@ func (api objectAPIHandlers) PutObjectRetentionHandler(w http.ResponseWriter, r 
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
 	}
+	// The bucket, its lock configuration and the object are looked up
+	// before the permission, which needs the stored retention: a caller
+	// without a grant is told AccessDenied, not which exists (fork note 134).
+	lookupError := func(apiErr APIError) APIError {
+		if mayLearnObjectAbsence(ctx, r, policy.PutObjectRetentionAction) {
+			return apiErr
+		}
+		return errorCodes.ToAPIErr(ErrAccessDenied)
+	}
 
 	if _, err := objectAPI.GetBucketInfo(ctx, bucket, BucketOptions{}); err != nil {
-		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		writeErrorResponse(ctx, w, lookupError(toAPIError(ctx, err)), r.URL)
 		return
 	}
 
@@ -3074,7 +3096,7 @@ func (api objectAPIHandlers) PutObjectRetentionHandler(w http.ResponseWriter, r 
 	}
 
 	if rcfg, _ := globalBucketObjectLockSys.Get(bucket); !rcfg.LockEnabled {
-		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrInvalidBucketObjectLockConfiguration), r.URL)
+		writeErrorResponse(ctx, w, lookupError(errorCodes.ToAPIErr(ErrInvalidBucketObjectLockConfiguration)), r.URL)
 		return
 	}
 
@@ -3121,7 +3143,11 @@ func (api objectAPIHandlers) PutObjectRetentionHandler(w http.ResponseWriter, r 
 
 	objInfo, err := objectAPI.PutObjectMetadata(ctx, bucket, object, popts)
 	if err != nil {
-		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		apiErr := toAPIError(ctx, err)
+		if isErrObjectNotFound(err) || isErrVersionNotFound(err) {
+			apiErr = lookupError(apiErr)
+		}
+		writeErrorResponse(ctx, w, apiErr, r.URL)
 		return
 	}
 
@@ -3245,6 +3271,9 @@ func (api objectAPIHandlers) GetObjectTaggingHandler(w http.ResponseWriter, r *h
 		return
 	}
 
+	// Set on the answer only once the caller may see it: the header tells
+	// that the key exists on the replication target (fork note 134).
+	proxied := false
 	ot, err := objAPI.GetObjectTags(ctx, bucket, object, opts)
 	if err != nil {
 		// if object/version is not found locally, but exists on peer site - proxy
@@ -3266,7 +3295,7 @@ func (api objectAPIHandlers) GetObjectTaggingHandler(w http.ResponseWriter, r *h
 					return
 				} // overlay tags from peer site.
 				ot = tags
-				w.Header()[xhttp.MinIOTaggingProxied] = []string{"true"} // indicate that the request was proxied.
+				proxied = true
 			} else {
 				if !mayLearnObjectAbsence(ctx, r, policy.GetObjectTaggingAction) {
 					writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
@@ -3286,6 +3315,9 @@ func (api objectAPIHandlers) GetObjectTaggingHandler(w http.ResponseWriter, r *h
 	if s3Error := authorizeRequest(ctx, r, policy.GetObjectTaggingAction); s3Error != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
+	}
+	if proxied {
+		w.Header()[xhttp.MinIOTaggingProxied] = []string{"true"} // indicate that the request was proxied.
 	}
 
 	if opts.VersionID != "" && opts.VersionID != nullVersionID {
