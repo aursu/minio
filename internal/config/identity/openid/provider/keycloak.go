@@ -110,6 +110,11 @@ func (k *KeycloakProvider) LookupUser(userid string) (User, error) {
 		}
 		return u, nil
 	case http.StatusNotFound:
+		// A wrong admin URL or realm answers 404 too; taking that as
+		// "user removed" would remove every OpenID user's credentials.
+		if err = k.checkRealm(accessToken.AccessToken); err != nil {
+			return User{}, err
+		}
 		return User{
 			ID:      userid,
 			Enabled: false,
@@ -118,6 +123,30 @@ func (k *KeycloakProvider) LookupUser(userid string) (User, error) {
 		return User{}, ErrAccessTokenExpired
 	}
 	return User{}, fmt.Errorf("Unable to lookup - keycloak user lookup returned %v", resp.Status)
+}
+
+// checkRealm confirms that the admin URL and realm answer the user list,
+// with the permission the user lookup needs.
+func (k *KeycloakProvider) checkRealm(accessToken string) error {
+	req, err := http.NewRequest(http.MethodGet, k.adminURL, nil)
+	if err != nil {
+		return err
+	}
+	req.URL.Path = path.Join(req.URL.Path, "realms", k.realm, "users")
+	req.URL.RawQuery = "max=1&briefRepresentation=true"
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := k.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return nil
+	case http.StatusUnauthorized:
+		return ErrAccessTokenExpired
+	}
+	return fmt.Errorf("keycloak user lookup returned 404 and the user list of realm %q at %s returned %v: check keycloak_admin_url and keycloak_realm", k.realm, k.adminURL, resp.Status)
 }
 
 // Option is a function type that accepts a pointer Target

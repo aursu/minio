@@ -93,7 +93,7 @@ var (
 		},
 		config.HelpKV{
 			Key:         KeyCloakAdminURL,
-			Description: `Specify Keycloak 'admin' REST API endpoint e.g. http://localhost:8080/auth/admin/` + defaultHelpPostfix(KeyCloakAdminURL),
+			Description: `Specify Keycloak 'admin' REST API endpoint e.g. http://localhost:8080/admin/ (http://localhost:8080/auth/admin/ before Keycloak 17)` + defaultHelpPostfix(KeyCloakAdminURL),
 			Optional:    true,
 			Type:        "string",
 		},
