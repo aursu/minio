@@ -82,6 +82,6 @@ upstream; the fork's own documents go under `fork/`.
 - **Language.** Dialogue may be in Russian; everything written into the repo
   (docs, notes, commits, comments) is in English.
 - Builds and tests run in Docker on the build server `media-gw`
-  (`DOCKER_CONTEXT=media-gw`, image `golang:1.27.4`), not on the
+  (`DOCKER_CONTEXT=media-gw`, image `golang:1.27.5`), not on the
   workstation, whose own Go is not used for checks. Names and networks
   there are prefixed per working session, so parallel runs do not collide.
