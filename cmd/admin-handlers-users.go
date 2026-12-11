@@ -857,24 +857,26 @@ func (a adminAPIHandlers) UpdateServiceAccount(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	var sp *policy.Policy
-	if len(updateReq.NewPolicy) > 0 {
-		sp, err = policy.ParseConfig(bytes.NewReader(updateReq.NewPolicy))
-		if err != nil {
-			writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
-			return
-		}
-		if sp.Version == "" && len(sp.Statements) == 0 {
-			sp = nil
-		}
+	// The key's parent decides who may change it (fork note 137); the site
+	// replicator's key is the server's.
+	if accessKey == siteReplicatorSvcAcc || !mayManageKeysOf(r, cred, owner, svcAccount.ParentUser) {
+		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+		return
+	}
+
+	sp, removeSP, err := sessionPolicyUpdate(updateReq.NewPolicy)
+	if err != nil {
+		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
+		return
 	}
 	opts := updateServiceAccountOpts{
-		secretKey:     updateReq.NewSecretKey,
-		status:        updateReq.NewStatus,
-		name:          updateReq.NewName,
-		description:   updateReq.NewDescription,
-		expiration:    updateReq.NewExpiration,
-		sessionPolicy: sp,
+		secretKey:           updateReq.NewSecretKey,
+		status:              updateReq.NewStatus,
+		name:                updateReq.NewName,
+		description:         updateReq.NewDescription,
+		expiration:          updateReq.NewExpiration,
+		sessionPolicy:       sp,
+		removeSessionPolicy: removeSP,
 	}
 	updatedAt, err := globalIAMSys.UpdateServiceAccount(ctx, accessKey, opts)
 	if err != nil {
@@ -946,7 +948,7 @@ func (a adminAPIHandlers) InfoServiceAccount(w http.ResponseWriter, r *http.Requ
 			requestUser = cred.ParentUser
 		}
 
-		if requestUser != svcAccount.ParentUser {
+		if requestUser != svcAccount.ParentUser || !ownAccountAllowed(r, cred, owner, policy.ListServiceAccountsAdminAction) {
 			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
 			return
 		}
@@ -1040,6 +1042,10 @@ func (a adminAPIHandlers) ListServiceAccounts(w http.ResponseWriter, r *http.Req
 		}
 		targetAccount = user
 	} else {
+		if !ownAccountAllowed(r, cred, owner, policy.ListServiceAccountsAdminAction) {
+			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+			return
+		}
 		targetAccount = cred.AccessKey
 		if cred.ParentUser != "" {
 			targetAccount = cred.ParentUser
@@ -1120,6 +1126,11 @@ func (a adminAPIHandlers) DeleteServiceAccount(w http.ResponseWriter, r *http.Re
 		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAdminServiceAccountNotFound), r.URL)
 		return
 	}
+	// Without the account its owner is unknown (fork note 137).
+	if err != nil {
+		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
+		return
+	}
 
 	adminPrivilege := globalIAMSys.IsAllowed(policy.Args{
 		AccountName:     cred.AccessKey,
@@ -1142,6 +1153,14 @@ func (a adminAPIHandlers) DeleteServiceAccount(w http.ResponseWriter, r *http.Re
 			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAdminServiceAccountNotFound), r.URL)
 			return
 		}
+		if !ownAccountAllowed(r, cred, owner, policy.RemoveServiceAccountAdminAction) {
+			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+			return
+		}
+	} else if svcAccount.ParentUser == globalActiveCred.AccessKey && !owner {
+		// A key of root only the root owner removes (fork note 137).
+		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+		return
 	}
 
 	if err := globalIAMSys.DeleteServiceAccount(ctx, serviceAccount, true); err != nil {
@@ -2046,6 +2065,13 @@ func (a adminAPIHandlers) RevokeTokens(w http.ResponseWriter, r *http.Request) {
 			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
 			return
 		}
+		// All of the parent's tokens, not only those of the caller's own
+		// type: unless the caller's policy or session policy denies it
+		// (fork note 137).
+		if (!isTokenSelfRevoke || fullRevoke) && !ownAccountAllowed(r, cred, owner, policy.RemoveServiceAccountAdminAction) {
+			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+			return
+		}
 		user = parentUser
 	}
 
@@ -2114,6 +2140,12 @@ func (a adminAPIHandlers) InfoAccessKey(w http.ResponseWriter, r *http.Request) 
 		}
 
 		if requestUser != targetCred.ParentUser {
+			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+			return
+		}
+		// Another key of the same parent: unless the caller's policy or
+		// session policy denies it (fork note 137).
+		if accessKey != cred.AccessKey && !ownAccountAllowed(r, cred, owner, policy.ListServiceAccountsAdminAction) {
 			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
 			return
 		}
@@ -2978,6 +3010,10 @@ func commonAddServiceAccount(r *http.Request, ldap bool) (context.Context, auth.
 	}) {
 		return ctx, auth.Credentials{}, newServiceAccountOpts{}, madmin.AddServiceAccountReq{}, "", errorCodes.ToAPIErr(ErrAccessDenied)
 	}
+	// A key carries its parent's rights (fork note 137).
+	if !denyOnly && !mayManageKeysOf(r, cred, owner, targetUser) {
+		return ctx, auth.Credentials{}, newServiceAccountOpts{}, madmin.AddServiceAccountReq{}, "", errorCodes.ToAPIErr(ErrAccessDenied)
+	}
 
 	var sp *policy.Policy
 	if len(createReq.Policy) > 0 {
@@ -2997,4 +3033,67 @@ func commonAddServiceAccount(r *http.Request, ldap bool) (context.Context, auth.
 func setReqInfoPolicyName(ctx context.Context, policyName string) {
 	reqInfo := logger.GetReqInfo(ctx)
 	reqInfo.SetTags("policyName", policyName)
+}
+
+// ownAccountAllowed reports whether the caller may do action on an account of
+// its own parent without the admin grant (fork note 137): unless its policy,
+// or the session policy of its service account or temporary credentials,
+// denies it. A restricted key acts on its parent's other keys and sessions
+// only where its own restriction allows.
+func ownAccountAllowed(r *http.Request, cred auth.Credentials, owner bool, action policy.Action) bool {
+	return globalIAMSys.IsAllowed(policy.Args{
+		AccountName:     cred.AccessKey,
+		Groups:          cred.Groups,
+		Action:          action,
+		ConditionValues: getConditionValues(r, "", cred),
+		IsOwner:         owner,
+		Claims:          cred.Claims,
+		DenyOnly:        true,
+	})
+}
+
+// mayManageKeysOf reports whether the caller, holding the grant to create or
+// update access keys, may do so for an account of parent (fork note 137). An
+// access key carries its parent's rights: a key of root only the root owner
+// makes or changes, and a key of another user only a caller who could
+// attach any policy anyway (admin:AttachUserOrGroupPolicy).
+func mayManageKeysOf(r *http.Request, cred auth.Credentials, owner bool, parent string) bool {
+	if owner {
+		return true
+	}
+	if parent == globalActiveCred.AccessKey {
+		return false
+	}
+	self := cred.AccessKey
+	if cred.ParentUser != "" {
+		self = cred.ParentUser
+	}
+	if parent == self {
+		return true
+	}
+	return globalIAMSys.IsAllowed(policy.Args{
+		AccountName:     cred.AccessKey,
+		Groups:          cred.Groups,
+		Action:          policy.AttachPolicyAdminAction,
+		ConditionValues: getConditionValues(r, "", cred),
+		IsOwner:         owner,
+		Claims:          cred.Claims,
+	})
+}
+
+// sessionPolicyUpdate reads the policy of an access key update: nil and false
+// when none was sent (the key keeps its session policy), nil and true when an
+// empty policy was sent (the session policy is removed) (fork note 137).
+func sessionPolicyUpdate(raw []byte) (sp *policy.Policy, remove bool, err error) {
+	if len(raw) == 0 {
+		return nil, false, nil
+	}
+	sp, err = policy.ParseConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, false, err
+	}
+	if sp.Version == "" && len(sp.Statements) == 0 {
+		return nil, true, nil
+	}
+	return sp, false, nil
 }

@@ -1363,13 +1363,9 @@ func (c *SiteReplicationSys) PeerSvcAccChangeHandler(ctx context.Context, change
 		}
 
 	case change.Update != nil:
-		var sp *policy.Policy
-		var err error
-		if len(change.Update.SessionPolicy) > 0 {
-			sp, err = policy.ParseConfig(bytes.NewReader(change.Update.SessionPolicy))
-			if err != nil {
-				return wrapSRErr(err)
-			}
+		sp, removeSP, err := sessionPolicyUpdate(change.Update.SessionPolicy)
+		if err != nil {
+			return wrapSRErr(err)
 		}
 		// skip overwrite of local update if peer sent stale info
 		if !updatedAt.IsZero() {
@@ -1378,12 +1374,13 @@ func (c *SiteReplicationSys) PeerSvcAccChangeHandler(ctx context.Context, change
 			}
 		}
 		opts := updateServiceAccountOpts{
-			secretKey:     change.Update.SecretKey,
-			status:        change.Update.Status,
-			name:          change.Update.Name,
-			description:   change.Update.Description,
-			sessionPolicy: sp,
-			expiration:    change.Update.Expiration,
+			secretKey:           change.Update.SecretKey,
+			status:              change.Update.Status,
+			name:                change.Update.Name,
+			description:         change.Update.Description,
+			sessionPolicy:       sp,
+			removeSessionPolicy: removeSP,
+			expiration:          change.Update.Expiration,
 		}
 
 		_, err = globalIAMSys.UpdateServiceAccount(ctx, change.Update.AccessKey, opts)
