@@ -140,6 +140,30 @@ mc admin policy attach myminio-admin1 user1policy --user=user1
 - admin:RemoveServiceAccount
 - admin:ListServiceAccounts
 
+Whose access keys a caller may manage (from aursu.14 on):
+
+- **Its own keys:** as before, unless a policy explicitly denies the
+  action.
+- **Keys of another user:** creating or updating one also needs
+  `admin:AttachUserOrGroupPolicy`. An access key carries its user's rights,
+  so only a caller that could attach any policy anyway may make keys for
+  other users. Removing one needs `admin:RemoveServiceAccount` only. A
+  user with `consoleAdmin` (`admin:*`) holds all of these and manages the
+  keys of other users as before.
+- **Keys of root:** only root creates, updates or removes them: root's own
+  credentials, or one of root's access keys without a session policy. A
+  key of root carries root's rights, so before aursu.14 a `consoleAdmin`
+  user could give itself root's rights by creating one. Such a user now
+  gets `Access Denied` for root's keys.
+- **The site replicator's key** (`site-replicator-0`) is never updated
+  through the API.
+
+An update that sends no policy (`mc admin accesskey edit` without
+`--policy`, `mc admin accesskey disable` or `enable`) keeps the key's
+session policy. Before aursu.14 such an update removed it, and the key got
+its user's full rights. An update that sends an empty policy removes the
+session policy.
+
 #### Bucket quota management permissions
 
 - admin:SetBucketQuota

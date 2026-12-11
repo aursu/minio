@@ -35,9 +35,48 @@ MINIO_IDENTITY_OPENID_REDIRECT_URI_DYNAMIC  (on|off)    Enable 'Host' header bas
 MINIO_IDENTITY_OPENID_COMMENT               (sentence)  optionally add a comment to this setting
 ```
 
-### Access Control Configuration Variables
+### Token issuer (`issuer`)
 
-A token's `iss` must be the issuer of the provider's discovery document. When the provider issues tokens under another name than the one MinIO uses for `config_url` (for example Keycloak reached through an internal service name while browsers use the public host, or Microsoft Entra ID v1.0 tokens with a v2.0 document), list the issuers the tokens carry in `MINIO_IDENTITY_OPENID_ISSUER`, e.g. `https://sso.example.com/realms/main` or `https://sts.windows.net/{tenantid}/` (`{tenantid}` is matched with the token's `tid`). A trailing slash is ignored.
+From aursu.14 on, a token's `iss` claim must be the issuer of the provider's discovery document (the `issuer` field of `config_url`), or one of the issuers listed in the provider's `issuer` setting. Earlier releases did not check `iss`. The check applies to every sign-in through the provider: `AssumeRoleWithWebIdentity`, `AssumeRoleWithClientGrants` and the console.
+
+**When it matters.** The provider issues tokens under another name than the one MinIO reads its discovery document from. Typical cases:
+
+- Keycloak reached by MinIO through an internal service name (`config_url=http://keycloak:8080/realms/main/.well-known/openid-configuration`), while users sign in through the public host: the tokens carry `iss=https://sso.example.com/realms/main`, the document `http://keycloak:8080/realms/main`.
+- Microsoft Entra ID v1.0 tokens with a v2.0 discovery document.
+
+**What a refused sign-in looks like.** The STS request is answered with `400` and a message that names both issuers:
+
+```
+STS JWT Token has `iss` claim "https://sso.example.com/realms/main", the OpenID provider's issuer is "http://keycloak:8080/realms/main" (set `issuer` for the provider if its tokens carry another)
+```
+
+With `issuer` set and no match: ``STS JWT Token has `iss` claim invalid, `iss` must be one of the provider's configured issuers``.
+
+**Setting it.** List the issuers the tokens carry, comma-separated, on the provider that receives them:
+
+```
+mc admin config set myminio identity_openid issuer="https://sso.example.com/realms/main"
+mc admin config set myminio identity_openid:second issuer="https://sso.example.com/realms/other"
+```
+
+or `MINIO_IDENTITY_OPENID_ISSUER` (`MINIO_IDENTITY_OPENID_ISSUER_<NAME>` for a named provider). Each provider has its own setting; a named provider does not take the default provider's. Matching rules:
+
+- a trailing slash is ignored;
+- `{tenantid}` is replaced by the token's `tid` claim, e.g. `https://sts.windows.net/{tenantid}/` for Microsoft's multi-tenant endpoints;
+- `accounts.google.com` in a token matches `https://accounts.google.com`, as Google documents.
+
+Once `issuer` is set, the discovery document's issuer is no longer accepted on its own; list it too if tokens carry both. An empty value (`issuer=`) removes the setting.
+
+**Rolling back to aursu.13 or earlier.** Those releases do not know `issuer`. Stored in the configuration, it makes them refuse the whole OpenID configuration (`found invalid keys (issuer=...)`), and every OpenID sign-in is answered with `503 STSIAMNotInitialized`; access keys keep working. Before the rollback, while aursu.14 still runs and the provider is reachable (the setting is validated), clear it on every provider that has it:
+
+```
+mc admin config set myminio identity_openid issuer=
+mc admin config set myminio identity_openid:second issuer=
+```
+
+An empty `issuer` is never stored, so a configuration that never had a value needs nothing. A value given through `MINIO_IDENTITY_OPENID_ISSUER` is not stored either; remove the variable with the rollback.
+
+### Access Control Configuration Variables
 
 Either `MINIO_IDENTITY_OPENID_ROLE_POLICY` (recommended) or `MINIO_IDENTITY_OPENID_CLAIM_NAME` must be specified but not both. See the section Access Control Policies to understand the differences between the two.
 
