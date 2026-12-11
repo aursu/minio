@@ -112,6 +112,15 @@ func newIPIDP(t *testing.T, kid string) *ipIDP {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "username": id, "enabled": enabled})
 	})
+	// The realm's user list: the provider asks it after a 404 for a user,
+	// to tell a removed user from a wrong admin URL or realm.
+	mux.HandleFunc("/admin/realms/master/users", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer kc-admin-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte("[]"))
+	})
 	p.srv = httptest.NewServer(mux)
 	return p
 }

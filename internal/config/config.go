@@ -691,7 +691,11 @@ func (c Config) Merge() Config {
 	for subSys, tgtKV := range c {
 		for tgt := range tgtKV {
 			ckvs := c[subSys][tgt]
-			for _, kv := range cp[subSys][Default] {
+			// Missing keys come from the built-in defaults, not from
+			// cp[subSys][Default]: once the stored default target has
+			// been visited it holds that target's values, and a named
+			// target missing a key would take the default target's value.
+			for _, kv := range DefaultKVS[subSys] {
 				_, ok := c[subSys][tgt].Lookup(kv.Key)
 				if !ok {
 					ckvs.Set(kv.Key, kv.Value)
@@ -705,7 +709,7 @@ func (c Config) Merge() Config {
 				}
 				// Copy over settings from previous sub-system
 				// to newly renamed sub-system
-				for _, kv := range cp[rnSubSys][Default] {
+				for _, kv := range DefaultKVS[rnSubSys] {
 					_, ok := c[subSys][tgt].Lookup(kv.Key)
 					if !ok {
 						ckvs.Set(kv.Key, kv.Value)

@@ -73,3 +73,32 @@ func TestStoredConfigOmitsEmptyOpenIDIssuer(t *testing.T) {
 		t.Error("the live configuration was changed")
 	}
 }
+
+// TestClearedOpenIDIssuerIsNotStored checks the step before a rollback to
+// a release without the issuer setting: setting issuer to an empty value
+// leaves no issuer key in the stored configuration.
+func TestClearedOpenIDIssuerIsNotStored(t *testing.T) {
+	var oldKeys config.KVS
+	for _, kv := range openid.DefaultKVS {
+		if kv.Key != openid.Issuer {
+			oldKeys = append(oldKeys, kv)
+		}
+	}
+
+	cfg := newServerConfig()
+	if _, err := cfg.SetKVS("identity_openid config_url=http://idp.example/.well-known/openid-configuration client_id=c client_secret=s issuer=https://idp.example", config.DefaultKVS); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.SetKVS("identity_openid issuer=", config.DefaultKVS); err != nil {
+		t.Fatal(err)
+	}
+
+	stored := withoutEmptyOpenIDIssuer(cfg)
+	kvs := stored[config.IdentityOpenIDSubSys][config.Default]
+	if _, ok := kvs.Lookup(openid.Issuer); ok {
+		t.Fatal("cleared issuer still stored")
+	}
+	if err := config.CheckValidKeys(config.IdentityOpenIDSubSys, kvs, oldKeys); err != nil {
+		t.Fatalf("refused by an earlier release: %v", err)
+	}
+}
