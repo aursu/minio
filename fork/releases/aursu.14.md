@@ -1,4 +1,4 @@
-Security release: policy conditions take values only from where the server reads them; no copy out of .minio.sys; site replication test endpoints need admin rights; S3, OpenID and access key permission fixes; Go 1.27.5
+Security release: policy condition values, copying out of .minio.sys, unauthenticated site replication test endpoints, S3, OpenID and access key checks; Go 1.27.5
 
 aursu.13 plus the following. **Every deployment should upgrade.** Read "Changes you may notice" and "Upgrade notes" first: several requests that aursu.13 allowed are now refused, on purpose.
 
