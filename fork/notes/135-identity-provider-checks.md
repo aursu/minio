@@ -18,7 +18,12 @@ Date: 2026-12-10.
    `https://accounts.google.com`, as Google documents; a trailing slash is
    ignored. The refusal names the token's and the provider's issuers. A
    provider configured without a discovery document or setting has no
-   issuer to compare.
+   issuer to compare. An empty `issuer` is not written to the stored
+   configuration (`withoutEmptyOpenIDIssuer` in `cmd/config.go`): earlier
+   releases do not know the key and refuse the whole OpenID configuration
+   that carries it, so storing it would break a rollback or a cluster of
+   mixed versions. Removing the key from the defaults instead would make
+   `mc admin config set ... issuer=...` refuse the key.
 3. **userinfo** (`claim_userinfo=on`). The ID token's issuer and audience
    are checked before userinfo is asked. userinfo must name the ID token's
    subject (`sub`, Core 5.3.4) and never supplies `iss`, `sub`, `aud`,
@@ -98,6 +103,9 @@ Date: 2026-12-10.
   v2.0 document, a trailing slash); `exp` 0; session policies; metrics
   claims; a deleted user's temporary credentials. Every row must be OK.
 - `TestValidCertificatePolicyName`.
+- `TestStoredConfigOmitsEmptyOpenIDIssuer`: the stored configuration has
+  no empty `issuer`, an earlier release's key check accepts it, a set
+  issuer is kept, the live configuration is not changed.
 - `internal/config/identity/openid`: the key set tests by role ARN.
 
 The full analysis follows with the release.

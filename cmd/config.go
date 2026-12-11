@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"sort"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	jsoniter "github.com/json-iterator/go"
 	"github.com/minio/madmin-go/v3"
 	"github.com/minio/minio/internal/config"
+	"github.com/minio/minio/internal/config/identity/openid"
 	"github.com/minio/minio/internal/kms"
 )
 
@@ -129,7 +131,35 @@ func saveServerConfigHistory(ctx context.Context, objAPI ObjectLayer, kv []byte)
 	return saveConfig(ctx, objAPI, historyFile, kv)
 }
 
+// withoutEmptyOpenIDIssuer returns cfg without an empty issuer key in
+// the identity_openid targets. The key is new; servers of earlier
+// releases refuse an OpenID configuration that carries it, which would
+// break a rollback or a cluster running mixed versions. An empty issuer
+// means the same as no issuer, so it is not stored. cfg itself is not
+// changed: it may be the live server configuration.
+func withoutEmptyOpenIDIssuer(cfg config.Config) config.Config {
+	targets, ok := cfg[config.IdentityOpenIDSubSys]
+	if !ok {
+		return cfg
+	}
+	out := make(config.Config, len(cfg))
+	maps.Copy(out, cfg)
+	stripped := make(map[string]config.KVS, len(targets))
+	for tgt, kvs := range targets {
+		if v, ok := kvs.Lookup(openid.Issuer); ok && v == "" {
+			kvs = kvs.Clone()
+			kvs.Delete(openid.Issuer)
+		}
+		stripped[tgt] = kvs
+	}
+	out[config.IdentityOpenIDSubSys] = stripped
+	return out
+}
+
 func saveServerConfig(ctx context.Context, objAPI ObjectLayer, cfg any) error {
+	if c, ok := cfg.(config.Config); ok {
+		cfg = withoutEmptyOpenIDIssuer(c)
+	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		return err
