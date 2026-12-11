@@ -26,6 +26,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,6 +35,7 @@ import (
 	"github.com/minio/madmin-go/v3"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/minio/minio-go/v7/pkg/signer"
 	xhttp "github.com/minio/minio/internal/http"
 	xioutil "github.com/minio/minio/internal/ioutil"
 	"github.com/minio/pkg/v3/randreader"
@@ -431,7 +433,12 @@ func perfNetRequest(ctx context.Context, deploymentID, reqPath string, reader io
 		Path:   reqPath,
 	}
 	result.Endpoint = rp.String()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), reader)
+	creds, err := globalSiteReplicationSys.getPeerCreds()
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	req, err := newPerfNetRequest(ctx, reqURL.String(), reader, creds.AccessKey, creds.SecretKey)
 	if err != nil {
 		result.Error = err.Error()
 		return result
@@ -445,11 +452,36 @@ func perfNetRequest(ctx context.Context, deploymentID, reqPath string, reader io
 		return result
 	}
 	defer xhttp.DrainBody(resp.Body)
-	err = gob.NewDecoder(resp.Body).Decode(&result)
+	readPerfNetResult(resp, &result)
 	// endpoint have been overwritten
 	result.Endpoint = rp.String()
+	return result
+}
+
+// newPerfNetRequest builds the request to a peer's site network test
+// endpoint. The endpoints need an admin signature (fork note 133), made as
+// getAdminClient's client makes it: access and secret key only, no region
+// (the sender does not know the peer's). The body is a stream for the
+// test's duration, so it is not hashed.
+func newPerfNetRequest(ctx context.Context, target string, body io.Reader, accessKey, secretKey string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, body)
 	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(xhttp.AmzContentSha256, unsignedPayload)
+	return signer.SignV4(*req, accessKey, secretKey, "", ""), nil
+}
+
+// readPerfNetResult reads a peer's answer into result: the gob-encoded
+// result on 200, otherwise the status and the start of the peer's error
+// document - a refusal is not a gob stream.
+func readPerfNetResult(resp *http.Response, result *madmin.SiteNetPerfNodeResult) {
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		result.Error = fmt.Sprintf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return
+	}
+	if err := gob.NewDecoder(resp.Body).Decode(result); err != nil {
 		result.Error = err.Error()
 	}
-	return result
 }

@@ -580,10 +580,28 @@ func (a adminAPIHandlers) SiteReplicationResyncOp(w http.ResponseWriter, r *http
 	writeSuccessResponseJSON(w, body)
 }
 
+// siteNetPerfAllowed authenticates a request to the site network test
+// endpoints, devnull and netperf, which a peer site calls with the site
+// replication credentials (perfNetRequest). They work without the object
+// layer, so the signature is checked here rather than by validateAdminReq
+// (fork note 133).
+func siteNetPerfAllowed(ctx context.Context, w http.ResponseWriter, r *http.Request) bool {
+	// Region "" as validateAdminReq checks: the peer signs with no region.
+	if _, errCode := checkAdminRequestAuth(ctx, r, policy.SiteReplicationOperationAction, ""); errCode != ErrNone {
+		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(errCode), r.URL)
+		return false
+	}
+	return true
+}
+
 // SiteReplicationDevNull - everything goes to io.Discard
 // [POST] /minio/admin/v3/site-replication/devnull
 func (a adminAPIHandlers) SiteReplicationDevNull(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+
+	if !siteNetPerfAllowed(ctx, w, r) {
+		return
+	}
 
 	globalSiteNetPerfRX.Connect()
 	defer globalSiteNetPerfRX.Disconnect()
@@ -613,6 +631,16 @@ func (a adminAPIHandlers) SiteReplicationDevNull(w http.ResponseWriter, r *http.
 // SiteReplicationNetPerf - everything goes to io.Discard
 // [POST] /minio/admin/v3/site-replication/netperf
 func (a adminAPIHandlers) SiteReplicationNetPerf(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	if !siteNetPerfAllowed(ctx, w, r) {
+		return
+	}
+	if !globalSiteReplicationSys.isEnabled() {
+		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrNotImplemented), r.URL)
+		return
+	}
+
 	durationStr := r.Form.Get(peerRESTDuration)
 	duration, _ := time.ParseDuration(durationStr)
 	if duration < globalNetPerfMinDuration {
