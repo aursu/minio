@@ -30,7 +30,7 @@ git checkout -b my-feature master
 
 ### 3. Build and Test Changes
 
-Check the Go toolchain requirement in [`go.mod`](go.mod) (`go 1.26.0`, toolchain `go1.27.4`), or build in Docker via [`Dockerfile.release`](Dockerfile.release).
+Check the Go toolchain requirement in [`go.mod`](go.mod) (`go 1.26.0`, toolchain `go1.27.5`), or build in Docker via [`Dockerfile.release`](Dockerfile.release).
 
 - Add unit/regression tests covering new behavior or bug fixes.
 - Run `make verifiers`, `make test`, and `make build` (or `CGO_ENABLED=0 go build -tags kqueue -trimpath -o minio .`).
