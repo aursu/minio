@@ -2653,7 +2653,9 @@ func (store *IAMStoreSys) UpdateServiceAccount(ctx context.Context, accessKey st
 	// at this point.
 	m.Delete(sessionPolicyNameExtracted)
 
-	nosp := opts.sessionPolicy == nil || opts.sessionPolicy.Version == "" && len(opts.sessionPolicy.Statements) == 0
+	// Removed only on request: an update that sends no policy leaves it
+	// (fork note 137).
+	nosp := opts.removeSessionPolicy
 
 	// sessionPolicy is nil and there is embedded policy attached we remove
 	// embedded policy at that point.

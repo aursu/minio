@@ -1713,6 +1713,10 @@ func isAllowedRWAccess(r *http.Request, cred auth.Credentials, bucketName string
 	return isAllowedAccess(bucketName)
 }
 
+// maxObjectSpeedTestDuration bounds a run of ObjectSpeedTestHandler, which
+// freezes S3 while it runs.
+const maxObjectSpeedTestDuration = 5 * time.Minute
+
 // ObjectSpeedTestHandler - reports maximum speed of a cluster by performing PUT and
 // GET operations on the server, supports auto tuning by default by automatically
 // increasing concurrency and stopping when we have reached the limits on the
@@ -1762,6 +1766,41 @@ func (a adminAPIHandlers) ObjectSpeedTestHandler(w http.ResponseWriter, r *http.
 	duration, err := time.ParseDuration(durationStr)
 	if err != nil {
 		duration = time.Second * 10
+	}
+	// S3 is frozen for the run (fork note 137).
+	duration = min(duration, maxObjectSpeedTestDuration)
+
+	// The test writes, reads and finally deletes speedtest/ in the bucket it
+	// is given (fork note 137): only in a bucket the caller may do all
+	// three in itself, never in one with object lock, and only root keeps
+	// the objects.
+	isRoot := creds.AccessKey == globalActiveCred.AccessKey
+	if noClear && !isRoot {
+		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+		return
+	}
+	if customBucket != "" {
+		if rcfg, _ := globalBucketObjectLockSys.Get(customBucket); rcfg.LockEnabled {
+			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrInvalidBucketObjectLockConfiguration), r.URL)
+			return
+		}
+		rd, wr := isAllowedRWAccess(r, creds, customBucket)
+		del := isRoot || globalIAMSys.IsAllowed(policy.Args{
+			AccountName:     creds.AccessKey,
+			Groups:          creds.Groups,
+			Action:          policy.DeleteObjectAction,
+			BucketName:      customBucket,
+			ConditionValues: getConditionValues(r, "", creds),
+			Claims:          creds.Claims,
+		})
+		if !rd || !wr || !del {
+			writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, AdminError{
+				Code:       "XMinioSpeedtestInsufficientPermissions",
+				Message:    fmt.Sprintf("%s does not have read, write and delete access to '%s' bucket", creds.AccessKey, customBucket),
+				StatusCode: http.StatusForbidden,
+			}), r.URL)
+			return
+		}
 	}
 
 	storageInfo := objectAPI.StorageInfo(ctx, false)

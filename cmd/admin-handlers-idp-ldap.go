@@ -522,7 +522,8 @@ func (a adminAPIHandlers) ListAccessKeysLDAPBulk(w http.ResponseWriter, r *http.
 	} else if len(dnList) == 1 {
 		var dn string
 		foundResult, err := globalIAMSys.LDAPConfig.GetValidatedDNForUsername(dnList[0])
-		if err == nil {
+		// No error and no result: the user is not in the directory.
+		if err == nil && foundResult != nil {
 			dn = foundResult.NormDN
 		}
 		if dn == cred.ParentUser || dnList[0] == cred.ParentUser {

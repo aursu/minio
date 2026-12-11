@@ -618,6 +618,10 @@ func (i *importMetaReport) SetStatus(bucket, fname string, err error) {
 	i.Buckets[bucket] = st
 }
 
+// maxBucketMetadataImportSize bounds the archive ImportBucketMetadataHandler
+// reads into memory.
+const maxBucketMetadataImportSize = 64 << 20
+
 // ImportBucketMetadataHandler - imports all bucket metadata from a zipped file and overwrite bucket metadata config
 // There are some caveats regarding the following:
 // 1. object lock config - object lock should have been specified at time of bucket creation. Only default retention settings are imported here.
@@ -631,9 +635,14 @@ func (a adminAPIHandlers) ImportBucketMetadataHandler(w http.ResponseWriter, r *
 	if objectAPI == nil {
 		return
 	}
-	data, err := io.ReadAll(r.Body)
+	// The archive holds bucket configuration only (fork note 137).
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxBucketMetadataImportSize+1))
 	if err != nil {
 		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrInvalidRequest), r.URL)
+		return
+	}
+	if len(data) > maxBucketMetadataImportSize {
+		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrEntityTooLarge), r.URL)
 		return
 	}
 	reader := bytes.NewReader(data)
@@ -650,9 +659,20 @@ func (a adminAPIHandlers) ImportBucketMetadataHandler(w http.ResponseWriter, r *
 
 	bucketMap := make(map[string]*BucketMetadata, len(zr.File))
 
+	// The meta and reserved buckets, and names no bucket may have, are not
+	// imported (fork note 137).
+	files := make([]*zip.File, 0, len(zr.File))
+	for _, file := range zr.File {
+		if bucket, _, found := strings.Cut(file.Name, slashSeparator); found && isReservedOrInvalidBucket(bucket, true) {
+			rpt.SetStatus(bucket, "", fmt.Errorf("invalid or reserved bucket name %q", bucket))
+			continue
+		}
+		files = append(files, file)
+	}
+
 	updatedAt := UTCNow()
 
-	for _, file := range zr.File {
+	for _, file := range files {
 		slc := strings.Split(file.Name, slashSeparator)
 		if len(slc) != 2 { // expecting bucket/configfile in the zipfile
 			rpt.SetStatus(file.Name, "", fmt.Errorf("malformed zip - expecting format bucket/<config.json>"))
@@ -668,7 +688,7 @@ func (a adminAPIHandlers) ImportBucketMetadataHandler(w http.ResponseWriter, r *
 	}
 
 	// import object lock config if any - order of import matters here.
-	for _, file := range zr.File {
+	for _, file := range files {
 		slc := strings.Split(file.Name, slashSeparator)
 		if len(slc) != 2 { // expecting bucket/configfile in the zipfile
 			rpt.SetStatus(file.Name, "", fmt.Errorf("malformed zip - expecting format bucket/<config.json>"))
@@ -713,7 +733,7 @@ func (a adminAPIHandlers) ImportBucketMetadataHandler(w http.ResponseWriter, r *
 	}
 
 	// import versioning metadata
-	for _, file := range zr.File {
+	for _, file := range files {
 		slc := strings.Split(file.Name, slashSeparator)
 		if len(slc) != 2 { // expecting bucket/configfile in the zipfile
 			rpt.SetStatus(file.Name, "", fmt.Errorf("malformed zip - expecting format bucket/<config.json>"))
@@ -768,7 +788,7 @@ func (a adminAPIHandlers) ImportBucketMetadataHandler(w http.ResponseWriter, r *
 		}
 	}
 
-	for _, file := range zr.File {
+	for _, file := range files {
 		reader, err := file.Open()
 		if err != nil {
 			rpt.SetStatus(file.Name, "", err)

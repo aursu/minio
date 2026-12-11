@@ -1309,11 +1309,14 @@ func (sys *IAMSys) NewServiceAccount(ctx context.Context, parentUser string, gro
 }
 
 type updateServiceAccountOpts struct {
-	sessionPolicy     *policy.Policy
-	secretKey         string
-	status            string
-	name, description string
-	expiration        *time.Time
+	sessionPolicy *policy.Policy
+	// removeSessionPolicy: an empty policy was sent; without it and without
+	// sessionPolicy the key keeps its session policy (fork note 137).
+	removeSessionPolicy bool
+	secretKey           string
+	status              string
+	name, description   string
+	expiration          *time.Time
 }
 
 // UpdateServiceAccount - edit a service account
