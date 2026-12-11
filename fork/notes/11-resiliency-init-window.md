@@ -77,5 +77,12 @@ often it happens depends on when the first request lands, which is why CI
 runners see it only now and then. Each time, the 11th attempt succeeded,
 which is the lockout ending, not the nodes coming up late.
 
+> **Correction, 2026-12-10.** "Each time, the 11th attempt succeeded" does
+> not agree with the table above: the new script's rounds had 10 or 11
+> failed attempts, so the attempt that succeeded was the 11th or the 12th.
+> The totals confirm the table: 6 × 10 failures for the old script plus 63
+> for the new one make the 123. The conclusion stands: the alias succeeded
+> once the 10-second lockout was over.
+
 shfmt v3.10.0 with the CI's `runner / shfmt` option, `-s -d`, on the
 changed script: no output, rc 0.
