@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/minio/minio/internal/arn"
 	"github.com/minio/minio/internal/config"
@@ -50,6 +51,9 @@ type providerCfg struct {
 	RolePolicy         string
 	UserReadableClaim  string
 	UserIDClaim        string
+	// Issuers the tokens may carry, set by the administrator; empty: the
+	// discovery document's issuer (fork note 135).
+	Issuers []string
 
 	roleArn  arn.ARN
 	provider provider.Provider
@@ -68,7 +72,18 @@ func newProviderCfgFromConfig(getCfgVal func(cfgName string) string) providerCfg
 		RolePolicy:         getCfgVal(RolePolicy),
 		UserReadableClaim:  getCfgVal(UserReadableClaim),
 		UserIDClaim:        getCfgVal(UserIDClaim),
+		Issuers:            splitIssuers(getCfgVal(Issuer)),
 	}
+}
+
+func splitIssuers(v string) []string {
+	var issuers []string
+	for _, i := range strings.Split(v, ",") {
+		if i = strings.TrimSpace(i); i != "" {
+			issuers = append(issuers, i)
+		}
+	}
+	return issuers
 }
 
 const (

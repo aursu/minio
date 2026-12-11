@@ -19,6 +19,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -2105,6 +2106,11 @@ func (store *IAMStoreSys) DeleteUsers(ctx context.Context, users []string) error
 		} else if cred.IsTemp() {
 			userType = stsUser
 		}
+		// The purges of external users call this: an internal user is
+		// never one of theirs (fork note 135).
+		if userType == regUser {
+			continue
+		}
 
 		if usersToDelete.Contains(user) || usersToDelete.Contains(cred.ParentUser) {
 			// Delete this user account and its policy mapping
@@ -2154,6 +2160,22 @@ func (store *IAMStoreSys) DeleteUsers(ctx context.Context, users []string) error
 type ParentUserInfo struct {
 	subClaimValue string
 	roleArns      set.StringSet
+	// openID: the parent is an OpenID subject, the hash of the session's
+	// sub and iss (AssumeRoleWithSSO); only those are asked by the OpenID
+	// purge (fork note 135).
+	openID bool
+}
+
+// isOpenIDParent reports whether parentUser is the parent AssumeRoleWithSSO
+// derives from the token's sub and iss.
+func isOpenIDParent(parentUser string, claims *jwt.MapClaims) bool {
+	sub, okSub := claims.Lookup(subClaim)
+	iss, okIss := claims.Lookup(issClaim)
+	if !okSub || !okIss || sub == "" {
+		return false
+	}
+	h := sha256.Sum256([]byte("openid:" + sub + ":" + iss))
+	return parentUser == base64.RawURLEncoding.EncodeToString(h[:])
 }
 
 // GetAllParentUsers - returns all distinct "parent-users" associated with STS
@@ -2228,16 +2250,19 @@ func (store *IAMStoreSys) getParentUsers(cache *iamCache) map[string]ParentUserI
 		if ok {
 			roleArn = s
 		}
+		openID := isOpenIDParent(cred.ParentUser, claims)
 		v, ok := res[cred.ParentUser]
 		if ok {
 			res[cred.ParentUser] = ParentUserInfo{
 				subClaimValue: subClaimValue,
 				roleArns:      v.roleArns.Union(set.CreateStringSet(roleArn)),
+				openID:        v.openID || openID,
 			}
 		} else {
 			res[cred.ParentUser] = ParentUserInfo{
 				subClaimValue: subClaimValue,
 				roleArns:      set.CreateStringSet(roleArn),
+				openID:        openID,
 			}
 		}
 	}

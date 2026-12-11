@@ -349,11 +349,17 @@ func TestIdentityProviderChecks(t *testing.T) {
 		_ = globalIAMSys.store.DeleteUsers(ctx, []string{parent})
 		e.probe("Q2", "the same after store.DeleteUsers([parent of ci-job-17]) (what the purge calls for a user the provider reports gone)", true, ciCred.req("GET", "/"+b+"/pub/hello.txt", "", nil, nil))
 
+		// A new session of the same subject: the old one is gone (Q2).
+		ciCred, ok, _ = sts("Q2b", "a new session of ci-job-17 (control)", false, url.Values{"WebIdentityToken": {ci.token(map[string]any{"sub": "ci-job-17", "aud": "ci-client"}, false)}, "RoleArn": {ciARN}})
+		if !ok {
+			c.Fatalf("Q2b: no new ci session")
+		}
+
 		// With a service account the parent becomes visible.
 		ciAdm := suite.getAdminClient(c, ciCred.ak, ciCred.sk, ciCred.token)
 		ciSA, err := ciAdm.AddServiceAccount(ctx, madmin.AddServiceAccountReq{})
 		if err != nil {
-			e.info("Q3", "ci-job-17 creates a service account for itself", "error: "+err.Error())
+			e.line("Q3", "ci-job-17 creates a service account for itself", "allow", 0, "BROKEN", err.Error())
 		} else {
 			e.info("Q3", "GetAllParentUsers() after ci-job-17 created a service account for itself", parentsLine())
 			saReq := scReq{method: "GET", path: "/" + b + "/pub/hello.txt", accessKey: ciSA.AccessKey, secretKey: ciSA.SecretKey}

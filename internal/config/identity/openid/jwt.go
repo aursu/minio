@@ -123,8 +123,13 @@ func updateClaimsExpiry(dsecs string, claims map[string]any) error {
 	if !ok || exp == nil || exp == "" {
 		return errors.New("STS JWT Token has no `exp` claim")
 	}
-	if _, err := auth.ExpToInt64(exp); err != nil {
+	expAt, err := auth.ExpToInt64(exp)
+	if err != nil {
 		return err
+	}
+	// The JWT library reads 0 as "no expiry".
+	if expAt <= 0 {
+		return errors.New("STS JWT Token has no valid `exp` claim")
 	}
 
 	// No custom duration requested, the claims can be used as is.
@@ -218,7 +223,7 @@ func (r *Config) Validate(ctx context.Context, arn arn.ARN, token, accessToken, 
 
 	// The issuer and the audience are the ID token's own: they are checked
 	// before userinfo can add claims (fork note 135).
-	if err = checkIssuer(pCfg.DiscoveryDoc.Issuer, mclaims); err != nil {
+	if err = checkIssuers(pCfg.Issuers, pCfg.DiscoveryDoc.Issuer, mclaims); err != nil {
 		return err
 	}
 
@@ -261,6 +266,21 @@ func (r *Config) Validate(ctx context.Context, arn arn.ARN, token, accessToken, 
 	return r.updateUserinfoClaims(ctx, arn, accessToken, mclaims)
 }
 
+// checkIssuers checks the token's "iss" against the issuers the
+// administrator configured for the provider (`issuer`), or else against the
+// discovery document's issuer.
+func checkIssuers(configured []string, discovery string, claims jwtgo.MapClaims) error {
+	if len(configured) == 0 {
+		return checkIssuer(discovery, claims)
+	}
+	for _, issuer := range configured {
+		if checkIssuer(issuer, claims) == nil {
+			return nil
+		}
+	}
+	return errors.New("STS JWT Token has `iss` claim invalid, `iss` must be one of the provider's configured issuers")
+}
+
 // checkIssuer compares the token's "iss" with the issuer of the provider's
 // discovery document (OpenID Connect Core 3.1.3.7): keys may be shared by
 // the tenants of one identity service (fork note 135). A discovery issuer
@@ -280,8 +300,11 @@ func checkIssuer(issuer string, claims jwtgo.MapClaims) error {
 	}
 	// Google documents ID tokens with "accounts.google.com" for the
 	// issuer "https://accounts.google.com": the same host, no scheme.
-	if iss, _ := claims["iss"].(string); iss != issuer && "https://"+iss != issuer {
-		return errors.New("STS JWT Token has `iss` claim invalid, `iss` must match the OpenID provider's issuer")
+	// A trailing slash is not part of the identity: proxies add or drop it.
+	iss, _ := claims["iss"].(string)
+	iss, issuer = strings.TrimSuffix(iss, "/"), strings.TrimSuffix(issuer, "/")
+	if iss != issuer && "https://"+iss != issuer {
+		return fmt.Errorf("STS JWT Token has `iss` claim %q, the OpenID provider's issuer is %q (set `issuer` for the provider if its tokens carry another)", iss, issuer)
 	}
 	return nil
 }

@@ -50,6 +50,7 @@ const (
 	ConfigURL         = "config_url"
 	ClaimName         = "claim_name"
 	ClaimUserinfo     = "claim_userinfo"
+	Issuer            = "issuer"
 	RolePolicy        = "role_policy"
 	DisplayName       = "display_name"
 	UserReadableClaim = "user_readable_claim"
@@ -99,6 +100,11 @@ var (
 		config.KV{
 			Key:   ClaimUserinfo,
 			Value: "",
+		},
+		config.KV{
+			Key:           Issuer,
+			Value:         "",
+			HiddenIfEmpty: true,
 		},
 		config.KV{
 			Key:   RolePolicy,

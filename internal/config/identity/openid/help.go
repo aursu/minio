@@ -74,6 +74,12 @@ var (
 			Type:        "string",
 		},
 		config.HelpKV{
+			Key:         Issuer,
+			Description: `Comma separated issuers the provider's tokens may carry in 'iss', instead of the discovery document's issuer, e.g. when tokens are issued under another host name` + defaultHelpPostfix(Issuer),
+			Optional:    true,
+			Type:        "csv",
+		},
+		config.HelpKV{
 			Key:         ClaimUserinfo,
 			Description: `Enable fetching claims from UserInfo Endpoint for authenticated user` + defaultHelpPostfix(ClaimUserinfo),
 			Optional:    true,

@@ -1608,6 +1608,11 @@ func (sys *IAMSys) purgeExpiredCredentialsForExternalSSO(ctx context.Context) {
 		//
 		// If there is no roleARN mapped to the user, the user may be
 		// coming from a policy claim based openid provider.
+		// Only OpenID subjects: internal users with temporary credentials
+		// or access keys are not the provider's to judge (fork note 135).
+		if !puInfo.openID {
+			continue
+		}
 		roleArns := puInfo.roleArns.ToSlice()
 		var roleArn string
 		if len(roleArns) == 0 {
