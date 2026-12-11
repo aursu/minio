@@ -96,6 +96,34 @@ The access key provided for the replication *target* cluster should have these m
 
 Please note that the permissions required by the admin user on the target cluster can be more fine grained to exclude permissions like "s3:ReplicateDelete", "s3:GetBucketObjectLockConfiguration" etc depending on whether delete replication rules are set up or if object locking is disabled on `destbucket`. The above policies assume that replication of objects, tags and delete marker replication are all enabled on object lock enabled buckets. A sample script to setup replication is provided [here](setup_replication.sh)
 
+### The replication request marker
+
+The source marks each request it sends to the target with the header
+`X-Minio-Source-Replication-Request`. The target treats a request with
+this header as a replica write: it does not replicate it onwards.
+
+From aursu.14 on, the target accepts the header only from a caller that
+holds at least one of `s3:ReplicateObject`, `s3:ReplicateDelete` or
+`s3:ReplicateTags` on the bucket or object of the request, through its IAM
+policy (root holds all three). A bucket policy does not count. Any other
+request that carries the header is refused with `403 AccessDenied`; the
+header is not dropped, because it may be part of what the request signs.
+Likewise, the replica status `X-Amz-Replication-Status: REPLICA` is set
+only by the server, and only for a caller with `s3:ReplicateObject`; a
+client can no longer store it as object metadata.
+
+Before aursu.14 any caller with write access could send the header and
+have its write treated as a replica.
+
+Who notices:
+
+- Replication whose target access key holds none of the three actions.
+  The minimal target policy above grants them; replication with it was
+  measured between aursu.13 and aursu.14 in all four version pairs.
+- Scripts or tools that set `X-Minio-Source-Replication-Request` or
+  `X-Amz-Replication-Status` themselves: they now need the replicate
+  permissions, or must stop sending the headers.
+
 To set up replication from a source bucket `srcbucket` on myminio cluster to a bucket `destbucket` on the target minio cluster with endpoint https://replica-endpoint:9000, use:
 ```
 mc replicate add myminio/srcbucket --priority 1 --remote-bucket https://accessKey:secretKey@replica-endpoint:9000/destbucket 

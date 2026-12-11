@@ -248,11 +248,13 @@ Following example shows LDAP users full programmatic access to a LDAP user-speci
 
 #### Common information available in all requests
 
+Where the server takes the value of every condition key from, and what a request can no longer set, is in [Policy condition values](../iam/policy-condition-values.md).
+
 - `aws:CurrentTime` - This can be used for conditions that check the date and time.
 - `aws:EpochTime` - This is the date in epoch or Unix time, for use with date/time conditions.
 - `aws:PrincipalType` - This value indicates whether the principal is an account (Root credential), user (MinIO user), or assumed role (STS)
 - `aws:SecureTransport` - This is a Boolean value that represents whether the request was sent over TLS.
-- `aws:SourceIp` - This is the requester's IP address, for use with IP address conditions. If running behind Nginx like proxies, MinIO preserve's the source IP.
+- `aws:SourceIp` - This is the requester's IP address, for use with IP address conditions. It is the address of the connection peer; behind a proxy, list the proxy in `trusted_proxies` so that the client address is taken from its forwarding header (see [Client address behind a proxy](../config/README.md#client-address-behind-a-proxy)).
 
 ```
 {
