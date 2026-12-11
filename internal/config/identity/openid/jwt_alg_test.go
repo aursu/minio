@@ -119,7 +119,7 @@ func (idp *algTestIDP) config(t *testing.T, populate bool) *Config {
 		Enabled: true,
 		pubKeys: publicKeys{
 			RWMutex: &sync.RWMutex{},
-			pkMap:   map[string]any{},
+			pkMap:   map[arn.ARN]map[string]any{},
 		},
 		arnProviderCfgsMap: map[arn.ARN]*providerCfg{
 			DummyRoleARN: &provider,

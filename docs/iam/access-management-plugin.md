@@ -140,6 +140,8 @@ The JSON body structure can be seen from this sample:
 
 </details>
 
+With the plugin configured, MinIO does not apply the inline policy of a service account or of temporary credentials (a session policy) itself: the plugin decides alone. The claims `sa-policy` and `sessionPolicy` (base64-encoded JSON) reach it in `input.claims`; a plugin that does not apply them grants such credentials whatever their parent may do.
+
 The response expected by MinIO, is a JSON body with a boolean:
 
 ```json

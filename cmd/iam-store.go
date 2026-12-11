@@ -19,6 +19,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -1965,6 +1966,19 @@ func (store *IAMStoreSys) DeleteUser(ctx context.Context, accessKey string, user
 				}
 			}
 		}
+		// Temporary credentials live in iamSTSAccountsMap (SetTempUser),
+		// not in iamUsersMap (fork note 135).
+		for stsKey, ui := range cache.iamSTSAccountsMap {
+			if ui.Credentials.ParentUser != accessKey {
+				continue
+			}
+			_ = store.deleteUserIdentity(ctx, stsKey, stsUser)
+			delete(cache.iamSTSAccountsMap, stsKey)
+			delete(cache.iamUsersMap, stsKey)
+			if store.group != nil {
+				store.group.Forget(stsKey)
+			}
+		}
 	}
 
 	// It is ok to ignore deletion error on the mapped policy
@@ -2092,6 +2106,11 @@ func (store *IAMStoreSys) DeleteUsers(ctx context.Context, users []string) error
 		} else if cred.IsTemp() {
 			userType = stsUser
 		}
+		// The purges of external users call this: an internal user is
+		// never one of theirs (fork note 135).
+		if userType == regUser {
+			continue
+		}
 
 		if usersToDelete.Contains(user) || usersToDelete.Contains(cred.ParentUser) {
 			// Delete this user account and its policy mapping
@@ -2112,6 +2131,23 @@ func (store *IAMStoreSys) DeleteUsers(ctx context.Context, users []string) error
 			deleted = true
 		}
 	}
+	// Temporary credentials live in iamSTSAccountsMap (SetTempUser), not
+	// in iamUsersMap: the purges of LDAP and OpenID users ask for these to
+	// go as well (fork note 135). The parent's own policy mapping stays:
+	// it is the administrator's.
+	for stsKey, ui := range cache.iamSTSAccountsMap {
+		if !usersToDelete.Contains(stsKey) && !usersToDelete.Contains(ui.Credentials.ParentUser) {
+			continue
+		}
+		err := store.deleteUserIdentity(ctx, stsKey, stsUser)
+		iamLogIf(GlobalContext, err)
+		delete(cache.iamSTSAccountsMap, stsKey)
+		delete(cache.iamUsersMap, stsKey)
+		if store.group != nil {
+			store.group.Forget(stsKey)
+		}
+		deleted = true
+	}
 
 	if deleted {
 		cache.updatedAt = time.Now()
@@ -2124,6 +2160,22 @@ func (store *IAMStoreSys) DeleteUsers(ctx context.Context, users []string) error
 type ParentUserInfo struct {
 	subClaimValue string
 	roleArns      set.StringSet
+	// openID: the parent is an OpenID subject, the hash of the session's
+	// sub and iss (AssumeRoleWithSSO); only those are asked by the OpenID
+	// purge (fork note 135).
+	openID bool
+}
+
+// isOpenIDParent reports whether parentUser is the parent AssumeRoleWithSSO
+// derives from the token's sub and iss.
+func isOpenIDParent(parentUser string, claims *jwt.MapClaims) bool {
+	sub, okSub := claims.Lookup(subClaim)
+	iss, okIss := claims.Lookup(issClaim)
+	if !okSub || !okIss || sub == "" {
+		return false
+	}
+	h := sha256.Sum256([]byte("openid:" + sub + ":" + iss))
+	return parentUser == base64.RawURLEncoding.EncodeToString(h[:])
 }
 
 // GetAllParentUsers - returns all distinct "parent-users" associated with STS
@@ -2135,13 +2187,28 @@ func (store *IAMStoreSys) GetAllParentUsers() map[string]ParentUserInfo {
 	cache := store.rlock()
 	defer store.runlock()
 
-	return store.getParentUsers(cache)
+	return store.getParentUsers(cache, true)
 }
 
 // assumes store is locked by caller.
-func (store *IAMStoreSys) getParentUsers(cache *iamCache) map[string]ParentUserInfo {
+// withTemp: also parents with temporary credentials only, which live in
+// iamSTSAccountsMap (SetTempUser) - the purges must see them (fork note 135);
+// the user listing (GetAllSTSUserMappings) keeps listing parents of access
+// keys only.
+func (store *IAMStoreSys) getParentUsers(cache *iamCache, withTemp bool) map[string]ParentUserInfo {
 	res := map[string]ParentUserInfo{}
+	identities := make([]UserIdentity, 0, len(cache.iamUsersMap)+len(cache.iamSTSAccountsMap))
 	for _, ui := range cache.iamUsersMap {
+		identities = append(identities, ui)
+	}
+	if withTemp {
+		for key, ui := range cache.iamSTSAccountsMap {
+			if _, ok := cache.iamUsersMap[key]; !ok {
+				identities = append(identities, ui)
+			}
+		}
+	}
+	for _, ui := range identities {
 		cred := ui.Credentials
 		// Only consider service account or STS credentials with
 		// non-empty session tokens.
@@ -2186,16 +2253,19 @@ func (store *IAMStoreSys) getParentUsers(cache *iamCache) map[string]ParentUserI
 		if ok {
 			roleArn = s
 		}
+		openID := isOpenIDParent(cred.ParentUser, claims)
 		v, ok := res[cred.ParentUser]
 		if ok {
 			res[cred.ParentUser] = ParentUserInfo{
 				subClaimValue: subClaimValue,
 				roleArns:      v.roleArns.Union(set.CreateStringSet(roleArn)),
+				openID:        v.openID || openID,
 			}
 		} else {
 			res[cred.ParentUser] = ParentUserInfo{
 				subClaimValue: subClaimValue,
 				roleArns:      set.CreateStringSet(roleArn),
+				openID:        openID,
 			}
 		}
 	}
@@ -2224,7 +2294,7 @@ func (store *IAMStoreSys) GetAllSTSUserMappings(userPredicate func(string) bool)
 		return true
 	})
 
-	for user := range store.getParentUsers(cache) {
+	for user := range store.getParentUsers(cache, false) {
 		if _, ok := stsMap[user]; !ok {
 			if userPredicate != nil && !userPredicate(user) {
 				continue

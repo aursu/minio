@@ -50,6 +50,7 @@ const (
 	ConfigURL         = "config_url"
 	ClaimName         = "claim_name"
 	ClaimUserinfo     = "claim_userinfo"
+	Issuer            = "issuer"
 	RolePolicy        = "role_policy"
 	DisplayName       = "display_name"
 	UserReadableClaim = "user_readable_claim"
@@ -99,6 +100,11 @@ var (
 		config.KV{
 			Key:   ClaimUserinfo,
 			Value: "",
+		},
+		config.KV{
+			Key:           Issuer,
+			Value:         "",
+			HiddenIfEmpty: true,
 		},
 		config.KV{
 			Key:   RolePolicy,
@@ -206,7 +212,7 @@ func LookupConfig(s config.Config, transport http.RoundTripper, closeRespFn func
 		ProviderCfgs:       map[string]*providerCfg{},
 		pubKeys: publicKeys{
 			RWMutex: &sync.RWMutex{},
-			pkMap:   map[string]any{},
+			pkMap:   map[arn.ARN]map[string]any{},
 		},
 		roleArnPolicyMap: map[arn.ARN]string{},
 		transport:        openIDClientTransport,
@@ -632,7 +638,9 @@ func (r Config) LookupUser(roleArn, userid string) (provider.User, error) {
 	// mapped.
 	arnVal, _ := arn.Parse(roleArn)
 	pCfg, ok := r.arnProviderCfgsMap[arnVal]
-	if ok {
+	// A provider without a vendor cannot be asked (fork note 135): before,
+	// its nil provider ended the hourly purge, and the server, in a panic.
+	if ok && pCfg.provider != nil {
 		user, err := pCfg.provider.LookupUser(userid)
 		if err != nil && err != provider.ErrAccessTokenExpired {
 			return user, err

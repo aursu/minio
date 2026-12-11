@@ -96,6 +96,12 @@ func metricsRequestAuthenticate(req *http.Request) (*xjwt.MapClaims, []string, b
 	}); err != nil {
 		return claims, nil, false, errAuthentication
 	}
+	// The token proves that its sender holds the access key's secret; the
+	// claims in it are the sender's choice. The credential's claims are
+	// the server's own (the session token's, for derived credentials), plus
+	// the issuer AuthMiddleware checks (fork note 135).
+	trusted := xjwt.NewMapClaims()
+	trusted.AccessKey = claims.AccessKey
 	owner := true
 	var groups []string
 	if globalActiveCred.AccessKey != claims.AccessKey {
@@ -111,7 +117,7 @@ func metricsRequestAuthenticate(req *http.Request) (*xjwt.MapClaims, []string, b
 			return nil, nil, false, errAuthentication
 		}
 
-		maps.Copy(claims.MapClaims, eclaims)
+		maps.Copy(trusted.MapClaims, eclaims)
 
 		// if root access is disabled, disable all its service accounts and temporary credentials.
 		if ucred.ParentUser == globalActiveCred.AccessKey && !globalAPIConfig.permitRootAccess() {
@@ -127,8 +133,11 @@ func metricsRequestAuthenticate(req *http.Request) (*xjwt.MapClaims, []string, b
 
 		groups = ucred.Groups
 	}
+	if iss, ok := claims.MapClaims["iss"]; ok {
+		trusted.MapClaims["iss"] = iss
+	}
 
-	return claims, groups, owner, nil
+	return trusted, groups, owner, nil
 }
 
 // newCachedAuthToken returns the cached token.

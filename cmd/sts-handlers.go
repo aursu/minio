@@ -475,6 +475,17 @@ func (sts *stsAPIHandlers) AssumeRoleWithSSO(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// The token's claims are signed into the session; MinIO's own claim
+	// names in it would be read as MinIO's (a roleArn picks a role's
+	// policy before the policy claim). They are the server's to set (fork
+	// note 135).
+	for _, name := range []string{
+		roleArnClaim, parentClaim, iamPolicyClaimNameSA(), policy.SessionPolicyName,
+		sessionPolicyNameExtracted, "accessKey", tokenRevokeTypeClaim, ldapUser, ldapUserN,
+	} {
+		delete(claims, name)
+	}
+
 	var policyName string
 	if isRolePolicyProvider {
 		// If roleArn is used, we set it as a claim, and use the
@@ -918,6 +929,10 @@ func (sts *stsAPIHandlers) AssumeRoleWithCertificate(w http.ResponseWriter, r *h
 		writeSTSErrorResponse(ctx, w, ErrSTSMissingParameter, errors.New("certificate subject CN cannot be empty"))
 		return
 	}
+	if !validCertificatePolicyName(certificate.Subject.CommonName) {
+		writeSTSErrorResponse(ctx, w, ErrSTSInvalidParameterValue, errors.New("certificate subject CN is not a policy name"))
+		return
+	}
 
 	expiry, err := globalIAMSys.STSTLSConfig.GetExpiryDuration(r.Form.Get(stsDurationSeconds))
 	if err != nil {
@@ -1132,4 +1147,21 @@ func (sts *stsAPIHandlers) AssumeRoleWithCustomToken(w http.ResponseWriter, r *h
 	response.Result.AssumedUser = parentUser
 	response.Metadata.RequestID = w.Header().Get(xhttp.AmzRequestID)
 	writeSuccessResponseXML(w, encodeResponse(response))
+}
+
+// validCertificatePolicyName reports whether a client certificate's common
+// name can stand for one policy name (fork note 135). The name is the
+// session's policy and part of the path of its policy mapping: a comma
+// would name more policies than the certificate's issuer meant, and a
+// separator or a dot-dot segment would point the mapping elsewhere.
+func validCertificatePolicyName(name string) bool {
+	if strings.ContainsAny(name, ",/\\") || strings.Contains(name, "..") {
+		return false
+	}
+	for _, c := range name {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return true
 }
