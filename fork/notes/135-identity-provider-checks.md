@@ -40,7 +40,9 @@ Date: 2026-12-10.
    are kept in `iamSTSAccountsMap`, which `DeleteUser`, `DeleteUsers` and
    `getParentUsers` did not walk. Now deleting a user, and the hourly
    purges of LDAP and OpenID users, remove them, and a parent with
-   temporary credentials only is a parent for the purge. The parent's own
+   temporary credentials only is a parent for the purge (the user listing,
+   which uses the same walk, keeps listing parents of access keys only:
+   `getParentUsers(…, withTemp)`). The parent's own
    policy mapping stays: it is the administrator's configuration. The
    OpenID purge asks the provider only about parents that are OpenID
    subjects (the hash of the session's `sub` and `iss`), and

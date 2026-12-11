@@ -2187,22 +2187,25 @@ func (store *IAMStoreSys) GetAllParentUsers() map[string]ParentUserInfo {
 	cache := store.rlock()
 	defer store.runlock()
 
-	return store.getParentUsers(cache)
+	return store.getParentUsers(cache, true)
 }
 
 // assumes store is locked by caller.
-func (store *IAMStoreSys) getParentUsers(cache *iamCache) map[string]ParentUserInfo {
+// withTemp: also parents with temporary credentials only, which live in
+// iamSTSAccountsMap (SetTempUser) - the purges must see them (fork note 135);
+// the user listing (GetAllSTSUserMappings) keeps listing parents of access
+// keys only.
+func (store *IAMStoreSys) getParentUsers(cache *iamCache, withTemp bool) map[string]ParentUserInfo {
 	res := map[string]ParentUserInfo{}
-	// Temporary credentials live in iamSTSAccountsMap (SetTempUser): a
-	// parent with temporary credentials only is a parent too (fork note
-	// 135).
 	identities := make([]UserIdentity, 0, len(cache.iamUsersMap)+len(cache.iamSTSAccountsMap))
 	for _, ui := range cache.iamUsersMap {
 		identities = append(identities, ui)
 	}
-	for key, ui := range cache.iamSTSAccountsMap {
-		if _, ok := cache.iamUsersMap[key]; !ok {
-			identities = append(identities, ui)
+	if withTemp {
+		for key, ui := range cache.iamSTSAccountsMap {
+			if _, ok := cache.iamUsersMap[key]; !ok {
+				identities = append(identities, ui)
+			}
 		}
 	}
 	for _, ui := range identities {
@@ -2291,7 +2294,7 @@ func (store *IAMStoreSys) GetAllSTSUserMappings(userPredicate func(string) bool)
 		return true
 	})
 
-	for user := range store.getParentUsers(cache) {
+	for user := range store.getParentUsers(cache, false) {
 		if _, ok := stsMap[user]; !ok {
 			if userPredicate != nil && !userPredicate(user) {
 				continue
