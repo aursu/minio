@@ -685,10 +685,10 @@ func TestAdminAccessKeyChecks(t *testing.T) {
 			}
 			return "present"
 		}
-		run := func(k akCred, opts madmin.SpeedtestOpts) (error, string) {
+		run := func(k akCred, opts madmin.SpeedtestOpts) (string, error) {
 			ch, err := e.adm(k).Speedtest(ctx, opts)
 			if err != nil {
-				return err, ""
+				return "", err
 			}
 			last := ""
 			for r := range ch {
@@ -701,34 +701,34 @@ func TestAdminAccessKeyChecks(t *testing.T) {
 					}
 				}
 			}
-			return nil, last
+			return last, nil
 		}
 		small := madmin.SpeedtestOpts{Size: 64 << 10, Concurrency: 2, Duration: 2 * time.Second}
 
 		e.row("E0a", "s1diag (policy diagnostics): PUT s1victim/speedtest/x.txt over S3 (control)", true, e.put(ctx, diag, akVictim, "speedtest/x.txt"), "")
 		e.row("E0b", "s1diag: DELETE s1victim/speedtest/keep.txt over S3 (control)", true, e.s3(diag).RemoveObject(ctx, akVictim, "speedtest/keep.txt", minio.RemoveObjectOptions{}), "s1victim/speedtest/keep.txt: "+stat(akVictim, "speedtest/keep.txt"))
-		e.row("E0c", "s1plain (readwrite, no admin grant): speedtest (control)", true, func() error { err, _ := run(plain, small); return err }(), "")
+		e.row("E0c", "s1plain (readwrite, no admin grant): speedtest (control)", true, func() error { _, err := run(plain, small); return err }(), "")
 
 		o := small
 		o.Bucket = akVictim
-		err, res := run(diag, o)
+		res, err := run(diag, o)
 		e.row("E1", "s1diag: speedtest bucket=s1victim, 2 s, 2 x 64 KiB", true, err, res)
 		e.info("E1b", "  after E1: s1victim/speedtest/keep.txt (written by root before)", stat(akVictim, "speedtest/keep.txt")+"; s1victim/other/keep.txt: "+stat(akVictim, "other/keep.txt")+"; under speedtest/: "+count(akVictim, "speedtest/"))
 
 		o.Bucket = akLock
-		err, res = run(diag, o)
+		res, err = run(diag, o)
 		e.row("E2", "s1diag: speedtest bucket=s1lock (object lock on, versioned)", true, err, res)
 		e.info("E2b", "  after E2: s1lock/speedtest/locked.txt (COMPLIANCE, retain 24 h)", stat(akLock, "speedtest/locked.txt")+"; s1lock/other/locked-bucket-plain.txt: "+stat(akLock, "other/locked-bucket-plain.txt")+"; under speedtest/: "+count(akLock, "speedtest/"))
 
 		o.Bucket = akPub
 		o.NoClear = true
-		err, res = run(diag, o)
+		res, err = run(diag, o)
 		e.row("E3", "s1diag: speedtest bucket=s1pub, noclear=true", true, err, res)
 		e.info("E3b", "  after E3: left under s1pub/speedtest/", count(akPub, "speedtest/"))
 
 		o = small
 		o.Bucket = "s1nosuchbucket"
-		err, res = run(diag, o)
+		res, err = run(diag, o)
 		e.row("E4", "s1diag: speedtest bucket=s1nosuchbucket", true, err, res)
 
 		// The freeze: S3 requests of others while s1diag's speedtest runs.
