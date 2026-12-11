@@ -187,6 +187,10 @@ func TestConditionValuesFromStoredStateAndBody(t *testing.T) {
 	lock("R2", "PutObjectRetention, body COMPLIANCE, header mode GOVERNANCE", "rita", "r2.txt", "retention=", map[string]string{"X-Amz-Object-Lock-Mode": "GOVERNANCE"}, retXML("COMPLIANCE"), false)
 	lock("H1", "PutObjectLegalHold, body ON", "hank", "h0.txt", "legal-hold=", nil, holdXML("ON"), true)
 	lock("H2", "PutObjectLegalHold, body OFF, header ON", "hank", "h0.txt", "legal-hold=", map[string]string{"X-Amz-Object-Lock-Legal-Hold": "ON"}, holdXML("OFF"), false)
+	code, got := send("hank", "PUT", "/no-such-bucket/h0.txt", "legal-hold=", nil, holdXML("ON"), true)
+	if code != http.StatusForbidden {
+		t.Errorf("H3 PutObjectLegalHold on a missing bucket, without a grant there: got %d, want 403: %s", code, got)
+	}
 
 	// ---- A copy source's version.
 	v1 := put(lb, "v.txt", "", []byte("SECRET-old-version"))
@@ -251,7 +255,7 @@ func TestConditionValuesFromStoredStateAndBody(t *testing.T) {
 	if err != nil {
 		c.Fatalf("presign: %v", err)
 	}
-	code, got := send("", "PUT", freshPut.Path, freshPut.RawQuery, nil, []byte("x"), false)
+	code, got = send("", "PUT", freshPut.Path, freshPut.RawQuery, nil, []byte("x"), false)
 	expect("G0", "presigned PUT used at once (control)", code, got, true, "")
 	oldPut, err := ginaClient.Presign(ctx, http.MethodPut, b, "age/old.txt", time.Hour, nil)
 	if err != nil {
