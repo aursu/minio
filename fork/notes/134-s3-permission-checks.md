@@ -19,15 +19,22 @@ Date: 2026-12-10. Stacked on note 132 (PR of `fix/condition-keys-copy-source`).
    caller holds none of `s3:ReplicateObject`, `s3:ReplicateDelete`,
    `s3:ReplicateTags` on its bucket or object
    (`isUnauthorizedReplicationRequest`). The request is refused, not
-   stripped: the marker may be a signed header. CreateMultipartUpload asks
-   `s3:ReplicateObject` for an `X-Amz-Replication-Status: REPLICA`, as
-   PutObject does.
+   stripped: the marker may be a signed header. The replica status
+   (`X-Amz-Replication-Status: REPLICA`, which keeps an object from being
+   replicated) is the server's to set: it is no longer one of the
+   `supportedHeaders` a request's headers, query or an archive entry's PAX
+   records put into the metadata; PutObject, CreateMultipartUpload,
+   CopyObject and PutObjectExtract set it after checking
+   `s3:ReplicateObject`. PAX records named `X-Minio-Source-*` are ignored.
 3. **Lookups before the permission check.** GetObjectTagging, HEAD (proxy
    errors) and DeleteObjectTagging read the object, or ask the replication
    target, before they check the caller's permission. A caller who may
    neither do the action without regard to the object's tags nor list the
    bucket now gets `AccessDenied` for a missing key or version
-   (`mayLearnObjectAbsence`), as GetObject decides. DeleteObjectTagging
+   (`mayLearnObjectAbsence`), as GetObject decides; so does
+   PutObjectRetention for a missing bucket, a bucket without object lock
+   and a missing key. GetObjectTagging adds `X-Minio-Tagging-Proxied` only
+   to an answer the caller may see. DeleteObjectTagging
    checks the signature first, and before it proxies the request to a
    replication target it checks the permission with the target's tags.
 4. **Archives.** Listing inside a zip (`X-Minio-Extract`) needs
@@ -63,7 +70,10 @@ Date: 2026-12-10. Stacked on note 132 (PR of `fix/condition-keys-copy-source`).
 
 - `TestS3PermissionChecks` (full test server, IAM users): retention E1–E9,
   replication marker W0–W6, lookups C1–C5, archive listing G3, extract
-  retention G4b. Fails on the code before this note in every probe it names.
+  retention G4b, replica status W7, W8, W10, PutObjectRetention C6, C7.
+  Fails on the code before this note in every probe it names (W7–C7 were
+  added after an independent review found the replica status open by
+  other inputs).
 - `TestPostPolicyFanOutSignedList`: list not named, entries outside the
   pinned or prefixed key, entries inside it; conditions on
   `x-minio-meta-*` and `content-language`.
