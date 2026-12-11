@@ -139,6 +139,48 @@ var userMetadataKeyPrefixes = []string{
 	"x-minio-meta-",
 }
 
+// setUploadSettings passes the policy check the tags and the storage class
+// (names: X-Amz-Tagging, X-Amz-Storage-Class) that extractMetadataFromReq
+// gives the upload, in requestTaggingHeader and requestStorageClassHeader
+// (fork note 132): the header when it is present, even empty, otherwise the
+// query parameter whose name matches in any spelling. A setting given more
+// than once - a repeated header, a repeated parameter, a parameter in two
+// spellings - has no one value the upload and the policy would both act
+// on, so the request is refused. The client's own headers stay as they
+// are: they may be signed.
+func setUploadSettings(r *http.Request, names ...string) APIErrorCode {
+	for _, name := range names {
+		name = http.CanonicalHeaderKey(name)
+		if len(r.Header[name]) > 1 {
+			return ErrInvalidArgument
+		}
+		var query []string
+		for key, values := range r.Form {
+			if http.CanonicalHeaderKey(key) == name {
+				query = append(query, values...)
+			}
+		}
+		if len(query) > 1 {
+			return ErrInvalidArgument
+		}
+		value := r.Header.Get(name)
+		if _, ok := r.Header[name]; !ok && len(query) == 1 {
+			value = query[0]
+		}
+		r.Header.Set(uploadSettingHeader(name), value)
+	}
+	return ErrNone
+}
+
+// uploadSettingHeader is the server-only header that carries a setting to
+// the policy check.
+func uploadSettingHeader(name string) string {
+	if name == http.CanonicalHeaderKey(xhttp.AmzStorageClass) {
+		return requestStorageClassHeader
+	}
+	return requestTaggingHeader
+}
+
 // extractMetadataFromReq extracts metadata from HTTP header and HTTP queryString.
 func extractMetadataFromReq(ctx context.Context, r *http.Request) (metadata map[string]string, err error) {
 	return extractMetadata(ctx, textproto.MIMEHeader(r.Form), textproto.MIMEHeader(r.Header))

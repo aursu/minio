@@ -358,11 +358,7 @@ func (api objectAPIHandlers) ListBucketsHandler(w http.ResponseWriter, r *http.R
 	}
 
 	if s3Error == ErrAccessDenied {
-		// Set prefix value for "s3:prefix" policy conditionals.
-		r.Header.Set("prefix", "")
-
-		// Set delimiter value for "s3:delimiter" policy conditionals.
-		r.Header.Set("delimiter", SlashSeparator)
+		setListConditionValues(r)
 
 		n := 0
 		// Use the following trick to filter in place
@@ -1175,6 +1171,21 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(errCode), r.URL)
 		return
 	}
+
+	// The form's tagging field is what the upload stores, so it, not an HTTP
+	// header, is what conditions on request tags see (fork note 132).
+	r.Header.Del(xhttp.AmzObjectTagging)
+	if formTagging := formValues.Get(postPolicyBucketTagging); formTagging != "" {
+		formTags, err := tags.ParseObjectXML(strings.NewReader(formTagging))
+		if err != nil {
+			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrMalformedPOSTRequest), r.URL)
+			return
+		}
+		r.Header.Set(xhttp.AmzObjectTagging, formTags.String())
+	}
+	// The other x-amz-* settings (storage class, encryption, object lock)
+	// come from the form too.
+	r = r.WithContext(context.WithValue(r.Context(), postFormFieldsKey{}, formValues))
 
 	// Once signature is validated, check if the user has
 	// explicit permissions for the user.

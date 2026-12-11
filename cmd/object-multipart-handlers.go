@@ -80,6 +80,11 @@ func (api objectAPIHandlers) NewMultipartUploadHandler(w http.ResponseWriter, r 
 		return
 	}
 
+	if s3Error := setUploadSettings(r, xhttp.AmzObjectTagging, xhttp.AmzStorageClass); s3Error != ErrNone {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+		return
+	}
+
 	if s3Error := checkRequestAuthType(ctx, r, policy.PutObjectAction, bucket, object); s3Error != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
@@ -91,8 +96,9 @@ func (api objectAPIHandlers) NewMultipartUploadHandler(w http.ResponseWriter, r 
 		AutoEncrypt: globalAutoEncryption,
 	})
 
-	// Validate storage class metadata if present
-	if sc := r.Header.Get(xhttp.AmzStorageClass); sc != "" {
+	// Validate storage class metadata if present: the header's or the
+	// query's (setUploadSettings).
+	if sc := r.Header.Get(requestStorageClassHeader); sc != "" {
 		if !storageclass.IsValid(sc) {
 			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrInvalidStorageClass), r.URL)
 			return
@@ -154,7 +160,9 @@ func (api objectAPIHandlers) NewMultipartUploadHandler(w http.ResponseWriter, r 
 		extractSSEReplicationMetadata(r.Header, metadata)
 	}
 
-	if objTags := r.Header.Get(xhttp.AmzObjectTagging); objTags != "" {
+	// The tags the policy check saw, from the header or the query
+	// (setUploadSettings).
+	if objTags := r.Header.Get(requestTaggingHeader); objTags != "" {
 		if _, err := tags.ParseObjectTags(objTags); err != nil {
 			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 			return
@@ -299,6 +307,13 @@ func (api objectAPIHandlers) CopyObjectPartHandler(w http.ResponseWriter, r *htt
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrInvalidCopySource), r.URL)
 		return
 	}
+	// A copy source comes from a header, so the check that refuses the meta
+	// and reserved buckets for a request naming them in its URL
+	// (setRequestValidityMiddleware) does not see it (fork note 132).
+	if isMinioMetaBucket(srcBucket) || isMinioReservedBucket(srcBucket) {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAllAccessDisabled), r.URL)
+		return
+	}
 
 	if vid != "" && vid != nullVersionID {
 		_, err := uuid.Parse(vid)
@@ -312,7 +327,7 @@ func (api objectAPIHandlers) CopyObjectPartHandler(w http.ResponseWriter, r *htt
 		}
 	}
 
-	if s3Error := checkRequestAuthType(ctx, r, policy.GetObjectAction, srcBucket, srcObject); s3Error != ErrNone {
+	if s3Error := checkCopySourceAuth(ctx, r, objectAPI, policy.GetObjectAction, srcBucket, srcObject, vid); s3Error != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
 	}

@@ -457,7 +457,9 @@ func (r *BatchJobKeyRotateV1) Validate(ctx context.Context, job BatchJobRequest,
 		return errInvalidArgument
 	}
 
-	if r.Bucket == "" {
+	if isReservedOrInvalidBucket(r.Bucket, false) {
+		// Not a bucket of the S3 API, see BatchJobReplicateV1.Validate
+		// (fork note 132).
 		return errInvalidArgument
 	}
 

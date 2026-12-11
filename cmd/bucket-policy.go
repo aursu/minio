@@ -18,10 +18,9 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
-	"maps"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -75,6 +74,84 @@ func getSTSConditionValues(r *http.Request, lc string, cred auth.Credentials) ma
 	return m
 }
 
+// Headers the server sets on a request after its own checks; a request
+// carrying any X-Minio-Internal- header is refused before that
+// (setRequestLimitMiddleware), so their values come from the server only
+// (fork note 132).
+var (
+	// The object's stored tags, for conditions on existing tags.
+	storedObjectTagsHeader = ReservedMetadataPrefix + "Stored-Object-Tagging"
+	// The age of a presigned request's signature.
+	signatureAgeHeader = ReservedMetadataPrefix + "Signature-Age"
+	// The prefix and delimiter of a whole-bucket listing check.
+	listPrefixHeader    = ReservedMetadataPrefix + "List-Prefix"
+	listDelimiterHeader = ReservedMetadataPrefix + "List-Delimiter"
+	// The tags and the storage class the request stores, set by the
+	// handlers that store them (setUploadSettings); empty: none.
+	requestTaggingHeader      = ReservedMetadataPrefix + "Request-Tagging"
+	requestStorageClassHeader = ReservedMetadataPrefix + "Request-Storage-Class"
+	// The version a check is about, when it is not the request's own
+	// versionId: a copy's source.
+	requestVersionIDHeader = ReservedMetadataPrefix + "Request-Version-Id"
+	// The legal hold status from a PutObjectLegalHold body.
+	requestLegalHoldHeader = ReservedMetadataPrefix + "Request-Legal-Hold"
+)
+
+// setListConditionValues sets the s3:prefix and s3:delimiter values a
+// handler checks s3:ListBucket with for a whole bucket: an empty prefix
+// and "/". They travel in server-only headers: condition values take the
+// prefix and delimiter from the query otherwise, and r.Form is rebuilt
+// from the URL on every authorization (getRequestAuthType), so it cannot
+// carry them (fork note 132).
+func setListConditionValues(r *http.Request) {
+	r.Header.Set(listPrefixHeader, "")
+	r.Header.Set(listDelimiterHeader, SlashSeparator)
+}
+
+// postFormFieldsKey is the request context key under which a POST policy
+// upload passes its form fields (http.Header, canonical names): its
+// x-amz-* settings come from them, so conditions read them in place of the
+// POST's HTTP headers (fork note 132).
+type postFormFieldsKey struct{}
+
+// setStoredObjectTags makes the object's stored tags what policy conditions
+// on existing object tags see. A handler that does not call it gets no
+// existing tags, so such a condition does not hold.
+func setStoredObjectTags(r *http.Request, userTags string) {
+	r.Header.Set(storedObjectTagsHeader, userTags)
+}
+
+// loadStoredObjectTags sets the object's stored tags as condition values
+// (setStoredObjectTags) for a handler that checks before it reads the
+// object, so that a Deny on an existing tag applies there as on GET (fork
+// note 132). An object that cannot be read gives none: the handler's own
+// read reports the error after its checks, as before.
+func loadStoredObjectTags(ctx context.Context, r *http.Request, objAPI ObjectLayer, bucket, object string, opts ObjectOptions) {
+	userTags := ""
+	if bucket == "" || object == "" {
+		setStoredObjectTags(r, userTags)
+		return
+	}
+	if oi, err := objAPI.GetObjectInfo(ctx, bucket, object, opts); err == nil {
+		userTags = oi.UserTags
+	}
+	setStoredObjectTags(r, userTags)
+}
+
+// checkCopySourceAuth checks action on a copy source with the source's
+// version and stored tags as condition values, and clears both, so that
+// the checks on the destination see neither (fork note 132).
+func checkCopySourceAuth(ctx context.Context, r *http.Request, objAPI ObjectLayer, action policy.Action, bucket, object, versionID string) APIErrorCode {
+	loadStoredObjectTags(ctx, r, objAPI, bucket, object, ObjectOptions{
+		VersionID: versionID,
+		Versioned: globalBucketVersioningSys.PrefixEnabled(bucket, object),
+	})
+	r.Header.Set(requestVersionIDHeader, versionID)
+	defer r.Header.Del(storedObjectTagsHeader)
+	defer r.Header.Del(requestVersionIDHeader)
+	return checkRequestAuthTypeWithVID(ctx, r, action, bucket, object, versionID)
+}
+
 func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[string][]string {
 	currTime := UTCNow()
 
@@ -100,11 +177,11 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 		}
 	}
 
+	// A copy's versionId parameter names the destination's version; the
+	// source's comes in requestVersionIDHeader (checkCopySourceAuth).
 	vid := r.Form.Get(xhttp.VersionID)
-	if vid == "" {
-		if u, err := url.Parse(r.Header.Get(xhttp.AmzCopySource)); err == nil {
-			vid = u.Query().Get(xhttp.VersionID)
-		}
+	if values := r.Header.Values(requestVersionIDHeader); len(values) > 0 {
+		vid = values[0]
 	}
 
 	authType := getRequestAuthType(r)
@@ -153,67 +230,100 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 		args["LocationConstraint"] = []string{lc}
 	}
 
-	cloneHeader := r.Header.Clone()
-	if v := cloneHeader.Get("x-amz-signature-age"); v != "" {
-		args["signatureAge"] = []string{v}
-		cloneHeader.Del("x-amz-signature-age")
+	age := r.Header.Get(signatureAgeHeader)
+	if age == "" && authType == authTypePresigned {
+		// The upload handlers check the policy before they verify the
+		// signature, which sets signatureAgeHeader. The date is part of
+		// what the signature covers, so a date that is not the signer's
+		// fails that verification (fork note 132).
+		if signed, err := time.Parse(iso8601Format, r.Form.Get(xhttp.AmzDate)); err == nil {
+			age = strconv.FormatInt(UTCNow().Sub(signed).Milliseconds(), 10)
+		}
+	}
+	if age != "" {
+		args["signatureAge"] = []string{age}
 	}
 
-	if userTags := cloneHeader.Get(xhttp.AmzObjectTagging); userTags != "" {
-		tag, _ := tags.ParseObjectTags(userTags)
-		if tag != nil {
+	// Values from the request itself, each from where the server takes the
+	// value it acts on: x-amz-* settings from headers, the listing's prefix,
+	// delimiter and max-keys from the query. Nothing else from the request
+	// is a condition value. The policy engine looks a key up in its header
+	// spelling first, so any other header or parameter could replace or add
+	// to a value the server sets (SourceIp, username, groups, claims, tags)
+	// or one taken from the other source (fork note 132). No x-amz-* name
+	// and none of the three parameters is a key the server sets.
+	// Only the first value of a repeated header or parameter: the one the
+	// server acts on.
+	// A POST upload acts on its form's fields, not on the HTTP headers of
+	// the POST (postFormFieldsKey).
+	amzHeaders := r.Header
+	if form, ok := r.Context().Value(postFormFieldsKey{}).(http.Header); ok {
+		amzHeaders = form
+	}
+	for key, values := range amzHeaders {
+		if !strings.HasPrefix(key, "X-Amz-") || key == xhttp.AmzObjectTagging || len(values) == 0 {
+			continue
+		}
+		switch key {
+		case xhttp.AmzObjectLockMode, xhttp.AmzObjectLockLegalHold, xhttp.AmzObjectLockRetainUntilDate:
+			// Under the names the policy engine reads last, so that the
+			// values a handler takes from the body replace the header's
+			// (isPutRetentionAllowed, requestLegalHoldHeader).
+			key = strings.ToLower(strings.TrimPrefix(key, "X-Amz-"))
+		}
+		args[key] = values[:1]
+	}
+	for _, key := range []string{"prefix", "delimiter", "max-keys"} {
+		if value, ok := r.Form[key]; ok && len(value) > 0 {
+			args[key] = value[:1]
+		}
+	}
+	// The prefix and delimiter a handler checks a whole bucket with
+	// (setListConditionValues) replace the query's.
+	for key, header := range map[string]string{"prefix": listPrefixHeader, "delimiter": listDelimiterHeader} {
+		if values := r.Header.Values(header); len(values) > 0 {
+			args[key] = values[:1]
+		}
+	}
+	// The storage class and the request tags are what the request stores:
+	// a handler that takes them from elsewhere than its X-Amz-* header
+	// (the query, the tagging directive, an archive entry) passes them in
+	// requestStorageClassHeader and requestTaggingHeader (setUploadSettings).
+	if values := r.Header.Values(requestLegalHoldHeader); len(values) > 0 {
+		args["object-lock-legal-hold"] = values[:1]
+	}
+	if values := r.Header.Values(requestStorageClassHeader); len(values) > 0 {
+		key := http.CanonicalHeaderKey(xhttp.AmzStorageClass)
+		delete(args, key)
+		if values[0] != "" {
+			args[key] = values[:1]
+		}
+	}
+	// Request tags are the tags the request sets; existing tags are only
+	// the object's stored tags, which a handler passes in
+	// storedObjectTagsHeader (setStoredObjectTags). A tag key is any
+	// string: it is concatenated, not path-joined, so that it stays inside
+	// its prefix.
+	userTags := r.Header.Get(xhttp.AmzObjectTagging)
+	if values := r.Header.Values(requestTaggingHeader); len(values) > 0 {
+		userTags = values[0]
+	}
+	if userTags != "" {
+		if tag, _ := tags.ParseObjectTags(userTags); tag != nil {
 			tagMap := tag.ToMap()
 			keys := make([]string, 0, len(tagMap))
 			for k, v := range tagMap {
-				args[pathJoin("ExistingObjectTag", k)] = []string{v}
-				args[pathJoin("RequestObjectTag", k)] = []string{v}
+				args["RequestObjectTag/"+k] = []string{v}
 				keys = append(keys, k)
 			}
 			args["RequestObjectTagKeys"] = keys
 		}
 	}
-
-	for _, objLock := range []string{
-		xhttp.AmzObjectLockMode,
-		xhttp.AmzObjectLockLegalHold,
-		xhttp.AmzObjectLockRetainUntilDate,
-	} {
-		if values, ok := cloneHeader[objLock]; ok {
-			args[strings.TrimPrefix(objLock, "X-Amz-")] = values
-		}
-		cloneHeader.Del(objLock)
-	}
-
-	for key, values := range cloneHeader {
-		if strings.EqualFold(key, xhttp.AmzObjectTagging) {
-			continue
-		}
-		if existingValues, found := args[key]; found {
-			args[key] = append(existingValues, values...)
-		} else {
-			args[key] = values
-		}
-	}
-
-	cloneURLValues := make(url.Values, len(r.Form))
-	maps.Copy(cloneURLValues, r.Form)
-
-	for _, objLock := range []string{
-		xhttp.AmzObjectLockMode,
-		xhttp.AmzObjectLockLegalHold,
-		xhttp.AmzObjectLockRetainUntilDate,
-	} {
-		if values, ok := cloneURLValues[objLock]; ok {
-			args[strings.TrimPrefix(objLock, "X-Amz-")] = values
-		}
-		cloneURLValues.Del(objLock)
-	}
-
-	for key, values := range cloneURLValues {
-		if existingValues, found := args[key]; found {
-			args[key] = append(existingValues, values...)
-		} else {
-			args[key] = values
+	if storedTags := r.Header.Get(storedObjectTagsHeader); storedTags != "" {
+		if tag, _ := tags.ParseObjectTags(storedTags); tag != nil {
+			for k, v := range tag.ToMap() {
+				args["ExistingObjectTag/"+k] = []string{v}
+			}
 		}
 	}
 

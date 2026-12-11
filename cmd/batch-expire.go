@@ -798,6 +798,15 @@ func (r *BatchJobExpire) Validate(ctx context.Context, job BatchJobRequest, o Ob
 			HTTPStatusCode: http.StatusBadRequest,
 		}
 	}
+	if isReservedOrInvalidBucket(r.Bucket, false) {
+		// Not a bucket of the S3 API, see BatchJobReplicateV1.Validate
+		// (fork note 132).
+		return batchExpireJobError{
+			Code:           "InvalidArgument",
+			Description:    "Invalid bucket",
+			HTTPStatusCode: http.StatusBadRequest,
+		}
+	}
 
 	if _, err := o.GetBucketInfo(ctx, r.Bucket, BucketOptions{}); err != nil {
 		if isErrBucketNotFound(err) {

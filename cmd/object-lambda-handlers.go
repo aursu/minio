@@ -157,6 +157,9 @@ func (api objectAPIHandlers) GetObjectLambdaHandler(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// The object's stored tags (fork note 132).
+	loadStoredObjectTags(ctx, r, objectAPI, bucket, object, ObjectOptions{VersionID: r.Form.Get(xhttp.VersionID)})
+
 	// Check for auth type to return S3 compatible error.
 	cred, _, s3Error := checkRequestAuthTypeCredential(ctx, r, policy.GetObjectAction)
 	if s3Error != ErrNone {

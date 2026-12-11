@@ -1385,6 +1385,12 @@ func (r *BatchJobReplicateV1) Validate(ctx context.Context, job BatchJobRequest,
 		localBkt = r.Target.Bucket
 		isRemoteToLocal = true
 	}
+	if isReservedOrInvalidBucket(localBkt, false) {
+		// Not a bucket of the S3 API: the meta and reserved buckets, and
+		// names such as .minio.sys/config, which the object layer would
+		// take as inside the meta bucket (fork note 132).
+		return errInvalidArgument
+	}
 	info, err := o.GetBucketInfo(ctx, localBkt, BucketOptions{})
 	if err != nil {
 		if isErrBucketNotFound(err) {

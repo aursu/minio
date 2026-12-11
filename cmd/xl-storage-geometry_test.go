@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/minio/madmin-go/v3"
+	"github.com/minio/minio/internal/config/storageclass"
 	"github.com/minio/minio/internal/grid"
 )
 
@@ -286,6 +287,12 @@ func TestErasurePoisonedGeometry(t *testing.T) {
 			defer cancel()
 			resetGlobalHealState()
 			defer resetGlobalHealState()
+			// The parity of 16 drives, whatever a test before set: an
+			// ErasureSD test server leaves parity 0, and then 4 poisoned
+			// drives are more than the object can lose.
+			saveSC := globalStorageClass
+			defer func() { globalStorageClass.Update(saveSC) }()
+			globalStorageClass.Update(storageclass.Config{Standard: storageclass.StorageClass{Parity: 4}})
 
 			obj, dirs, err := prepareErasure16(ctx)
 			if err != nil {
