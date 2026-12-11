@@ -2,7 +2,7 @@ module github.com/minio/minio
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 // Install tools using 'go install tool'.
 tool github.com/tinylib/msgp
@@ -94,8 +94,8 @@ require (
 	go.uber.org/atomic v1.12.0
 	go.uber.org/zap v1.28.0
 	goftp.io/server/v2 v2.0.3
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0

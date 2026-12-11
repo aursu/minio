@@ -70,7 +70,7 @@ From `aursu.8` on, a server installed from these binaries updates itself with `m
 
 ### Option A: Self-contained build (`Dockerfile.release`)
 
-[`Dockerfile.release`](Dockerfile.release) compiles `minio` from source inside Docker (with Go 1.27.4) and bundles `mc` from `aursu/mc` onto Rocky Linux 9 UBI Micro:
+[`Dockerfile.release`](Dockerfile.release) compiles `minio` from source inside Docker (with Go 1.27.5) and bundles `mc` from `aursu/mc` onto Rocky Linux 9 UBI Micro:
 
 ```sh
 docker build -f Dockerfile.release -t myminio:minio .
@@ -98,7 +98,7 @@ See the [MinIO Container](https://github.com/aursu/docs/blob/main/source/operati
 ## Install from Source
 
 Use the following commands to compile and run a MinIO server from source.
-If you do not have a working Go environment, follow [How to install Go](https://go.dev/doc/install). Minimum Go version in [`go.mod`](go.mod) is `go 1.26.0` (toolchain `go1.27.4` on [go.dev/dl](https://go.dev/dl/)).
+If you do not have a working Go environment, follow [How to install Go](https://go.dev/doc/install). Minimum Go version in [`go.mod`](go.mod) is `go 1.26.0` (toolchain `go1.27.5` on [go.dev/dl](https://go.dev/dl/)).
 
 > [!IMPORTANT]
 > Do **not** use `go install github.com/minio/minio@latest`: `go.mod` retains the upstream module path, so `go install` fetches the archived upstream repository rather than `aursu/minio`. Clone this repository and build locally instead.
