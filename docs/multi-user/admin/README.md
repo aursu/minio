@@ -143,7 +143,10 @@ mc admin policy attach myminio-admin1 user1policy --user=user1
 Whose access keys a caller may manage (from aursu.14 on):
 
 - **Its own keys:** as before, unless a policy explicitly denies the
-  action.
+  action. Two exceptions: a user with no policy at all, its own or
+  through a group, can no longer list or remove the keys an administrator
+  made for it; and a restricted access key cannot read itself with
+  `mc admin user svcacct info` (`mc admin accesskey info` answers).
 - **Keys of another user:** creating or updating one also needs
   `admin:AttachUserOrGroupPolicy`. An access key carries its user's rights,
   so only a caller that could attach any policy anyway may make keys for
@@ -161,8 +164,10 @@ Whose access keys a caller may manage (from aursu.14 on):
 An update that sends no policy (`mc admin accesskey edit` without
 `--policy`, `mc admin accesskey disable` or `enable`) keeps the key's
 session policy. Before aursu.14 such an update removed it, and the key got
-its user's full rights. An update that sends an empty policy removes the
-session policy.
+its user's full rights. An update that sends the empty policy `{}`
+removes the session policy. In the console's access key dialog, emptying
+the policy field sends no policy, so the key keeps its restriction; enter
+`{}` to remove it.
 
 #### Bucket quota management permissions
 

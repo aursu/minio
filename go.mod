@@ -287,9 +287,9 @@ require (
 	gopkg.in/ini.v1 v1.68.0 // indirect
 )
 
-replace github.com/minio/console => github.com/aursu/console v1.7.7-0.20261210063353-99b71a9d99f8
+replace github.com/minio/console => github.com/aursu/console v1.7.7-0.20261211183750-1d4c91ddb954
 
-replace github.com/minio/mc => github.com/aursu/mc v0.0.0-20261210010800-c07ce5011649
+replace github.com/minio/mc => github.com/aursu/mc v0.0.0-20261211180928-0cb64b14f0b7
 
 replace github.com/tinylib/msgp => github.com/aursu/msgp v1.6.5-aursu.3
 
