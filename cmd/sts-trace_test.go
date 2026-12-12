@@ -20,7 +20,6 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -99,7 +98,7 @@ func (s *TestSuiteIAM) TestSTSTraceHasNoSecrets(c *check) {
 	}
 	seen := map[string]bool{}
 	deadline := time.After(5 * time.Second)
-	for !(seen["sts.AssumeRole"] && seen["s3.ListObjectsV2"] && seen["s3.GetObject"]) {
+	for !seen["sts.AssumeRole"] || !seen["s3.ListObjectsV2"] || !seen["s3.GetObject"] {
 		select {
 		case ti := <-traceCh:
 			seen[ti.FuncName] = true
@@ -117,13 +116,13 @@ func (s *TestSuiteIAM) TestSTSTraceHasNoSecrets(c *check) {
 					c.Fatalf("trace of %s carries the %s: %s", ti.FuncName, what, event)
 				}
 			}
-			if auth := http.Header(ti.HTTP.ReqInfo.Headers).Get("Authorization"); strings.Contains(auth, "Signature=") &&
+			if auth := ti.HTTP.ReqInfo.Headers.Get("Authorization"); strings.Contains(auth, "Signature=") &&
 				!strings.HasSuffix(auth, "Signature=*REDACTED*") {
 				c.Fatalf("trace of %s: Authorization %q, want the signature redacted", ti.FuncName, auth)
 			}
 			switch ti.FuncName {
 			case "s3.ListObjectsV2":
-				h := http.Header(ti.HTTP.ReqInfo.Headers)
+				h := ti.HTTP.ReqInfo.Headers
 				if got := h.Get("X-Amz-Security-Token"); got != "*REDACTED*" {
 					c.Fatalf("trace of %s: session token header %q, want *REDACTED*", ti.FuncName, got)
 				}
