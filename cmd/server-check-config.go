@@ -305,7 +305,7 @@ func (c *configChecker) step(subSys string, candidates []string, fn func()) (ok 
 // checkKMSConfig is handleKMSConfig without a connection. kms.Connect parses
 // every value and loads every file of MinIO KMS, KES or a static key before
 // the network is first used (GenerateKey, which the check does not call);
-// with a context cancelled beforehand, the certificate watcher and the key
+// with a context canceled beforehand, the certificate watcher and the key
 // cache refresher it starts for KES end at once (note 146).
 func checkKMSConfig() {
 	present, err := kms.IsPresent()
