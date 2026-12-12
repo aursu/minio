@@ -7,8 +7,8 @@ Date: 2026-12-12.
 1. **STS calls are traced without their bodies** (`registerSTSRouter`,
    `cmd/sts-handlers.go`). All seven STS routes use `httpTraceHdrs`
    instead of `httpTraceAll`:
-   - each request carries a password (`LDAPPassword`), an identity token
-     (`WebIdentityToken`, `Token`) or a client certificate;
+   - a request may carry a password (`LDAPPassword`) or an identity token
+     (`WebIdentityToken`, `Token`) in its form body;
    - each successful response carries the issued `SecretAccessKey` and
      `SessionToken`.
 
