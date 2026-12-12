@@ -68,6 +68,13 @@ Removed, for security:
 > replace `minio` through the directory, not through the file. The
 > decision stands. In `RELEASE.2026-11-24T06-24-34Z.aursu.1` `/usr/bin` is
 > 0555 and no file in it is writable by others.
+>
+> "The commits give no reason" is not right either: `229f04ab7` links
+> [minio/operator#2319](https://github.com/minio/operator/issues/2319),
+> where the Operator's update of a tenant's image failed with `rename
+> /usr/bin/minio /usr/bin/.minio.old: operation not permitted`. The
+> world-writable directory let a server that does not run as root replace
+> its own binary: the self-update named above, started by the Operator.
 
 Other differences: base Rocky `9-ubi-micro` 9.9 instead of Red Hat
 `ubi9/ubi-micro` 9.5, Rocky's CA bundle instead of Alpine's (plan 04,
