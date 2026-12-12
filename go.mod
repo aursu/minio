@@ -295,4 +295,4 @@ replace github.com/tinylib/msgp => github.com/aursu/msgp v1.6.5-aursu.3
 
 replace github.com/minio/madmin-go/v3 => github.com/aursu/minio-madmin-go/v3 v3.0.110-aursu.2
 
-replace github.com/minio/pkg/v3 => github.com/aursu/minio-pkg/v3 v3.1.4-0.20261212102903-1b2574ab1c08
+replace github.com/minio/pkg/v3 => github.com/aursu/minio-pkg/v3 v3.1.3-aursu.1
