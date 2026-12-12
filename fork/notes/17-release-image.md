@@ -58,6 +58,24 @@ Removed, for security:
 - `vendor`/`maintainer` labels naming MinIO, Inc.: this image is not
   theirs. OCI `source`, `licenses`, `version` labels added.
 
+> **Correction, 2026-12-12.** "The price was every binary in the image
+> world-writable" is too broad. `chmod -R 777 /usr/bin` ran before the
+> binaries were copied in. In the reference image
+> (`ghcr.io/aursu/minio/minio:RELEASE.2025-03-12T18-04-18Z`) the 135
+> files the base image brought into `/usr/bin` (`bash`, `ls` and the rest)
+> are 0777, and the directory itself is 0777 without the sticky bit;
+> `minio`, `mc` and `curl`, copied later, are 0755. So any user could
+> replace `minio` through the directory, not through the file. The
+> decision stands. In `RELEASE.2026-11-24T06-24-34Z.aursu.1` `/usr/bin` is
+> 0555 and no file in it is writable by others.
+>
+> "The commits give no reason" is not right either: `229f04ab7` links
+> [minio/operator#2319](https://github.com/minio/operator/issues/2319),
+> where the Operator's update of a tenant's image failed with `rename
+> /usr/bin/minio /usr/bin/.minio.old: operation not permitted`. The
+> world-writable directory let a server that does not run as root replace
+> its own binary: the self-update named above, started by the Operator.
+
 Other differences: base Rocky `9-ubi-micro` 9.9 instead of Red Hat
 `ubi9/ubi-micro` 9.5, Rocky's CA bundle instead of Alpine's (plan 04,
 "Decisions taken (2026-11-23)"); `mc` is aursu/mc
