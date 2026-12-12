@@ -63,6 +63,17 @@ when tagging, not read from the clock.
   `github-release.yml`, called after the image is published (note 56);
   until then the Releases page stayed empty through `aursu.5`.
 
+> **Correction, 2026-12-12.** "Even with every layer from the cache, it
+> produces a new image whose config was not checked" does not hold when
+> every step is a cache hit. With a `docker-container` builder (buildx
+> 0.38.1), an image built with `--load` and the same Dockerfile rebuilt
+> from the cache had the same config digest and the same layers; built
+> again with `--no-cache`, the config (its `created` time) and the layer
+> of the `RUN` step changed. A second build matches the checked image only
+> as long as every step is found in the cache, and the GitHub Actions
+> cache does not promise that. The decision stands: the pushed image is
+> the one the checks ran against.
+
 ## Tests
 
 - `actionlint` 1.7.12 (with its shellcheck pass): no findings.
