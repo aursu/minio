@@ -18,6 +18,7 @@
 package cmd
 
 import (
+	"crypto/tls"
 	"fmt"
 	"net"
 	"strconv"
@@ -69,6 +70,23 @@ func (log *minioLogger) PrintResponse(sessionID string, code int, message string
 }
 
 func startFTPServer(args []string) {
+	opts := ftpServerOptions(args)
+	ftpServer, err := ftp.NewServer(opts)
+	if err != nil {
+		logger.Fatal(err, "unable to initialize FTP server")
+	}
+
+	logger.Info(fmt.Sprintf("%s listening on %s", opts.Name, net.JoinHostPort(opts.PublicIP, strconv.Itoa(opts.Port))))
+
+	if err = ftpServer.ListenAndServe(); err != nil {
+		logger.Fatal(err, "unable to start FTP server")
+	}
+}
+
+// ftpServerOptions parses the --ftp arguments and loads the TLS pair they
+// name, as the server does before it listens; --check-config runs it too
+// (note 146).
+func ftpServerOptions(args []string) *ftp.Options {
 	var (
 		port          int
 		publicIP      string
@@ -133,39 +151,38 @@ func startFTPServer(args []string) {
 		tlsPublicCert = getPublicCertFile()
 	}
 
-	tls := tlsPrivateKey != "" && tlsPublicCert != ""
+	useTLS := tlsPrivateKey != "" && tlsPublicCert != ""
 
-	if forceTLS && !tls {
+	if forceTLS && !useTLS {
 		logger.Fatal(fmt.Errorf("invalid TLS arguments provided. force-tls, but missing private key --ftp=\"tls-private-key=path/to/private.key\""), "unable to start FTP server")
 	}
 
+	// ListenAndServe loads the pair: load it here, so that --check-config
+	// sees what the start would fail on (note 146).
+	if useTLS {
+		if _, err := tls.LoadX509KeyPair(tlsPublicCert, tlsPrivateKey); err != nil {
+			logger.Fatal(fmt.Errorf("invalid TLS arguments provided: %w", err), "unable to start FTP server")
+		}
+	}
+
 	name := "MinIO FTP Server"
-	if tls {
+	if useTLS {
 		name = "MinIO FTP(Secure) Server"
 	}
 
-	ftpServer, err := ftp.NewServer(&ftp.Options{
+	return &ftp.Options{
 		Name:           name,
 		WelcomeMessage: fmt.Sprintf("Welcome to '%s' FTP Server Version='%s' License='%s'", MinioStoreName, MinioLicense, Version),
 		Driver:         NewFTPDriver(),
 		Port:           port,
 		Perm:           ftp.NewSimplePerm("nobody", "nobody"),
-		TLS:            tls,
+		TLS:            useTLS,
 		KeyFile:        tlsPrivateKey,
 		CertFile:       tlsPublicCert,
-		ExplicitFTPS:   tls,
+		ExplicitFTPS:   useTLS,
 		Logger:         &minioLogger{},
 		PassivePorts:   portRange,
 		PublicIP:       publicIP,
 		ForceTLS:       forceTLS,
-	})
-	if err != nil {
-		logger.Fatal(err, "unable to initialize FTP server")
-	}
-
-	logger.Info(fmt.Sprintf("%s listening on %s", name, net.JoinHostPort(publicIP, strconv.Itoa(port))))
-
-	if err = ftpServer.ListenAndServe(); err != nil {
-		logger.Fatal(err, "unable to start FTP server")
 	}
 }

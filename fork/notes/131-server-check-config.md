@@ -21,6 +21,14 @@ exits without starting.
   `serverHandleEnvVars`; KMS; root credentials; then every configuration
   subsystem, as the environment sets it over the defaults, the storage class
   against each pool's drives per set.
+
+  Corrected 2026-12-12 (note 146, review 09): "KMS" was a static key only.
+  KES and MinIO KMS values were not parsed. The storage class was checked
+  per pool with that pool's own default, while a real start takes one
+  parity from the first pool and validates it against every pool, sets of
+  one or two drives included. A distributed setup's endpoint scheme against
+  TLS, its API port 0, and `--ftp`/`--sftp` were not checked. Note 146
+  adds all of these.
 - **No side effects.** It opens no drive, binds no port, creates no
   directory, resolves no name and connects to nothing. It stops before
   `createServerEndpoints`, whose `UpdateIsLocal` retries name resolution

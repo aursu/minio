@@ -415,9 +415,44 @@ func filterAlgos(arg string, want []string, allowed []string) []string {
 }
 
 func startSFTPServer(args []string) {
+	port, publicIP, sshConfig := sftpServerConfig(args)
+
+	handleSFTPSession := func(channel ssh.Channel, sconn *ssh.ServerConn) {
+		var remoteIP string
+
+		if host, _, err := net.SplitHostPort(sconn.RemoteAddr().String()); err == nil {
+			remoteIP = host
+		}
+		server := sftp.NewRequestServer(channel, NewSFTPDriver(sconn.Permissions, remoteIP), sftp.WithRSAllocator())
+		defer server.Close()
+		server.Serve()
+	}
+
+	sftpServer, err := xsftp.NewServer(&xsftp.Options{
+		PublicIP: publicIP,
+		Port:     port,
+		// OpensSSH default handshake timeout is 2 minutes.
+		SSHHandshakeDeadline: 2 * time.Minute,
+		Logger:               new(sftpLogger),
+		SSHConfig:            sshConfig,
+		HandleSFTPSession:    handleSFTPSession,
+	})
+	if err != nil {
+		logger.Fatal(err, "Unable to start SFTP Server")
+	}
+
+	err = sftpServer.Listen()
+	if err != nil {
+		logger.Fatal(err, "SFTP Server had an unrecoverable error while accepting connections")
+	}
+}
+
+// sftpServerConfig parses the --sftp arguments and loads the keys they name,
+// as the server does before it listens; --check-config runs it too, so that
+// a missing or unreadable key fails the check and not the restart
+// (note 146).
+func sftpServerConfig(args []string) (port int, publicIP string, sshConfig *ssh.ServerConfig) {
 	var (
-		port            int
-		publicIP        string
 		sshPrivateKey   string
 		userCaKeyFile   string
 		disablePassAuth bool
@@ -497,7 +532,7 @@ func startSFTPServer(args []string) {
 
 	// An SSH server is represented by a ServerConfig, which holds
 	// certificate details and handles authentication of ServerConns.
-	sshConfig := &ssh.ServerConfig{
+	sshConfig = &ssh.ServerConfig{
 		Config: ssh.Config{
 			KeyExchanges: allowKexAlgos,
 			Ciphers:      allowCiphers,
@@ -515,32 +550,5 @@ func startSFTPServer(args []string) {
 
 	sshConfig.AddHostKey(private)
 
-	handleSFTPSession := func(channel ssh.Channel, sconn *ssh.ServerConn) {
-		var remoteIP string
-
-		if host, _, err := net.SplitHostPort(sconn.RemoteAddr().String()); err == nil {
-			remoteIP = host
-		}
-		server := sftp.NewRequestServer(channel, NewSFTPDriver(sconn.Permissions, remoteIP), sftp.WithRSAllocator())
-		defer server.Close()
-		server.Serve()
-	}
-
-	sftpServer, err := xsftp.NewServer(&xsftp.Options{
-		PublicIP: publicIP,
-		Port:     port,
-		// OpensSSH default handshake timeout is 2 minutes.
-		SSHHandshakeDeadline: 2 * time.Minute,
-		Logger:               new(sftpLogger),
-		SSHConfig:            sshConfig,
-		HandleSFTPSession:    handleSFTPSession,
-	})
-	if err != nil {
-		logger.Fatal(err, "Unable to start SFTP Server")
-	}
-
-	err = sftpServer.Listen()
-	if err != nil {
-		logger.Fatal(err, "SFTP Server had an unrecoverable error while accepting connections")
-	}
+	return port, publicIP, sshConfig
 }
