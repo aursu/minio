@@ -54,7 +54,7 @@ func zipWithEntries(t *testing.T, names ...string) []byte {
 }
 
 // putSSES3 stores data as an SSE-S3 object, as PutObjectHandler does.
-func putSSES3(t *testing.T, ctx context.Context, obj ObjectLayer, bucket, object string, data []byte) {
+func putSSES3(ctx context.Context, t *testing.T, obj ObjectLayer, bucket, object string, data []byte) {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPut, "/"+bucket+"/"+object, nil)
 	r.Header.Set(xhttp.AmzServerSideEncryption, xhttp.AmzEncryptionAES)
@@ -83,7 +83,7 @@ func putSSES3(t *testing.T, ctx context.Context, obj ObjectLayer, bucket, object
 }
 
 // storedIndex returns the stored archive type and index of an object.
-func storedIndex(t *testing.T, ctx context.Context, obj ObjectLayer, bucket, object string) (string, string) {
+func storedIndex(ctx context.Context, t *testing.T, obj ObjectLayer, bucket, object string) (string, string) {
 	t.Helper()
 	oi, err := obj.GetObjectInfo(ctx, bucket, object, ObjectOptions{})
 	if err != nil {
@@ -130,7 +130,7 @@ func TestZipIndexOfEncryptedArchive(t *testing.T) {
 	}
 	checkStoredEncrypted := func(path, object string) {
 		t.Helper()
-		at, info := storedIndex(t, ctx, obj, bucket, object)
+		at, info := storedIndex(ctx, t, obj, bucket, object)
 		if at != archiveTypeEnc {
 			t.Errorf("%s: archive type %q, want %q", path, at, archiveTypeEnc)
 		}
@@ -142,7 +142,7 @@ func TestZipIndexOfEncryptedArchive(t *testing.T) {
 	}
 
 	// Listing builds the index.
-	putSSES3(t, ctx, obj, bucket, "list.zip", zipWithEntries(t, entries...))
+	putSSES3(ctx, t, obj, bucket, "list.zip", zipWithEntries(t, entries...))
 	if got := listed("list.zip"); len(got) != len(entries) {
 		t.Fatalf("listing: %v, want %v", got, entries)
 	}
@@ -153,7 +153,7 @@ func TestZipIndexOfEncryptedArchive(t *testing.T) {
 
 	// An upload with x-minio-extract builds it (PutObject and
 	// CompleteMultipartUpload call this with plain options).
-	putSSES3(t, ctx, obj, bucket, "extract.zip", zipWithEntries(t, entries...))
+	putSSES3(ctx, t, obj, bucket, "extract.zip", zipWithEntries(t, entries...))
 	oi, err := obj.GetObjectInfo(ctx, bucket, "extract.zip", ObjectOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func TestZipIndexOfEncryptedArchive(t *testing.T) {
 
 	// A clear index left by an older release is not trusted: the listing
 	// rebuilds an encrypted one from the archive.
-	putSSES3(t, ctx, obj, bucket, "stale.zip", zipWithEntries(t, entries...))
+	putSSES3(ctx, t, obj, bucket, "stale.zip", zipWithEntries(t, entries...))
 	staleFiles := zipindex.Files{{Name: "stale-entry.txt"}}
 	stale, err := staleFiles.Serialize()
 	if err != nil {
