@@ -82,21 +82,44 @@ func (j *BatchJobRequest) RedactSensitive() {
 	j.KeyRotate.RedactSensitive()
 }
 
-// RedactSensitive will redact any sensitive information in b.
+// RedactSensitive will redact any sensitive information in b: the
+// credentials of the source and of the target, and the notification token.
+// A caller with only admin:DescribeBatchJob reads the result (note 144).
 func (r *BatchJobReplicateV1) RedactSensitive() {
 	if r == nil {
 		return
 	}
-	if r.Target.Creds.SecretKey != "" {
-		r.Target.Creds.SecretKey = redactedText
+	r.Source.Creds.redactSensitive()
+	r.Target.Creds.redactSensitive()
+	r.Flags.Notify.redactSensitive()
+}
+
+// redactSensitive replaces the secret key and the session token; the access
+// key names the account and stays.
+func (c *BatchJobReplicateCredentials) redactSensitive() {
+	if c.SecretKey != "" {
+		c.SecretKey = redactedText
 	}
-	if r.Target.Creds.SessionToken != "" {
-		r.Target.Creds.SessionToken = redactedText
+	if c.SessionToken != "" {
+		c.SessionToken = redactedText
 	}
 }
 
-// RedactSensitive will redact any sensitive information in b.
-func (r *BatchJobKeyRotateV1) RedactSensitive() {}
+// redactSensitive replaces the token sent to the notification endpoint.
+func (b *BatchJobNotification) redactSensitive() {
+	if b.Token != "" {
+		b.Token = redactedText
+	}
+}
+
+// RedactSensitive will redact any sensitive information in b: the
+// notification token (note 144).
+func (r *BatchJobKeyRotateV1) RedactSensitive() {
+	if r == nil {
+		return
+	}
+	r.Flags.Notify.redactSensitive()
+}
 
 func notifyEndpoint(ctx context.Context, ri *batchJobInfo, endpoint, token string) error {
 	if endpoint == "" {
