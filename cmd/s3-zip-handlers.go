@@ -500,11 +500,31 @@ func updateObjectMetadataWithZipInfo(ctx context.Context, objectAPI ObjectLayer,
 	if err != nil {
 		return nil, err
 	}
+	// The index lists the archive's entry names and sizes: an encrypted
+	// archive gets an encrypted index, whichever path builds it. Listing and
+	// uploads with x-minio-extract passed no EncryptFn and stored it in
+	// clear (note 145).
+	encryptFn := opts.EncryptFn
+	if _, encrypted := crypto.IsEncrypted(srcInfo.UserDefined); encrypted && encryptFn == nil {
+		if encryptFn, err = srcInfo.metadataEncryptFn(nil); err != nil {
+			return nil, err
+		}
+		if encryptFn == nil {
+			// SSE-C without its key: serve the index, never store it in
+			// clear, and drop a clear one left by an older release.
+			if _, ok := srcInfo.UserDefined[archiveInfoMetadataKey]; ok {
+				if err = dropArchiveInfo(ctx, objectAPI, bucket, object, srcInfo); err != nil {
+					return nil, err
+				}
+			}
+			return zipInfo, nil
+		}
+	}
 	at := archiveType
 	zipInfoStr := string(zipInfo)
-	if opts.EncryptFn != nil {
+	if encryptFn != nil {
 		at = archiveTypeEnc
-		zipInfoStr = string(opts.EncryptFn(archiveTypeEnc, zipInfo))
+		zipInfoStr = string(encryptFn(archiveTypeEnc, zipInfo))
 	}
 	srcInfo.UserDefined[archiveTypeMetadataKey] = at
 	popts := ObjectOptions{
@@ -523,4 +543,18 @@ func updateObjectMetadataWithZipInfo(ctx context.Context, objectAPI ObjectLayer,
 	}
 
 	return zipInfo, nil
+}
+
+// dropArchiveInfo removes the stored zip index of one version of an object.
+func dropArchiveInfo(ctx context.Context, objectAPI ObjectLayer, bucket, object string, srcInfo ObjectInfo) error {
+	_, err := objectAPI.PutObjectMetadata(ctx, bucket, object, ObjectOptions{
+		MTime:     srcInfo.ModTime,
+		VersionID: srcInfo.VersionID,
+		EvalMetadataFn: func(oi *ObjectInfo, gerr error) (dsc ReplicateDecision, err error) {
+			delete(oi.UserDefined, archiveTypeMetadataKey)
+			delete(oi.UserDefined, archiveInfoMetadataKey)
+			return dsc, nil
+		},
+	})
+	return err
 }

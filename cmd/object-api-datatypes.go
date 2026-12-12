@@ -27,6 +27,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/minio/madmin-go/v3"
 	"github.com/minio/minio/internal/bucket/replication"
+	"github.com/minio/minio/internal/crypto"
 	"github.com/minio/minio/internal/hash"
 )
 
@@ -250,6 +251,11 @@ func (o *ObjectInfo) ArchiveInfo(h http.Header) []byte {
 			return nil
 		}
 		data = decrypted
+	} else if _, encrypted := crypto.IsEncrypted(o.UserDefined); encrypted {
+		// A clear index of an encrypted archive, stored by an older
+		// release: report none, so that the caller builds an encrypted one
+		// in its place (note 145).
+		return nil
 	}
 	return data
 }
