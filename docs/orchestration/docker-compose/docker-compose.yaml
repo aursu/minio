@@ -2,7 +2,7 @@ version: '3.7'
 
 # Settings and configurations that are common for all containers
 x-minio-common: &minio-common
-  image: ghcr.io/aursu/minio:RELEASE.2026-12-10T11-34-10Z.aursu.13
+  image: ghcr.io/aursu/minio:RELEASE.2026-12-11T23-52-10Z.aursu.14
   command: server --console-address ":9001" http://minio{1...4}/data{1...2}
   expose:
     - "9000"
