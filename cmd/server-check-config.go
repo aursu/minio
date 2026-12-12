@@ -26,6 +26,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -161,8 +162,8 @@ func (c *configChecker) run() {
 			setDriveCounts = append(setDriveCounts, len(pool.layout[0]))
 		}
 	})
-	if !layoutOK && len(c.findings) > 0 && len(c.findings[len(c.findings)-1].Keys) == 0 {
-		c.findings[len(c.findings)-1].Keys = []string{checkConfigArgsKey}
+	if !layoutOK {
+		c.namedArgsIfNone()
 	}
 
 	// The addresses first, each a step of its own, so that a finding names
@@ -187,8 +188,9 @@ func (c *configChecker) run() {
 		"--config-dir", "--certs-dir",
 	}, func() { handleCommonArgs(globalServerCtxt) })
 
+	tlsOK := false
 	if argsOK {
-		c.step("", []string{"--certs-dir"}, func() {
+		tlsOK = c.step("", []string{"--certs-dir"}, func() {
 			var err error
 			globalPublicCerts, globalTLSCerts, globalIsTLS, err = getTLSConfig()
 			logger.FatalIf(err, "Unable to load the TLS configuration")
@@ -196,6 +198,37 @@ func (c *configChecker) run() {
 			logger.FatalIf(err, "Failed to read root CAs (%v)", err)
 			for _, publicCrt := range globalPublicCerts {
 				globalRootCAs.AddCert(publicCrt)
+			}
+		})
+	}
+	if distributed, https := distributedEndpoints(); layoutOK && tlsOK && distributed {
+		// What serverHandleCmdArgs and serverMain refuse in a distributed
+		// setup (note 146).
+		c.step("", []string{"--address", "MINIO_ADDRESS"}, func() {
+			if _, port, err := net.SplitHostPort(globalServerCtxt.Addr); err == nil && port == "0" {
+				logger.FatalIf(errInvalidArgument, "Invalid --address=\"%s\", port '0' is not allowed in a distributed erasure coded setup", globalServerCtxt.Addr)
+			}
+		})
+		if !c.step("", []string{"--certs-dir"}, func() {
+			if https && !globalIsTLS {
+				logger.Fatal(config.ErrNoCertsAndHTTPSEndpoints(nil), "Unable to start the server")
+			}
+			if !https && globalIsTLS {
+				logger.Fatal(config.ErrCertsAndHTTPEndpoints(nil), "Unable to start the server")
+			}
+		}) {
+			c.namedArgsIfNone()
+		}
+	}
+	if tlsOK {
+		// startFTPServer and startSFTPServer run once the server is up;
+		// their arguments and files are read here (note 146).
+		c.step("", []string{"--ftp", "--sftp"}, func() {
+			if len(globalServerCtxt.FTP) > 0 {
+				ftpServerOptions(globalServerCtxt.FTP)
+			}
+			if len(globalServerCtxt.SFTP) > 0 {
+				sftpServerConfig(globalServerCtxt.SFTP)
 			}
 		})
 	}
@@ -214,6 +247,40 @@ func (c *configChecker) run() {
 	}, func() { loadRootCredentials() })
 
 	c.checkSubSystems(setDriveCounts, layoutOK)
+}
+
+// namedArgsIfNone names the drive arguments in the last finding when it
+// names nothing else: the layout came from the command line.
+func (c *configChecker) namedArgsIfNone() {
+	if len(c.findings) > 0 && len(c.findings[len(c.findings)-1].Keys) == 0 {
+		c.findings[len(c.findings)-1].Keys = []string{checkConfigArgsKey}
+	}
+}
+
+// distributedEndpoints reports whether the layout is a distributed setup,
+// and whether its first endpoint is HTTPS (EndpointServerPools.HTTPS). A
+// real start knows the first after it resolves the hosts; the check, which
+// resolves nothing, takes URL endpoints on more than one host:port as
+// distributed, as every multi-server deployment is (note 146).
+func distributedEndpoints() (distributed, https bool) {
+	hosts := make(map[string]struct{})
+	first := true
+	for _, pool := range globalServerCtxt.Layout.pools {
+		for _, set := range pool.layout {
+			for _, endpoint := range set {
+				u, err := url.Parse(endpoint)
+				if err != nil || u.Host == "" {
+					// Path endpoints: one server.
+					return false, false
+				}
+				if first {
+					https, first = u.Scheme == "https", false
+				}
+				hosts[u.Host] = struct{}{}
+			}
+		}
+	}
+	return len(hosts) > 1, https
 }
 
 // step runs fn; a logger.Fatal in it becomes a finding with the keys of
@@ -235,15 +302,24 @@ func (c *configChecker) step(subSys string, candidates []string, fn func()) (ok 
 	return true
 }
 
-// checkKMSConfig is handleKMSConfig without a connection: only a static
-// key, which needs none, is loaded.
+// checkKMSConfig is handleKMSConfig without a connection. kms.Connect parses
+// every value and loads every file of MinIO KMS, KES or a static key before
+// the network is first used (GenerateKey, which the check does not call);
+// with a context cancelled beforehand, the certificate watcher and the key
+// cache refresher it starts for KES end at once (note 146).
 func checkKMSConfig() {
 	present, err := kms.IsPresent()
 	if err != nil {
 		logger.Fatal(err, "Invalid KMS configuration specified")
 	}
-	if present && (env.IsSet(kms.EnvKMSSecretKey) || env.IsSet(kms.EnvKMSSecretKeyFile)) {
-		if _, err = kms.Connect(GlobalContext, &kms.ConnectionOptions{}); err != nil {
+	if present {
+		ctx, cancel := context.WithCancel(GlobalContext)
+		cancel()
+		var caDir string
+		if globalCertsCADir != nil {
+			caDir = globalCertsCADir.Get()
+		}
+		if _, err = kms.Connect(ctx, &kms.ConnectionOptions{CADir: caDir}); err != nil {
 			logger.Fatal(err, "Invalid KMS configuration specified")
 		}
 	}
@@ -291,6 +367,10 @@ func (c *configChecker) checkSubSystems(setDriveCounts []int, layoutOK bool) {
 				effect = checkConfigEffectFatal
 			}
 			c.add(subSys, c.subSysKeys(subSys), effect)
+			if subSys == config.StorageClassSubSys {
+				// Pools of different set sizes fail with no variable set.
+				c.namedArgsIfNone()
+			}
 		}
 	}
 }
@@ -309,6 +389,20 @@ func checkSubSysConfig(s config.Config, subSys string, setDriveCounts []int) err
 		for _, setDriveCount := range setDriveCounts {
 			if _, err := storageclass.LookupConfig(s[config.StorageClassSubSys][config.Default], setDriveCount); err != nil {
 				return err
+			}
+		}
+		// newErasureServerPools takes the parity once, from the first pool,
+		// and validates it against every pool, sets of one or two drives
+		// included (note 146).
+		if len(setDriveCounts) > 0 {
+			parity, err := ecDrivesNoConfig(setDriveCounts[0])
+			if err != nil {
+				return err
+			}
+			for _, setDriveCount := range setDriveCounts {
+				if err = storageclass.ValidateParity(parity, setDriveCount); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
