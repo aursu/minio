@@ -31,7 +31,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -1198,19 +1197,13 @@ func serverMain(ctx *cli.Context) {
 
 	if serverDebugLog {
 		fmt.Println("== DEBUG Mode enabled ==")
-		fmt.Println("Currently set environment settings:")
-		ks := []string{
-			config.EnvAccessKey,
-			config.EnvSecretKey,
-			config.EnvRootUser,
-			config.EnvRootPassword,
-		}
+		// Names only: the values hold credentials, tokens and connection
+		// strings, and the log is read by more people than the
+		// environment (note 143).
+		fmt.Println("Currently set environment variables (values not shown):")
 		for _, v := range os.Environ() {
-			// Do not print sensitive creds in debug.
-			if slices.Contains(ks, strings.Split(v, "=")[0]) {
-				continue
-			}
-			fmt.Println(v)
+			name, _, _ := strings.Cut(v, "=")
+			fmt.Println(name)
 		}
 		fmt.Println("======")
 	}

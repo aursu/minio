@@ -28,8 +28,6 @@ import (
 	"time"
 
 	"github.com/minio/madmin-go/v3"
-	"github.com/minio/minio/internal/config"
-	"github.com/minio/minio/internal/kms"
 	xnet "github.com/minio/pkg/v3/net"
 )
 
@@ -130,31 +128,17 @@ func getLocalServerProperty(endpointServerPools EndpointServerPools, r *http.Req
 		return math.MaxInt // this indicates that its unset.
 	}()
 
-	sensitive := map[string]struct{}{
-		config.EnvAccessKey:         {},
-		config.EnvSecretKey:         {},
-		config.EnvRootUser:          {},
-		config.EnvRootPassword:      {},
-		config.EnvMinIOSubnetAPIKey: {},
-		kms.EnvKMSSecretKey:         {},
-	}
+	// Only the names of the MINIO variables are sent. Their values hold
+	// tokens, passwords and connection strings under names no list keeps up
+	// with (webhook auth tokens, NATS tokens, a Postgres DSN with its
+	// password), and admin:ServerInfo is in the built-in diagnostics policy
+	// (note 143).
 	for _, v := range os.Environ() {
-		if !strings.HasPrefix(v, "MINIO") && !strings.HasPrefix(v, "_MINIO") {
+		key, _, _ := strings.Cut(v, "=")
+		if !strings.HasPrefix(key, "MINIO") && !strings.HasPrefix(key, "_MINIO") {
 			continue
 		}
-		split := strings.SplitN(v, "=", 2)
-		key := split[0]
-		value := ""
-		if len(split) > 1 {
-			value = split[1]
-		}
-
-		// Do not send sensitive creds.
-		if _, ok := sensitive[key]; ok || strings.Contains(strings.ToLower(key), "password") || strings.HasSuffix(strings.ToLower(key), "key") {
-			props.MinioEnvVars[key] = "*** EXISTS, REDACTED ***"
-			continue
-		}
-		props.MinioEnvVars[key] = value
+		props.MinioEnvVars[key] = "*** EXISTS, REDACTED ***"
 	}
 
 	objLayer := newObjectLayerFn()
