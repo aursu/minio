@@ -133,13 +133,21 @@ func testPresignedV2UnsignedParts(obj ObjectLayer, instance, bucket string, rout
 		{"MinIO metadata", "&X-Minio-Meta-Owner=mallory"},
 		{"content type", "&Content-Type=text%2Fhtml"},
 	} {
-		object := "put-" + strings.ReplaceAll(tc.name, " ", "-")
-		rec := do(http.MethodPut, object, nil, query("Expires=", tc.add[1:]+"&Expires="))
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("%s: PUT, %s in the query: HTTP %d %s, want 400", instance, tc.name, rec.Code, rec.Body.String())
-		}
-		if _, err := obj.GetObjectInfo(ctx, bucket, object, ObjectOptions{}); !isErrObjectNotFound(err) {
-			t.Errorf("%s: PUT, %s in the query: the refused request wrote the object: %v", instance, tc.name, err)
+		// A presigned URL gets the parameter from its holder; a request
+		// signed in its Authorization header from whoever captured it.
+		for _, s := range signers {
+			object := "put-" + s.name + "-" + strings.ReplaceAll(tc.name, " ", "-")
+			change := query("Expires=", tc.add[1:]+"&Expires=")
+			if s.name == "header" {
+				change = func(r *http.Request) { r.URL.RawQuery += tc.add[1:] }
+			}
+			rec := send(s.sign, http.MethodPut, object, nil, change)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: %s PUT, %s in the query: HTTP %d %s, want 400", instance, s.name, tc.name, rec.Code, rec.Body.String())
+			}
+			if _, err := obj.GetObjectInfo(ctx, bucket, object, ObjectOptions{}); !isErrObjectNotFound(err) {
+				t.Errorf("%s: %s PUT, %s in the query: the refused request wrote the object: %v", instance, s.name, tc.name, err)
+			}
 		}
 	}
 
@@ -202,24 +210,26 @@ func testPresignedV2UnsignedParts(obj ObjectLayer, instance, bucket string, rout
 	}
 
 	// A DELETE of one object must not remove everything under its name.
-	for _, added := range []bool{false, true} {
-		put("dir/child", "x")
-		want, change := http.StatusNoContent, func(*http.Request) {}
-		if added {
-			want, change = http.StatusBadRequest, func(r *http.Request) { r.Header.Set(xhttp.MinIOForceDelete, "true") }
-		}
-		if rec := do(http.MethodDelete, "dir", nil, change); rec.Code != want {
-			t.Errorf("%s: DELETE, force header added %t: HTTP %d %s, want %d", instance, added, rec.Code, rec.Body.String(), want)
-		}
-		if _, err := obj.GetObjectInfo(ctx, bucket, "dir/child", ObjectOptions{}); err != nil {
-			t.Errorf("%s: DELETE, force header added %t: dir/child: %v", instance, added, err)
+	for _, s := range signers {
+		for _, added := range []bool{false, true} {
+			put("dir/child", "x")
+			want, change := http.StatusNoContent, func(*http.Request) {}
+			if added {
+				want, change = http.StatusBadRequest, func(r *http.Request) { r.Header.Set(xhttp.MinIOForceDelete, "true") }
+			}
+			if rec := send(s.sign, http.MethodDelete, "dir", nil, change); rec.Code != want {
+				t.Errorf("%s: %s DELETE, force header added %t: HTTP %d %s, want %d", instance, s.name, added, rec.Code, rec.Body.String(), want)
+			}
+			if _, err := obj.GetObjectInfo(ctx, bucket, "dir/child", ObjectOptions{}); err != nil {
+				t.Errorf("%s: %s DELETE, force header added %t: dir/child: %v", instance, s.name, added, err)
+			}
 		}
 	}
 }
 
 // A query parameter that selects another API is either signed or refused. It
 // turned the deletion of a bucket into that of its replication configuration.
-func TestPresignedV2UnsignedSubresource(t *testing.T) {
+func TestV2UnsignedSubresource(t *testing.T) {
 	router := mux.NewRouter()
 	registerAPIRouter(router)
 	names := map[string]bool{}
@@ -248,30 +258,41 @@ func TestPresignedV2UnsignedSubresource(t *testing.T) {
 		}
 	}
 
+	// A presigned URL is handed out; a request signed in its Authorization
+	// header can be captured and replayed (fork note 188).
 	cred := globalActiveCred
-	for name := range names {
-		req, err := http.NewRequest(http.MethodDelete, "http://localhost/bucket", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = preSignV2(req, cred.AccessKey, cred.SecretKey, 300); err != nil {
-			t.Fatal(err)
-		}
-		req.URL.RawQuery += "&" + name + "="
-		req.RequestURI = req.URL.RequestURI()
-		req.Form = req.URL.Query()
-		want := ErrInvalidQueryParams
-		switch {
-		case slices.Contains(resourceList, name):
-			want = ErrSignatureDoesNotMatch
-		case slices.Contains(unsignedSubresources, name):
-		case notImplemented[name]:
-			want = ErrNone // The route answers 501 and does nothing.
-		case name == "list-type" || name == "metadata":
-			want = ErrNone // Other forms of the same listing.
-		}
-		if got := doesPresignV2SignatureMatch(req); got != want {
-			t.Errorf("%s added to the URL: %v, want %v", name, got, want)
+	for _, presigned := range []bool{true, false} {
+		for name := range names {
+			req, err := http.NewRequest(http.MethodDelete, "http://localhost/bucket", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			verify := doesSignV2Match
+			if presigned {
+				if err = preSignV2(req, cred.AccessKey, cred.SecretKey, 300); err != nil {
+					t.Fatal(err)
+				}
+				req.URL.RawQuery += "&"
+				verify = doesPresignV2SignatureMatch
+			} else if err = signRequestV2(req, cred.AccessKey, cred.SecretKey); err != nil {
+				t.Fatal(err)
+			}
+			req.URL.RawQuery += name + "="
+			req.RequestURI = req.URL.RequestURI()
+			req.Form = req.URL.Query()
+			want := ErrInvalidQueryParams
+			switch {
+			case slices.Contains(resourceList, name):
+				want = ErrSignatureDoesNotMatch
+			case slices.Contains(unsignedSubresources, name):
+			case notImplemented[name]:
+				want = ErrNone // The route answers 501 and does nothing.
+			case name == "list-type" || name == "metadata":
+				want = ErrNone // Other forms of the same listing.
+			}
+			if got := verify(req); got != want {
+				t.Errorf("presigned %t, %s added to the URL: %v, want %v", presigned, name, got, want)
+			}
 		}
 	}
 }

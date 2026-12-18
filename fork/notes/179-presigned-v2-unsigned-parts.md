@@ -88,9 +88,10 @@ request for it failed with `SignatureDoesNotMatch` before.
   lambda (`lambdaArn`), is refused. V4 is needed.
 - A V2 client that sends `?replication` without signing it now gets
   `SignatureDoesNotMatch`.
-- Signature V2 in the `Authorization` header still accepts `x-minio-*`
-  headers and unsigned query parameters. Such a client holds the key itself,
-  so nothing is delegated.
+- Signature V2 in the `Authorization` header still accepted `x-minio-*`
+  headers and unsigned query parameters: "such a client holds the key
+  itself". Wrong for a captured request, which anyone can replay within the
+  15-minute `Date` skew; note 188 applies the same refusals there.
 - `x-minio-extract` cannot be used with a presigned V2 URL. V4 is needed.
 - A V2 request with two `Content-Type` header values is refused, presigned
   or not. So is one with two values of an `x-amz-*` header, except user
@@ -102,7 +103,7 @@ request for it failed with `SignatureDoesNotMatch` before.
 runs a full server; before the change both forms of the request returned
 root's listing. `TestPresignedV2UnsignedParts` covers the rest on both
 backends, with unchanged URLs and repeated signed headers as controls.
-`TestPresignedV2UnsignedSubresource` walks the router, so a new route whose
+`TestV2UnsignedSubresource` (named `TestPresignedV2UnsignedSubresource` until note 188) walks the router, so a new route whose
 parameter is neither signed nor refused fails it. It lets three kinds of
 parameter pass unsigned: those of routes that answer 501, `list-type` and
 `metadata`.
