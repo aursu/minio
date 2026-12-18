@@ -1,4 +1,4 @@
-# 182 — Console session and SSO state keys derive from the root credentials
+# 185 — Console session and SSO state keys derive from the root credentials
 
 Date: 2026-12-18. CVE-2026-113466.
 
@@ -10,9 +10,13 @@ The Console encrypts its session cookie under
 `pbkdf2(HMACPassphrase, HMACSalt)` (console `pkg/auth/idp/oauth2/config.go`).
 
 The server set both session inputs to the deployment ID. The state key used
-the client ID and the deployment ID. Both values are public: every S3 error
-response carries the deployment ID as `HostID`, and the authorize redirect
-carries the client ID.
+the client ID and the deployment ID. Both values are public: the authorize
+redirect carries the client ID, and the deployment ID reaches every user
+who may start a multipart upload (the upload ID is base64url of
+`<deployment id>.<uuid>`), as well as admin JSON errors, S3 Select errors,
+event records and admin info. In this fork an anonymous S3 XML error does
+**not** carry it: its `HostId` is a per-node hash (checked live on aursu.17,
+2026-12-18), unlike the public advisory's description of upstream.
 
 So anyone who received one error response could do three things:
 
@@ -52,8 +56,8 @@ the Console.
   process derives them again.
 - **Default credentials.** The startup warning no longer prints the
   credentials. It adds that Console sessions can be forged while the
-  default credentials are in use. The Console stays on, by operator
-  decision.
+  default credentials are in use. The Console stays on (design choice of
+  #251).
 
 ## Effect on deployments
 
@@ -68,8 +72,9 @@ the Console.
 
 ## Alternatives rejected
 
-The council decision, with the reasoning and the vote, is in the KB:
-`explanation/decisions/2026-12-18-console-session-key-source.md`.
+The choice was weighed by the author of #251; the reasons are below.
+Hans's #247 derived the keys with HMAC-SHA256 from the root secret, the
+first alternative here; it was closed for this reason.
 
 - **Plain HKDF over the root password.** The SSO page gives anonymous
   visitors an HMAC under the state key. Without stretching, that is a fast
@@ -77,7 +82,7 @@ The council decision, with the reasoning and the vote, is in the KB:
   one today.
 - **A dedicated secret, Console off without it.** Every deployment and the
   Helm chart would need a new secret before the Console works again. The
-  operator chose to keep the Console on.
+  choice was to keep the Console on.
 - **A KMS MAC when a KMS exists.** That is a second key source and a second
   failure mode. Deterministic MAC across KMS backends is unverified.
 - **A random secret stored in `.minio.sys`.** That is new persisted state

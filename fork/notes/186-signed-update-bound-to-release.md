@@ -1,4 +1,4 @@
-# 183 — Server update: signed for this asset and tag, approved sources, all nodes or none
+# 186 — Server update: signed for this asset and tag, approved sources, all nodes or none
 
 Date: 2026-12-18. CVE-2026-150417 (`ServerUpdateHandler`, `updateURL`).
 
@@ -82,7 +82,7 @@ unchanged code: 41 failures, one per case above.
     operation cancelled, so a verification still in flight does not publish
     a record afterwards.
   - Only one admin update runs on a node at a time. A second one gets 409.
-- **All nodes or none** (operator decision; `applyUpdateV1`,
+- **All nodes or none** (design choice of #251; `applyUpdateV1`,
   `applyUpdateV2`):
   - If any node fails verification, or the run is a dry run, no node
     commits and every peer gets an abort.
