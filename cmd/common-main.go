@@ -21,8 +21,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/gob"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -119,9 +122,21 @@ func init() {
 
 const consolePrefix = "CONSOLE_"
 
+// consoleKey derives key material for the console from the root secret key,
+// which every node shares and no client is given (fork note 178). The
+// console's session-cookie key and its OpenID state key were the deployment
+// ID, which is an identifier, not a secret: any user who may start a
+// multipart upload reads it from the upload ID. Rotating the root
+// credentials ends console sessions.
+func consoleKey(purpose string) string {
+	mac := hmac.New(sha256.New, []byte(globalActiveCred.SecretKey))
+	mac.Write([]byte("minio-console-" + purpose))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func minioConfigToConsoleFeatures() {
-	os.Setenv("CONSOLE_PBKDF_SALT", globalDeploymentID())
-	os.Setenv("CONSOLE_PBKDF_PASSPHRASE", globalDeploymentID())
+	os.Setenv("CONSOLE_PBKDF_SALT", consoleKey("pbkdf-salt"))
+	os.Setenv("CONSOLE_PBKDF_PASSPHRASE", consoleKey("pbkdf-passphrase"))
 	if globalMinioEndpoint != "" {
 		os.Setenv("CONSOLE_MINIO_SERVER", globalMinioEndpoint)
 	} else {
@@ -218,7 +233,7 @@ func buildOpenIDConsoleConfig(sys *IAMSys) consoleoauth2.OpenIDPCfg {
 			DisplayName:             cfg.DisplayName,
 			ClientID:                cfg.ClientID,
 			ClientSecret:            cfg.ClientSecret,
-			HMACSalt:                globalDeploymentID(),
+			HMACSalt:                consoleKey("openid-state-salt"),
 			HMACPassphrase:          cfg.ClientID,
 			Scopes:                  strings.Join(cfg.DiscoveryDoc.ScopesSupported, ","),
 			Userinfo:                cfg.ClaimUserinfo,
