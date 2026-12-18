@@ -140,10 +140,21 @@ func TestParseFanOutList(t *testing.T) {
 // fanOutPolicyDoc turns a policy built by buildGenericPolicy for prefix into
 // one that allows a fan-out list to any key: a form carries a list only if
 // its signed policy names it, and every entry's key must meet the policy's
-// $key condition (fork note 134).
+// $key condition (fork note 134). The form's x-amz-meta-uuid and
+// Content-Encoding may be anything: an entry's own metadata must meet the
+// conditions on them too (fork note 177).
 func fanOutPolicyDoc(policyDoc []byte, prefix string) []byte {
 	policyDoc = bytes.Replace(policyDoc, []byte(fmt.Sprintf(`["eq", "$key", "%s/upload.txt"]`, prefix)), []byte(`["starts-with", "$key", ""]`), 1)
+	policyDoc = fanOutAnyFormMetadata(policyDoc)
 	return bytes.Replace(policyDoc, []byte(`"conditions":[`), []byte(`"conditions":[["starts-with", "$x-minio-fanout-list", ""], `), 1)
+}
+
+// fanOutAnyFormMetadata relaxes buildGenericPolicy's conditions on the
+// metadata newPostRequestV4Generic always sends, so that entries without
+// that metadata meet them.
+func fanOutAnyFormMetadata(policyDoc []byte) []byte {
+	policyDoc = bytes.Replace(policyDoc, []byte(`["eq", "$x-amz-meta-uuid", "1234"]`), []byte(`["starts-with", "$x-amz-meta-uuid", ""]`), 1)
+	return bytes.Replace(policyDoc, []byte(`["eq", "$content-encoding", "gzip"]`), []byte(`["starts-with", "$content-encoding", ""]`), 1)
 }
 
 // fanOutTestPost sends a PostPolicy fan-out request signed by cred whose
@@ -288,7 +299,8 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 
 	// A user allowed fan-out but not s3:PutObject: a list with no entry is
 	// refused, not taken for a plain upload of the form's own key; a blank
-	// list is a plain upload and needs s3:PutObject.
+	// list is a plain upload and needs s3:PutObject; an entry is a PUT of
+	// its key and needs s3:PutObject too (fork note 177).
 	fanOutOnly := fanOutTestUser(t, bucket, "fanoutonly/", `"s3:PutObjectFanOut"`)
 	for _, c := range []struct {
 		name, form, list, want string
@@ -306,8 +318,11 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 			t.Errorf("%s: fan-out only, %s: the form's key %q was written", instanceType, c.name, formKey)
 		}
 	}
-	if rec = fanOutTestPost(t, router, bucket, "fanoutonly/form", fanOutOnly, fanOutTestList(t, minio.PutObjectFanOutEntry{Key: "fanoutonly/one"})); rec.Code != http.StatusOK {
-		t.Errorf("%s: fan-out only, one entry: got %d %s, want 200", instanceType, rec.Code, rec.Body.String())
+	if rec = fanOutTestPost(t, router, bucket, "fanoutonly/form", fanOutOnly, fanOutTestList(t, minio.PutObjectFanOutEntry{Key: "fanoutonly/one"})); rec.Code != http.StatusForbidden {
+		t.Errorf("%s: fan-out only, one entry: got %d %s, want 403", instanceType, rec.Code, rec.Body.String())
+	}
+	if _, err := obj.GetObjectInfo(t.Context(), bucket, "fanoutonly/one", ObjectOptions{}); err == nil {
+		t.Errorf("%s: fan-out only, one entry: the entry was written", instanceType)
 	}
 
 	// The entries are decoded only after the signature and the signer's
@@ -405,7 +420,7 @@ func testPostPolicyFanOutSignedList(obj ObjectLayer, instanceType, bucket string
 		return rec
 	}
 	policy := func(extra ...string) []byte {
-		doc := buildGenericPolicy(UTCNow(), root.AccessKey, globalSite.Region(), bucket, prefix, false)
+		doc := fanOutAnyFormMetadata(buildGenericPolicy(UTCNow(), root.AccessKey, globalSite.Region(), bucket, prefix, false))
 		for i := 0; i+1 < len(extra); i += 2 {
 			doc = bytes.Replace(doc, []byte(extra[i]), []byte(extra[i+1]), 1)
 		}

@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -155,6 +156,46 @@ func fanOutMetadata(metadata map[string]string) (stored map[string]string, refus
 		stored[h] = metadata[k]
 	}
 	return stored, "", true
+}
+
+// checkPostPolicyEntry checks a fan-out entry's own settings against the
+// signed policy's conditions on the form fields they stand for. An entry
+// stores its metadata and tags, not the form's, so a condition on such a
+// field must hold for the entry's value, as checkPostPolicyKey holds the
+// entry's key to $key (fork note 177). A setting the entry does not give is
+// checked as empty, as a form without the field is. stored is the entry's
+// metadata as fanOutMetadata returns it.
+func checkPostPolicyEntry(postPolicyForm PostPolicyForm, stored map[string]string, entryTags *tags.Tags) error {
+	values := make(map[string]string, len(stored))
+	for k, v := range stored {
+		values[http.CanonicalHeaderKey(k)] = v
+	}
+	for _, cond := range postPolicyForm.Conditions.Policies {
+		name := http.CanonicalHeaderKey(strings.TrimPrefix(cond.Key, "$"))
+		failed := false
+		switch {
+		case name == "Tagging":
+			// Only "eq" (startsWithConds); compared as tag sets, since the
+			// entry gives a map and the form an XML document.
+			want, err := tags.ParseObjectXML(strings.NewReader(cond.Value))
+			failed = err != nil || want.String() != entryTags.String()
+		case fanOutEntryField(name):
+			failed = !checkPolicyCond(cond.Operator, values[name], cond.Value)
+		}
+		if failed {
+			return fmt.Errorf("Invalid according to Policy: Policy Condition failed: [%s, %s, %s]", cond.Operator, cond.Key, cond.Value)
+		}
+	}
+	return nil
+}
+
+// fanOutEntryField reports whether a form field (canonical name) is one an
+// entry gives for its own object: an entity header of fanOutMetadataHeaders
+// or user metadata.
+func fanOutEntryField(name string) bool {
+	h := strings.ToLower(name)
+	return slices.Contains(fanOutMetadataHeaders, h) ||
+		strings.HasPrefix(h, "x-amz-meta-") || strings.HasPrefix(h, "x-minio-meta-")
 }
 
 // fanOutErrorKey shortens a key named in an error description: the key comes

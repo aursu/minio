@@ -1192,17 +1192,20 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 
 	// Once signature is validated, check if the user has
 	// explicit permissions for the user.
-	isAllowed := func(action policy.Action, object string) bool {
+	isAllowedFor := func(req *http.Request, action policy.Action, object string) bool {
 		return globalIAMSys.IsAllowed(policy.Args{
 			AccountName:     cred.AccessKey,
 			Groups:          cred.Groups,
 			Action:          action,
-			ConditionValues: getConditionValues(r, "", cred),
+			ConditionValues: getConditionValues(req, "", cred),
 			BucketName:      bucket,
 			ObjectName:      object,
 			IsOwner:         globalActiveCred.AccessKey == cred.AccessKey,
 			Claims:          cred.Claims,
 		})
+	}
+	isAllowed := func(action policy.Action, object string) bool {
+		return isAllowedFor(r, action, object)
 	}
 	if strings.TrimSpace(fanOutList) != "" {
 		// The form's key first: only a signer who may fan out decodes the
@@ -1217,10 +1220,23 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 			writeErrorResponse(ctx, w, apiErr, r.URL)
 			return
 		}
-		// Each entry writes its own key: check the permission for every
-		// one of them, not only for the form's key, before any is written.
+		// Each entry is a PUT of its own key with its own tags: before any
+		// is written, every entry needs the fan-out permission and
+		// s3:PutObject on its key, the latter checked with the tags the
+		// entry stores, not the form's (fork note 177). The form's key is
+		// not written, so it needs the fan-out permission only.
 		for _, e := range fanOutEntries {
-			if !isAllowed(policy.PutObjectFanOutAction, e.Key) {
+			entryTags, err := tags.NewTags(e.UserTags, true)
+			if err != nil {
+				writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+				return
+			}
+			// A copy with its own header, as for archive entries.
+			er := new(http.Request)
+			*er = *r
+			er.Header = r.Header.Clone()
+			er.Header.Set(requestTaggingHeader, entryTags.String())
+			if !isAllowed(policy.PutObjectFanOutAction, e.Key) || !isAllowedFor(er, policy.PutObjectAction, e.Key) {
 				writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
 				return
 			}
@@ -1299,6 +1315,12 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 				writeErrorResponse(ctx, w, errorCodes.ToAPIErrWithErr(ErrAccessDenied, err), r.URL)
 				return
 			}
+			// Checked above when the permissions were.
+			entryTags, _ := tags.NewTags(e.UserTags, true)
+			if err = checkPostPolicyEntry(postPolicyForm, e.UserMetadata, entryTags); err != nil {
+				writeErrorResponse(ctx, w, errorCodes.ToAPIErrWithErr(ErrAccessDenied, err), r.URL)
+				return
+			}
 		}
 
 		// Ensure that the object size is within expected range, also the file size
@@ -1352,17 +1374,22 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 
 	fanOutOpts := fanOutOptions{Checksum: checksum}
 	if crypto.Requested(formValues) {
-		if crypto.SSECopy.IsRequested(r.Header) {
+		// The upload takes its encryption from the form, and conditions
+		// read the form's fields (postFormFieldsKey): refuse a form that
+		// names two kinds, as a PUT naming them in its headers is refused,
+		// instead of storing one while conditions also saw the other (fork
+		// note 177).
+		if crypto.SSECopy.IsRequested(formValues) {
 			writeErrorResponse(ctx, w, toAPIError(ctx, errInvalidEncryptionParameters), r.URL)
 			return
 		}
 
-		if crypto.SSEC.IsRequested(r.Header) && crypto.S3.IsRequested(r.Header) {
+		if crypto.SSEC.IsRequested(formValues) && crypto.S3.IsRequested(formValues) {
 			writeErrorResponse(ctx, w, toAPIError(ctx, crypto.ErrIncompatibleEncryptionMethod), r.URL)
 			return
 		}
 
-		if crypto.SSEC.IsRequested(r.Header) && crypto.S3KMS.IsRequested(r.Header) {
+		if crypto.SSEC.IsRequested(formValues) && crypto.S3KMS.IsRequested(formValues) {
 			writeErrorResponse(ctx, w, toAPIError(ctx, crypto.ErrIncompatibleEncryptionMethod), r.URL)
 			return
 		}
