@@ -18,8 +18,12 @@
 package cmd
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/minio/madmin-go/v3"
 )
 
 func TestTierMetrics(t *testing.T) {
@@ -48,5 +52,37 @@ func TestTierMetrics(t *testing.T) {
 	}
 	if int(fail) != expFailure {
 		t.Fatalf("Expected %d failures but got %f", expFailure, fail)
+	}
+}
+
+// What ListTiers returns goes to mc admin tier ls: no credential may be in
+// it, the Azure service principal's secret included (fork note 189).
+func TestListTiersRedactsCredentials(t *testing.T) {
+	const secret = "credential-must-not-leak"
+	mgr := &TierConfigMgr{Tiers: map[string]madmin.TierConfig{
+		"S3":    {Version: madmin.TierConfigVer, Type: madmin.S3, Name: "S3", S3: &madmin.TierS3{AccessKey: "ak", SecretKey: secret}},
+		"MINIO": {Version: madmin.TierConfigVer, Type: madmin.MinIO, Name: "MINIO", MinIO: &madmin.TierMinIO{AccessKey: "ak", SecretKey: secret}},
+		"GCS":   {Version: madmin.TierConfigVer, Type: madmin.GCS, Name: "GCS", GCS: &madmin.TierGCS{Creds: secret}},
+		"AZKEY": {Version: madmin.TierConfigVer, Type: madmin.Azure, Name: "AZKEY", Azure: &madmin.TierAzure{AccountName: "acct", AccountKey: secret}},
+		"AZSP": {Version: madmin.TierConfigVer, Type: madmin.Azure, Name: "AZSP", Azure: &madmin.TierAzure{
+			AccountName: "acct",
+			SPAuth:      madmin.ServicePrincipalAuth{TenantID: "tenant", ClientID: "client", ClientSecret: secret},
+		}},
+	}}
+	tiers := mgr.ListTiers()
+	if len(tiers) != 5 {
+		t.Fatalf("ListTiers returned %d tiers, want 5", len(tiers))
+	}
+	for _, tier := range tiers {
+		b, err := json.Marshal(tier)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), secret) {
+			t.Errorf("%s: the listing carries a credential: %s", tier.Name, b)
+		}
+	}
+	if mgr.Tiers["AZSP"].Azure.SPAuth.ClientSecret != secret {
+		t.Error("ListTiers changed the stored service principal secret")
 	}
 }
