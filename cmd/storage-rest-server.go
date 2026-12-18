@@ -114,8 +114,11 @@ func validateStorageRequestToken(token string) error {
 		return errAuthentication
 	}
 
-	owner := claims.AccessKey == globalActiveCred.AccessKey || claims.Subject == globalActiveCred.AccessKey
-	if !owner {
+	// Node tokens carry the root access key in "accessKey" (authenticateNode).
+	// STS session tokens are signed with the same secret, but their "sub"
+	// comes from the IdP or a certificate's CN: it proves no node (fork
+	// note 182).
+	if claims.AccessKey != globalActiveCred.AccessKey {
 		return errAuthentication
 	}
 
