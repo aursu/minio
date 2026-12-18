@@ -37,6 +37,14 @@ received a session token that opened every internode RPC: reading and
 writing any disk, taking any lock, calling any peer. The trigger is rare
 (Keycloak's `sub` is a UUID), the consequence is the whole cluster.
 
+A more common holder of such a token: `mc admin prometheus generate` for a
+root alias (aursu/mc `cmd/utils.go`, `getPrometheusToken`) signs an HS512
+token with the alias's secret key, `sub` = its access key and no
+`accessKey` claim, valid for 100 years. For root, that token passed the old
+check, so whoever could read the Prometheus scrape configuration could call
+every internode RPC. Read in the code, found in the independent review of
+aursu.18 (2026-12-18); the new check refuses it.
+
 The same check, by `accessKey` only, is the public fix (pgsty `bd8c25360`;
 found in the T0 pass of 2026-12-18, home KB
 `t0-priority-public-fixes-2026-12-18.md`).
