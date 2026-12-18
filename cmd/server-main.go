@@ -1022,8 +1022,12 @@ func serverMain(ctx *cli.Context) {
 		}
 	})
 	if globalActiveCred.Equal(auth.DefaultCredentials) {
-		msg := fmt.Sprintf("Detected default credentials '%s', we recommend that you change these values with 'MINIO_ROOT_USER' and 'MINIO_ROOT_PASSWORD' environment variables",
-			globalActiveCred)
+		// Never format the credentials: Credentials.String() includes the
+		// secret key, and the message goes to the log.
+		msg := "Detected default credentials, we recommend that you change these values with 'MINIO_ROOT_USER' and 'MINIO_ROOT_PASSWORD' environment variables"
+		if globalBrowserEnabled {
+			msg += ". While the default credentials are in use, anyone can forge Console sessions"
+		}
 		warnings = append(warnings, color.YellowBold(msg))
 	}
 

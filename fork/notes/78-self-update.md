@@ -55,6 +55,10 @@ An air-gapped deployment hosts `<dir>/minio.sha256sum`,
 `<dir>/minio.<tag>` and `<dir>/minio.<tag>.minisig` (the release assets
 renamed) and runs `mc admin update ALIAS https://<mirror>/<dir>/minio.sha256sum`.
 
+From note 183 on, every node must list the mirror in
+`MINIO_UPDATE_MIRROR_URLS` (an HTTPS prefix such as `https://<mirror>/<dir>/`),
+or the server refuses the URL before any request.
+
 ## Tests
 
 - Unit: `TestReleaseBinaryURL` (asset URL for the default information file,

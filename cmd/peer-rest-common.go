@@ -30,6 +30,7 @@ const (
 	peerRESTMethodHealth                = "/health"
 	peerRESTMethodVerifyBinary          = "/verifybinary"
 	peerRESTMethodCommitBinary          = "/commitbinary"
+	peerRESTMethodAbortBinary           = "/abortbinary"
 	peerRESTMethodStartProfiling        = "/startprofiling"
 	peerRESTMethodDownloadProfilingData = "/downloadprofilingdata"
 	peerRESTMethodSpeedTest             = "/speedtest"
@@ -72,6 +73,7 @@ const (
 	peerRESTURL         = "url"
 	peerRESTSha256Sum   = "sha256sum"
 	peerRESTReleaseInfo = "releaseinfo"
+	peerRESTOpID        = "opid"
 	peerRESTExecAt      = "exec-at"
 
 	peerRESTListenBucket = "bucket"

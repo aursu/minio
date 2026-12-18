@@ -20,6 +20,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/gob"
 	"encoding/hex"
 	"encoding/json"
@@ -620,6 +621,11 @@ func (s *peerRESTServer) VerifyBinaryHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	if globalInplaceUpdateDisabled {
+		s.writeErrorResponse(w, updateDisabledError())
+		return
+	}
+
 	if r.ContentLength < 0 {
 		s.writeErrorResponse(w, errInvalidArgument)
 		return
@@ -638,13 +644,28 @@ func (s *peerRESTServer) VerifyBinaryHandler(w http.ResponseWriter, r *http.Requ
 	}
 	releaseInfo := r.Form.Get(peerRESTReleaseInfo)
 
+	// Every check that needs no body comes before the decoder starts.
+	// An older coordinator sends no operation id and gets this refusal.
+	opID, err := parseUpdateOpID(r.Form.Get(peerRESTOpID))
+	if err != nil {
+		s.writeErrorResponse(w, err)
+		return
+	}
+	if _, err = releaseTagFromInfo(releaseInfo); err != nil {
+		s.writeErrorResponse(w, err)
+		return
+	}
+	if err = validateUpdateBinaryURL(u); err != nil {
+		s.writeErrorResponse(w, err)
+		return
+	}
 	lrTime, err := releaseInfoToReleaseTime(releaseInfo)
 	if err != nil {
 		s.writeErrorResponse(w, err)
 		return
 	}
 
-	if lrTime.Sub(currentReleaseTime) <= 0 {
+	if currentReleaseTime.IsZero() || currentReleaseTime.Equal(timeSentinel) || lrTime.Sub(currentReleaseTime) <= 0 {
 		s.writeErrorResponse(w, fmt.Errorf("server is running the latest version: %s", Version))
 		return
 	}
@@ -656,7 +677,7 @@ func (s *peerRESTServer) VerifyBinaryHandler(w http.ResponseWriter, r *http.Requ
 	}
 	defer zr.Close()
 
-	if err = verifyBinary(u, sha256Sum, releaseInfo, getMinioMode(), zr); err != nil {
+	if err = verifyBinary(opID, u, sha256Sum, releaseInfo, getMinioMode(), zr); err != nil {
 		s.writeErrorResponse(w, err)
 		return
 	}
@@ -669,10 +690,54 @@ func (s *peerRESTServer) CommitBinaryHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if err := commitBinary(); err != nil {
+	if globalInplaceUpdateDisabled {
+		s.writeErrorResponse(w, updateDisabledError())
+		return
+	}
+
+	// An older coordinator sends none of these values and gets this refusal.
+	opID, err := parseUpdateOpID(r.Form.Get(peerRESTOpID))
+	if err != nil {
 		s.writeErrorResponse(w, err)
 		return
 	}
+	tag, err := releaseTagFromInfo(r.Form.Get(peerRESTReleaseInfo))
+	if err != nil {
+		s.writeErrorResponse(w, errors.New("commit request does not name the release to commit: "+err.Error()))
+		return
+	}
+	sha256Sum, err := hex.DecodeString(r.Form.Get(peerRESTSha256Sum))
+	if err != nil || len(sha256Sum) != sha256.Size {
+		s.writeErrorResponse(w, errors.New("commit request does not carry the sha256 of the release to commit"))
+		return
+	}
+
+	if err := commitBinary(opID, tag, sha256Sum); err != nil {
+		s.writeErrorResponse(w, err)
+		return
+	}
+}
+
+// AbortBinaryHandler forgets the staged verification of one update operation
+// and refuses a later verification of it. The staged file stays on disk,
+// uncommittable. It never commits: an abort is not a commit request.
+func (s *peerRESTServer) AbortBinaryHandler(w http.ResponseWriter, r *http.Request) {
+	if !s.IsValid(w, r) {
+		s.writeErrorResponse(w, errors.New("Invalid request"))
+		return
+	}
+
+	if globalInplaceUpdateDisabled {
+		s.writeErrorResponse(w, updateDisabledError())
+		return
+	}
+
+	opID, err := parseUpdateOpID(r.Form.Get(peerRESTOpID))
+	if err != nil {
+		s.writeErrorResponse(w, err)
+		return
+	}
+	abortStagedUpdate(opID)
 }
 
 var errUnsupportedSignal = fmt.Errorf("unsupported signal")
@@ -1367,6 +1432,7 @@ func registerPeerRESTHandlers(router *mux.Router, gm *grid.Manager) {
 	subrouter.Methods(http.MethodPost).Path(peerRESTVersionPrefix + peerRESTMethodHealth).HandlerFunc(h(server.HealthHandler))
 	subrouter.Methods(http.MethodPost).Path(peerRESTVersionPrefix + peerRESTMethodVerifyBinary).HandlerFunc(h(server.VerifyBinaryHandler)).Queries(restQueries(peerRESTURL, peerRESTSha256Sum, peerRESTReleaseInfo)...)
 	subrouter.Methods(http.MethodPost).Path(peerRESTVersionPrefix + peerRESTMethodCommitBinary).HandlerFunc(h(server.CommitBinaryHandler))
+	subrouter.Methods(http.MethodPost).Path(peerRESTVersionPrefix + peerRESTMethodAbortBinary).HandlerFunc(h(server.AbortBinaryHandler))
 	subrouter.Methods(http.MethodPost).Path(peerRESTVersionPrefix + peerRESTMethodGetReplicationMRF).HandlerFunc(httpTraceHdrs(server.GetReplicationMRFHandler)).Queries(restQueries(peerRESTBucket)...)
 	subrouter.Methods(http.MethodPost).Path(peerRESTVersionPrefix + peerRESTMethodStartProfiling).HandlerFunc(h(server.StartProfilingHandler)).Queries(restQueries(peerRESTProfiler)...)
 	subrouter.Methods(http.MethodPost).Path(peerRESTVersionPrefix + peerRESTMethodDownloadProfilingData).HandlerFunc(h(server.DownloadProfilingDataHandler))

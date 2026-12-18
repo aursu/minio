@@ -341,7 +341,10 @@ func (sys *IAMSys) initOpenIDInBackground(ctx context.Context, s config.Config) 
 		// ones loaded now, so that its login page offers them without a
 		// restart. A login started there reaches STS only after the round
 		// trip to the provider, by when OpenID is no longer pending.
-		setConsoleOpenIDProviders(sys)
+		if err := setConsoleOpenIDProviders(sys); err != nil {
+			// The console keeps the providers it has; the error names no key material.
+			iamLogIf(ctx, fmt.Errorf("console OpenID providers not updated: %w", err))
+		}
 	}
 
 	// Roles first: a login accepted from here on finds its role policy.

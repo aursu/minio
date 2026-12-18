@@ -8,6 +8,7 @@ toolchain go1.27.5
 tool github.com/tinylib/msgp
 
 require (
+	aead.dev/minisign v0.3.0
 	aead.dev/mtls v0.3.0
 	cloud.google.com/go/storage v1.70.0
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0
@@ -108,7 +109,6 @@ require (
 
 require (
 	aead.dev/mem v0.2.0 // indirect
-	aead.dev/minisign v0.3.0 // indirect
 	cel.dev/expr v0.26.0 // indirect
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.24.4 // indirect

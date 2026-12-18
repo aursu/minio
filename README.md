@@ -68,7 +68,7 @@ curl -fLO https://github.com/aursu/minio/releases/latest/download/minio-linux-am
 minisign -Vm minio-linux-amd64 -P RWTvgOld+/06Lrk1N2l2Xl/dlFuXqfNFB94zvnrREww9vLNQix3OIt16
 ```
 
-From `aursu.8` on, a server installed from these binaries updates itself with `mc admin update ALIAS`: it reads the release information from `https://aursu.github.io/server/minio/release/<os>-<arch>/minio.sha256sum`, downloads the binary from the GitHub Release and checks its SHA-256 and its minisign signature with the same key before it replaces itself. Servers running `aursu.7` or older are replaced by hand once.
+From `aursu.8` on, a server installed from these binaries updates itself with `mc admin update ALIAS`: it reads the release information from `https://aursu.github.io/server/minio/release/<os>-<arch>/minio.sha256sum`, downloads the binary from the GitHub Release and checks its SHA-256 and its minisign signature with the same key before it replaces itself. Servers running `aursu.7` or older are replaced by hand once. A server installs only a binary whose signature names its own platform and a newer release. It accepts an update URL other than the default feed only under a prefix listed in `MINIO_UPDATE_MIRROR_URLS` (fork note 183).
 
 ## Build Docker Image
 

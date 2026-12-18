@@ -134,6 +134,11 @@ func (client *peerRESTClient) String() string {
 	return client.host.String()
 }
 
+// NetHost returns the network address of the peer.
+func (client *peerRESTClient) NetHost() xnet.Host {
+	return *client.host
+}
+
 // IsOnline returns true if the peer client is online.
 func (client *peerRESTClient) IsOnline() bool {
 	conn := client.gridConn()
@@ -395,8 +400,9 @@ func (client *peerRESTClient) ReloadSiteReplicationConfig(ctx context.Context) e
 }
 
 // VerifyBinary - sends verify binary message to remote peers.
-func (client *peerRESTClient) VerifyBinary(ctx context.Context, u *url.URL, sha256Sum []byte, releaseInfo string, reader io.Reader) error {
+func (client *peerRESTClient) VerifyBinary(ctx context.Context, opID string, u *url.URL, sha256Sum []byte, releaseInfo string, reader io.Reader) error {
 	values := make(url.Values)
+	values.Set(peerRESTOpID, opID)
 	values.Set(peerRESTURL, u.String())
 	values.Set(peerRESTSha256Sum, hex.EncodeToString(sha256Sum))
 	values.Set(peerRESTReleaseInfo, releaseInfo)
@@ -410,8 +416,28 @@ func (client *peerRESTClient) VerifyBinary(ctx context.Context, u *url.URL, sha2
 }
 
 // CommitBinary - sends commit binary message to remote peers.
-func (client *peerRESTClient) CommitBinary(ctx context.Context) error {
-	respBody, err := client.callWithContext(ctx, peerRESTMethodCommitBinary, nil, nil, -1)
+func (client *peerRESTClient) CommitBinary(ctx context.Context, opID, releaseInfo string, sha256Sum []byte) error {
+	values := make(url.Values)
+	values.Set(peerRESTOpID, opID)
+	values.Set(peerRESTSha256Sum, hex.EncodeToString(sha256Sum))
+	values.Set(peerRESTReleaseInfo, releaseInfo)
+
+	respBody, err := client.callWithContext(ctx, peerRESTMethodCommitBinary, values, nil, -1)
+	if err != nil {
+		return err
+	}
+	defer xhttp.DrainBody(respBody)
+	return nil
+}
+
+// AbortBinary - tells a remote peer to forget the staged verification of one
+// update operation. It has a route of its own: a peer that predates it answers
+// "unknown method" and can never mistake an abort for a commit.
+func (client *peerRESTClient) AbortBinary(ctx context.Context, opID string) error {
+	values := make(url.Values)
+	values.Set(peerRESTOpID, opID)
+
+	respBody, err := client.callWithContext(ctx, peerRESTMethodAbortBinary, values, nil, -1)
 	if err != nil {
 		return err
 	}

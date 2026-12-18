@@ -57,7 +57,7 @@ func restartProcess() error {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
-		cmd.Env = os.Environ()
+		cmd.Env = restartEnviron()
 		err := cmd.Run()
 		if err == nil {
 			os.Exit(0)
@@ -74,7 +74,7 @@ func restartProcess() error {
 
 	// Invokes the execve system call.
 	// Re-uses the same pid. This preserves the pid over multiple server-respawns.
-	return syscall.Exec(argv0, os.Args, os.Environ())
+	return syscall.Exec(argv0, os.Args, restartEnviron())
 }
 
 // freezeServices will freeze all incoming S3 API calls.

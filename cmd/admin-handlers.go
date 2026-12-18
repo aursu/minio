@@ -105,6 +105,13 @@ func (a adminAPIHandlers) ServerUpdateV2Handler(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	unlock, ok := tryLockAdminUpdate()
+	if !ok {
+		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, updateBusyError()), r.URL)
+		return
+	}
+	defer unlock()
+
 	vars := mux.Vars(r)
 	updateURL := vars["updateURL"]
 	dryRun := r.Form.Get("dry-run") == "true"
@@ -122,7 +129,7 @@ func (a adminAPIHandlers) ServerUpdateV2Handler(w http.ResponseWriter, r *http.R
 		local = "127.0.0.1"
 	}
 
-	u, err := url.Parse(updateURL)
+	u, err := parseUpdateURL(updateURL)
 	if err != nil {
 		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
 		return
@@ -144,9 +151,6 @@ func (a adminAPIHandlers) ServerUpdateV2Handler(w http.ResponseWriter, r *http.R
 		DryRun:  dryRun,
 		Results: make([]madmin.ServerPeerUpdateStatus, 0, len(globalNotificationSys.allPeerClients)),
 	}
-	peerResults := make(map[string]madmin.ServerPeerUpdateStatus, len(globalNotificationSys.allPeerClients))
-	failedClients := make(map[int]bool, len(globalNotificationSys.allPeerClients))
-
 	if lrTime.Sub(currentReleaseTime) <= 0 {
 		updateStatus.Results = append(updateStatus.Results, madmin.ServerPeerUpdateStatus{
 			Host:           local,
@@ -154,7 +158,7 @@ func (a adminAPIHandlers) ServerUpdateV2Handler(w http.ResponseWriter, r *http.R
 			CurrentVersion: Version,
 		})
 
-		for _, client := range globalNotificationSys.peerClients {
+		for _, client := range updatePeersFn() {
 			updateStatus.Results = append(updateStatus.Results, madmin.ServerPeerUpdateStatus{
 				Host:           client.String(),
 				Err:            fmt.Sprintf("server is running the latest version: %s", Version),
@@ -186,119 +190,25 @@ func (a adminAPIHandlers) ServerUpdateV2Handler(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	tag, err := releaseTagFromInfo(releaseInfo)
+	if err != nil {
+		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
+		return
+	}
+	opID, err := newUpdateOpID()
+	if err != nil {
+		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
+		return
+	}
+	var peers []updatePeer
 	if globalIsDistErasure {
-		// Push binary to other servers
-		for idx, nerr := range globalNotificationSys.VerifyBinary(ctx, u, sha256Sum, releaseInfo, binC) {
-			if nerr.Err != nil {
-				peerResults[nerr.Host.String()] = madmin.ServerPeerUpdateStatus{
-					Host:           nerr.Host.String(),
-					Err:            nerr.Err.Error(),
-					CurrentVersion: Version,
-				}
-				failedClients[idx] = true
-			} else {
-				peerResults[nerr.Host.String()] = madmin.ServerPeerUpdateStatus{
-					Host:           nerr.Host.String(),
-					CurrentVersion: Version,
-					UpdatedVersion: lrTime.Format(MinioReleaseTagTimeLayout),
-				}
-			}
-		}
+		peers = updatePeersFn()
 	}
-
-	if err = verifyBinary(u, sha256Sum, releaseInfo, mode, bytes.NewReader(bin)); err != nil {
-		peerResults[local] = madmin.ServerPeerUpdateStatus{
-			Host:           local,
-			Err:            err.Error(),
-			CurrentVersion: Version,
-		}
-	} else {
-		peerResults[local] = madmin.ServerPeerUpdateStatus{
-			Host:           local,
-			CurrentVersion: Version,
-			UpdatedVersion: lrTime.Format(MinioReleaseTagTimeLayout),
-		}
+	op := &updateOp{
+		id: opID, tag: tag, releaseInfo: releaseInfo, mode: mode, u: u,
+		sha256Sum: sha256Sum, bin: bin, binC: binC, lrTime: lrTime, peers: peers,
 	}
-
-	if !dryRun {
-		if globalIsDistErasure {
-			ng := WithNPeers(len(globalNotificationSys.peerClients))
-			for idx, client := range globalNotificationSys.peerClients {
-				if failedClients[idx] {
-					continue
-				}
-				client := client
-				ng.Go(ctx, func() error {
-					return client.CommitBinary(ctx)
-				}, idx, *client.host)
-			}
-
-			for _, nerr := range ng.Wait() {
-				if nerr.Err != nil {
-					prs, ok := peerResults[nerr.Host.String()]
-					if ok {
-						prs.Err = nerr.Err.Error()
-						peerResults[nerr.Host.String()] = prs
-					} else {
-						peerResults[nerr.Host.String()] = madmin.ServerPeerUpdateStatus{
-							Host:           nerr.Host.String(),
-							Err:            nerr.Err.Error(),
-							CurrentVersion: Version,
-							UpdatedVersion: lrTime.Format(MinioReleaseTagTimeLayout),
-						}
-					}
-				}
-			}
-		}
-		prs := peerResults[local]
-		if prs.Err == "" {
-			if err = commitBinary(); err != nil {
-				prs.Err = err.Error()
-			}
-			peerResults[local] = prs
-		}
-	}
-
-	prs, ok := peerResults[local]
-	if ok {
-		prs.WaitingDrives = waitingDrivesNode()
-		peerResults[local] = prs
-	}
-
-	if globalIsDistErasure {
-		// Notify all other MinIO peers signal service.
-		startTime := time.Now().Add(restartUpdateDelay)
-		ng := WithNPeers(len(globalNotificationSys.peerClients))
-		for idx, client := range globalNotificationSys.peerClients {
-			if failedClients[idx] {
-				continue
-			}
-			client := client
-			ng.Go(ctx, func() error {
-				prs, ok := peerResults[client.String()]
-				// We restart only on success, not for any failures.
-				if ok && prs.Err == "" {
-					return client.SignalService(serviceRestart, "", dryRun, &startTime)
-				}
-				return nil
-			}, idx, *client.host)
-		}
-
-		for _, nerr := range ng.Wait() {
-			if nerr.Err != nil {
-				waitingDrives := map[string]madmin.DiskMetrics{}
-				jerr := json.Unmarshal([]byte(nerr.Err.Error()), &waitingDrives)
-				if jerr == nil {
-					prs, ok := peerResults[nerr.Host.String()]
-					if ok {
-						prs.WaitingDrives = waitingDrives
-						peerResults[nerr.Host.String()] = prs
-					}
-					continue
-				}
-			}
-		}
-	}
+	peerResults, restartLocal := applyUpdateV2(ctx, op, local, dryRun)
 
 	for _, pr := range peerResults {
 		updateStatus.Results = append(updateStatus.Results, pr)
@@ -313,12 +223,9 @@ func (a adminAPIHandlers) ServerUpdateV2Handler(w http.ResponseWriter, r *http.R
 
 	writeSuccessResponseJSON(w, jsonBytes)
 
-	if !dryRun {
-		prs, ok := peerResults[local]
-		// We restart only on success, not for any failures.
-		if ok && prs.Err == "" {
-			globalServiceSignalCh <- serviceRestart
-		}
+	// We restart only on success, not for any failures.
+	if restartLocal {
+		globalServiceSignalCh <- serviceRestart
 	}
 }
 
@@ -333,11 +240,18 @@ func (a adminAPIHandlers) ServerUpdateHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	if globalInplaceUpdateDisabled || currentReleaseTime.IsZero() {
+	if globalInplaceUpdateDisabled || currentReleaseTime.IsZero() || currentReleaseTime.Equal(timeSentinel) {
 		// if MINIO_UPDATE=off - inplace update is disabled, mostly in containers.
 		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrMethodNotAllowed), r.URL)
 		return
 	}
+
+	unlock, locked := tryLockAdminUpdate()
+	if !locked {
+		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, updateBusyError()), r.URL)
+		return
+	}
+	defer unlock()
 
 	vars := mux.Vars(r)
 	updateURL := vars["updateURL"]
@@ -349,7 +263,7 @@ func (a adminAPIHandlers) ServerUpdateHandler(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	u, err := url.Parse(updateURL)
+	u, err := parseUpdateURL(updateURL)
 	if err != nil {
 		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
 		return
@@ -398,44 +312,26 @@ func (a adminAPIHandlers) ServerUpdateHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Push binary to other servers
-	for _, nerr := range globalNotificationSys.VerifyBinary(ctx, u, sha256Sum, releaseInfo, binC) {
-		if nerr.Err != nil {
-			err := AdminError{
-				Code:       AdminUpdateApplyFailure,
-				Message:    nerr.Err.Error(),
-				StatusCode: http.StatusInternalServerError,
-			}
-			logger.GetReqInfo(ctx).SetTags("peerAddress", nerr.Host.String())
-			adminLogIf(ctx, fmt.Errorf("server update failed with %w", err))
-			writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
-			return
-		}
-	}
-
-	err = verifyBinary(u, sha256Sum, releaseInfo, mode, bytes.NewReader(bin))
+	tag, err := releaseTagFromInfo(releaseInfo)
 	if err != nil {
-		adminLogIf(ctx, fmt.Errorf("server update failed with %w", err))
 		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
 		return
 	}
 
-	for _, nerr := range globalNotificationSys.CommitBinary(ctx) {
-		if nerr.Err != nil {
-			err := AdminError{
-				Code:       AdminUpdateApplyFailure,
-				Message:    nerr.Err.Error(),
-				StatusCode: http.StatusInternalServerError,
-			}
-			logger.GetReqInfo(ctx).SetTags("peerAddress", nerr.Host.String())
-			adminLogIf(ctx, fmt.Errorf("server update failed with %w", err))
-			writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
-			return
-		}
-	}
-
-	err = commitBinary()
+	opID, err := newUpdateOpID()
 	if err != nil {
+		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
+		return
+	}
+	peers := updatePeersFn()
+	op := &updateOp{
+		id: opID, tag: tag, releaseInfo: releaseInfo, mode: mode, u: u,
+		sha256Sum: sha256Sum, bin: bin, binC: binC, lrTime: lrTime, peers: peers,
+	}
+	if peerHost, err := applyUpdateV1(ctx, op); err != nil {
+		if peerHost != "" {
+			logger.GetReqInfo(ctx).SetTags("peerAddress", peerHost)
+		}
 		adminLogIf(ctx, fmt.Errorf("server update failed with %w", err))
 		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
 		return
@@ -456,11 +352,9 @@ func (a adminAPIHandlers) ServerUpdateHandler(w http.ResponseWriter, r *http.Req
 	writeSuccessResponseJSON(w, jsonBytes)
 
 	// Notify all other MinIO peers signal service.
-	for _, nerr := range globalNotificationSys.SignalService(serviceRestart) {
-		if nerr.Err != nil {
-			logger.GetReqInfo(ctx).SetTags("peerAddress", nerr.Host.String())
-			adminLogIf(ctx, nerr.Err)
-		}
+	for host, err := range restartUpdatePeers(peers, false, nil) {
+		logger.GetReqInfo(ctx).SetTags("peerAddress", host)
+		adminLogIf(ctx, err)
 	}
 
 	globalServiceSignalCh <- serviceRestart

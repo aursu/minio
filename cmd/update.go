@@ -19,6 +19,8 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"crypto"
 	"crypto/tls"
 	"encoding/hex"
@@ -43,12 +45,15 @@ import (
 	xnet "github.com/minio/pkg/v3/net"
 	"github.com/minio/selfupdate"
 	gopsutilcpu "github.com/shirou/gopsutil/v3/cpu"
-	"github.com/valyala/bytebufferpool"
 )
 
 const (
 	envMinisignPubKey = "MINIO_UPDATE_MINISIGN_PUBKEY"
 	updateTimeout     = 10 * time.Second
+
+	// updateBinaryTimeout bounds one whole binary download, so an endless
+	// response cannot hold the admin update lock forever.
+	updateBinaryTimeout = 30 * time.Minute
 )
 
 var (
@@ -57,6 +62,10 @@ var (
 
 	// For windows our files have .exe additionally.
 	minioReleaseWindowsInfoURL = MinioReleaseURL + "minio.exe.sha256sum"
+
+	// Seams for tests, which must never stage or commit over the test binary.
+	updatePrepareFn = selfupdate.PrepareAndCheckBinary
+	updateCommitFn  = selfupdate.CommitBinary
 )
 
 // minioVersionToReleaseTime - parses a standard official release
@@ -323,7 +332,13 @@ func downloadReleaseURL(u *url.URL, timeout time.Duration, mode string) (content
 	}
 	req.Header.Set("User-Agent", getUserAgent(mode))
 
-	client := &http.Client{Transport: getUpdateTransport(timeout)}
+	// A deadline for the whole exchange, body included: a response that
+	// trickles forever must not hold the admin update lock.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*timeout)
+	defer cancel()
+	req = req.WithContext(ctx)
+
+	client := newUpdateClient(getUpdateTransport(timeout), u)
 	resp, err := client.Do(req)
 	if err != nil {
 		if xnet.IsNetworkOrHostDown(err, false) {
@@ -346,7 +361,8 @@ func downloadReleaseURL(u *url.URL, timeout time.Duration, mode string) (content
 			StatusCode: http.StatusInternalServerError,
 		}
 	}
-	defer xhttp.DrainBody(resp.Body)
+	// Closed without draining: the body is untrusted and may never end.
+	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		return content, AdminError{
@@ -356,7 +372,7 @@ func downloadReleaseURL(u *url.URL, timeout time.Duration, mode string) (content
 		}
 	}
 
-	contentBytes, err := io.ReadAll(resp.Body)
+	contentBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxSignatureSize))
 	if err != nil {
 		return content, AdminError{
 			Code:       AdminUpdateUnexpectedFailure,
@@ -492,22 +508,20 @@ var releaseTagPattern = regexp.MustCompile(`^RELEASE\.[0-9]{4}-[0-9]{2}-[0-9]{2}
 // next to the information file as <releaseInfo>, as on dl.min.io.
 // Its minisign signature is the binary URL + ".minisig" in both cases.
 func releaseBinaryURL(infoURL *url.URL, releaseInfo string) (*url.URL, error) {
+	tag := strings.TrimPrefix(releaseInfo, "minio.")
+	if tag == releaseInfo || !releaseTagPattern.MatchString(tag) {
+		return nil, fmt.Errorf("unexpected release tag %q", tag)
+	}
 	if infoURL.String() == minioReleaseInfoURL {
-		tag := strings.TrimPrefix(releaseInfo, "minio.")
-		if !releaseTagPattern.MatchString(tag) {
-			return nil, fmt.Errorf("unexpected release tag %q", tag)
-		}
-		return url.Parse(MinioReleaseDownloadURL + tag + "/minio-" + minioOSARCH)
+		return url.Parse(updateDownloadBaseURL + tag + "/minio-" + minioOSARCH)
 	}
 	u := *infoURL
-	u.Path = path.Dir(u.Path) + SlashSeparator + releaseInfo
+	u.Path = path.Join(path.Dir(u.Path), releaseInfo)
 	return &u, nil
 }
 
 func getUpdateReaderFromURL(u *url.URL, transport http.RoundTripper, mode string) (io.ReadCloser, error) {
-	clnt := &http.Client{
-		Transport: transport,
-	}
+	clnt := newUpdateClient(transport, u)
 	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, AdminError{
@@ -519,8 +533,13 @@ func getUpdateReaderFromURL(u *url.URL, transport http.RoundTripper, mode string
 
 	req.Header.Set("User-Agent", getUserAgent(mode))
 
+	// One deadline for the whole download, released when the body is closed.
+	ctx, cancel := context.WithTimeout(context.Background(), updateBinaryTimeout)
+	req = req.WithContext(ctx)
+
 	resp, err := clnt.Do(req)
 	if err != nil {
+		cancel()
 		if xnet.IsNetworkOrHostDown(err, false) {
 			return nil, AdminError{
 				Code:       AdminUpdateURLNotReachable,
@@ -534,45 +553,70 @@ func getUpdateReaderFromURL(u *url.URL, transport http.RoundTripper, mode string
 			StatusCode: http.StatusInternalServerError,
 		}
 	}
-	return resp.Body, nil
+	if resp.StatusCode != http.StatusOK {
+		// No draining: the body is untrusted and may never end.
+		resp.Body.Close()
+		cancel()
+		return nil, AdminError{
+			Code:       AdminUpdateUnexpectedFailure,
+			Message:    fmt.Sprintf("Error downloading URL %s. Response: %v", u, resp.Status),
+			StatusCode: resp.StatusCode,
+		}
+	}
+	return &cancelOnClose{ReadCloser: resp.Body, cancel: cancel}, nil
+}
+
+// cancelOnClose releases the request context of a download with its body.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
 }
 
 var updateInProgress atomic.Uint32
 
 // Function to get the reader from an architecture
 func downloadBinary(u *url.URL, mode string) (binCompressed []byte, bin []byte, err error) {
-	transport := getUpdateTransport(30 * time.Second)
-	var reader io.ReadCloser
-	if u.Scheme == "https" || u.Scheme == "http" {
-		reader, err = getUpdateReaderFromURL(u, transport, mode)
-		if err != nil {
-			return nil, nil, err
-		}
-	} else {
-		return nil, nil, fmt.Errorf("unsupported protocol scheme: %s", u.Scheme)
+	if globalInplaceUpdateDisabled {
+		return nil, nil, updateDisabledError()
 	}
-	defer xhttp.DrainBody(reader)
+	if err = validateUpdateBinaryURL(u); err != nil {
+		return nil, nil, err
+	}
+	transport := getUpdateTransport(30 * time.Second)
+	reader, err := getUpdateReaderFromURL(u, transport, mode)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Close without draining: an oversized or endless body must not be read on.
+	defer reader.Close()
 
-	b := bytebufferpool.Get()
-	bc := bytebufferpool.Get()
-	defer func() {
-		b.Reset()
-		bc.Reset()
-
-		bytebufferpool.Put(b)
-		bytebufferpool.Put(bc)
-	}()
-
-	w, err := zstd.NewWriter(bc)
+	// Plain buffers: the caller keeps the returned slices, and the encoder's
+	// goroutines must be finished (Close) before anything is released.
+	var b, bc bytes.Buffer
+	w, err := zstd.NewWriter(&bc)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if _, err = io.Copy(w, io.TeeReader(reader, b)); err != nil {
+	lr := &io.LimitedReader{R: reader, N: int64(maxUpdateBinarySize) + 1}
+	if _, err = io.Copy(w, io.TeeReader(lr, &b)); err != nil {
+		w.Close()
 		return nil, nil, err
 	}
+	if lr.N <= 0 {
+		w.Close()
+		return nil, nil, errors.New("release binary is too large")
+	}
 
-	w.Close()
+	if err = w.Close(); err != nil {
+		return nil, nil, err
+	}
 	return bc.Bytes(), b.Bytes(), nil
 }
 
@@ -583,42 +627,81 @@ const (
 	defaultMinisignPubkey = "RWTvgOld+/06Lrk1N2l2Xl/dlFuXqfNFB94zvnrREww9vLNQix3OIt16"
 )
 
-func verifyBinary(u *url.URL, sha256Sum []byte, releaseInfo, mode string, reader io.Reader) (err error) {
+func verifyBinary(opID string, u *url.URL, sha256Sum []byte, releaseInfo, mode string, reader io.Reader) (err error) {
+	if globalInplaceUpdateDisabled {
+		return updateDisabledError()
+	}
+	if updateOpCanceled(opID) {
+		return errors.New("update operation was aborted")
+	}
+
 	if !updateInProgress.CompareAndSwap(0, 1) {
+		// Another operation owns the staged record; leave it alone.
 		return errors.New("update already in progress")
 	}
 	defer updateInProgress.Store(0)
 
-	transport := getUpdateTransport(30 * time.Second)
-	opts := selfupdate.Options{
-		Hash:     crypto.SHA256,
-		Checksum: sha256Sum,
-	}
+	// An earlier verification of this operation is no longer committable,
+	// whatever happens next. The record of another operation stays until
+	// this verification publishes its own.
+	clearStagedUpdateOf(opID)
 
-	if err := opts.CheckPermissions(); err != nil {
+	applyErr := func(format string, args ...any) error {
 		return AdminError{
 			Code:       AdminUpdateApplyFailure,
-			Message:    fmt.Sprintf("server update failed with: %s, do not restart the servers yet", err),
+			Message:    fmt.Sprintf(format, args...) + ", do not restart the servers yet",
 			StatusCode: http.StatusInternalServerError,
 		}
 	}
 
-	minisignPubkey := env.Get(envMinisignPubKey, defaultMinisignPubkey)
-	if minisignPubkey != "" {
-		v := selfupdate.NewVerifier()
-		// The signature is next to the binary (releaseBinaryURL).
-		u.Path += ".minisig"
-		if err = v.LoadFromURL(u.String(), minisignPubkey, transport); err != nil {
-			return AdminError{
-				Code:       AdminUpdateApplyFailure,
-				Message:    fmt.Sprintf("signature loading failed for %v with %v", u, err),
-				StatusCode: http.StatusInternalServerError,
-			}
-		}
-		opts.Verifier = v
+	tag, err := releaseTagFromInfo(releaseInfo)
+	if err != nil {
+		return applyErr("server update failed with: %s", err)
+	}
+	lrTime, err := releaseInfoToReleaseTime(releaseInfo)
+	if err != nil {
+		return applyErr("server update failed with: %s", err)
+	}
+	if currentReleaseTime.IsZero() || currentReleaseTime.Equal(timeSentinel) {
+		return applyErr("server update failed with: release time of the running version is unrecognized")
+	}
+	if !lrTime.After(currentReleaseTime) {
+		return applyErr("server update failed with: release %s is not newer than the running version", tag)
 	}
 
-	if err = selfupdate.PrepareAndCheckBinary(reader, opts); err != nil {
+	// The peer checks the URL it was sent, not only the node that sent it.
+	if err = validateUpdateBinaryURL(u); err != nil {
+		return err
+	}
+
+	opts := selfupdate.Options{
+		Hash:       crypto.SHA256,
+		Checksum:   sha256Sum,
+		TargetPath: updateTargetPath,
+	}
+
+	if err := opts.CheckPermissions(); err != nil {
+		return applyErr("server update failed with: %s", err)
+	}
+
+	bin, err := io.ReadAll(io.LimitReader(reader, int64(maxUpdateBinarySize)+1))
+	if err != nil {
+		return applyErr("server update failed with: reading the binary: %s", err)
+	}
+	if len(bin) > maxUpdateBinarySize {
+		return applyErr("server update failed with: release binary is too large")
+	}
+
+	sig, err := fetchSignature(u, mode)
+	if err != nil {
+		return applyErr("signature loading failed for %v with %v", u, err)
+	}
+	if err = verifyUpdateSignature(bin, sig, tag); err != nil {
+		return applyErr("server update failed with: %s", err)
+	}
+
+	// Checksum check and staging of the bytes that were just verified.
+	if err = updatePrepareFn(bytes.NewReader(bin), opts); err != nil {
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) {
 			return AdminError{
@@ -635,18 +718,53 @@ func verifyBinary(u *url.URL, sha256Sum []byte, releaseInfo, mode string, reader
 		}
 	}
 
+	// The abort check and the publication share one lock.
+	if err = publishStagedUpdate(&stagedUpdate{opID: opID, tag: tag, checksum: sha256Sum, at: updateNow()}); err != nil {
+		return applyErr("server update failed with: %s", err)
+	}
 	return nil
 }
 
-func commitBinary() (err error) {
+// commitBinary moves the staged binary into place, but only the one that was
+// verified for this tag and checksum. The staged record is consumed on every
+// attempt, so one verification allows one commit attempt.
+func commitBinary(opID, tag string, sha256Sum []byte) (err error) {
+	if globalInplaceUpdateDisabled {
+		return updateDisabledError()
+	}
+
+	// Verify and commit never interleave: updateInProgress guards the record.
 	if !updateInProgress.CompareAndSwap(0, 1) {
 		return errors.New("update already in progress")
 	}
 	defer updateInProgress.Store(0)
 
-	opts := selfupdate.Options{}
+	refuse := func(format string, args ...any) error {
+		return AdminError{
+			Code:       AdminUpdateApplyFailure,
+			Message:    fmt.Sprintf(format, args...) + ", do not restart the servers yet",
+			StatusCode: http.StatusInternalServerError,
+		}
+	}
 
-	if err = selfupdate.CommitBinary(opts); err != nil {
+	s, err := takeStagedUpdate(opID)
+	if err != nil {
+		return refuse("%s", err)
+	}
+	if s.opID != opID || s.tag != tag || !bytes.Equal(s.checksum, sha256Sum) {
+		return refuse("the staged update is not the one being committed")
+	}
+	got, err := stagedFileChecksum()
+	if err != nil {
+		return refuse("the staged binary cannot be read: %s", err)
+	}
+	if !bytes.Equal(got, s.checksum) {
+		return refuse("the staged binary changed after verification")
+	}
+
+	opts := selfupdate.Options{TargetPath: updateTargetPath}
+
+	if err = updateCommitFn(opts); err != nil {
 		if rerr := selfupdate.RollbackError(err); rerr != nil {
 			return AdminError{
 				Code:       AdminUpdateApplyFailure,

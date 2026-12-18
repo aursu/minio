@@ -119,9 +119,19 @@ func init() {
 
 const consolePrefix = "CONSOLE_"
 
-func minioConfigToConsoleFeatures() {
-	os.Setenv("CONSOLE_PBKDF_SALT", globalDeploymentID())
-	os.Setenv("CONSOLE_PBKDF_PASSPHRASE", globalDeploymentID())
+func minioConfigToConsoleFeatures() error {
+	// The session key derives from the root credentials, not from the
+	// deployment ID alone, which clients can read (CVE-2026-113466).
+	passphrase, salt, err := consoleSessionKeys(globalActiveCred.AccessKey, globalActiveCred.SecretKey, globalDeploymentID())
+	if err != nil {
+		return fmt.Errorf("unable to derive the console session key: %w", err)
+	}
+	if err = os.Setenv("CONSOLE_PBKDF_SALT", salt); err != nil {
+		return fmt.Errorf("unable to set the console session salt: %w", err)
+	}
+	if err = os.Setenv("CONSOLE_PBKDF_PASSPHRASE", passphrase); err != nil {
+		return fmt.Errorf("unable to set the console session key: %w", err)
+	}
 	if globalMinioEndpoint != "" {
 		os.Setenv("CONSOLE_MINIO_SERVER", globalMinioEndpoint)
 	} else {
@@ -203,12 +213,20 @@ func minioConfigToConsoleFeatures() {
 	}
 
 	globalSubnetConfig.ApplyEnv()
+	return nil
 }
 
-func buildOpenIDConsoleConfig(sys *IAMSys) consoleoauth2.OpenIDPCfg {
+func buildOpenIDConsoleConfig(sys *IAMSys) (consoleoauth2.OpenIDPCfg, error) {
 	pcfgs := sys.OpenIDConfig().ProviderCfgs
 	m := make(map[string]consoleoauth2.ProviderConfig, len(pcfgs))
 	for name, cfg := range pcfgs {
+		// The derivation fails only for an empty deployment ID or root
+		// secret, which hits every provider alike: no partial provider set.
+		// Never fall back to public inputs.
+		hmacSalt, stateKey, err := consoleProviderStateKey(name, cfg.ClientID, cfg.ClientSecret)
+		if err != nil {
+			return nil, fmt.Errorf("console OpenID provider %q: %w", name, err)
+		}
 		callback := getConsoleEndpoints()[0] + "/oauth_callback"
 		if cfg.RedirectURI != "" {
 			callback = cfg.RedirectURI
@@ -218,8 +236,8 @@ func buildOpenIDConsoleConfig(sys *IAMSys) consoleoauth2.OpenIDPCfg {
 			DisplayName:             cfg.DisplayName,
 			ClientID:                cfg.ClientID,
 			ClientSecret:            cfg.ClientSecret,
-			HMACSalt:                globalDeploymentID(),
-			HMACPassphrase:          cfg.ClientID,
+			HMACSalt:                hmacSalt,
+			HMACPassphrase:          stateKey,
 			Scopes:                  strings.Join(cfg.DiscoveryDoc.ScopesSupported, ","),
 			Userinfo:                cfg.ClaimUserinfo,
 			RedirectCallbackDynamic: cfg.RedirectURIDynamic,
@@ -228,7 +246,19 @@ func buildOpenIDConsoleConfig(sys *IAMSys) consoleoauth2.OpenIDPCfg {
 			RoleArn:                 cfg.GetRoleArn(),
 		}
 	}
-	return m
+	return m, nil
+}
+
+// consoleProviderStateKey returns the HMAC salt and passphrase of the SSO
+// state of one OpenID provider, from the root credentials and the
+// deployment ID of this server.
+func consoleProviderStateKey(name, clientID, clientSecret string) (salt, passphrase string, err error) {
+	salt = globalDeploymentID()
+	passphrase, err = consoleStateKey(globalActiveCred.AccessKey, globalActiveCred.SecretKey, salt, name, clientID, clientSecret)
+	if err != nil {
+		return "", "", err
+	}
+	return salt, passphrase, nil
 }
 
 // consoleOpenIDMu orders the updates of the console's OpenID providers, so
@@ -239,12 +269,18 @@ var consoleOpenIDMu sync.Mutex
 // setConsoleOpenIDProviders gives the console the OpenID providers sys
 // has loaded. It runs when the console is initialized, and again when
 // OpenID is initialized after the console (fork note 111).
-func setConsoleOpenIDProviders(sys *IAMSys) {
+func setConsoleOpenIDProviders(sys *IAMSys) error {
 	consoleOpenIDMu.Lock()
 	defer consoleOpenIDMu.Unlock()
+	providers, err := buildOpenIDConsoleConfig(sys)
+	if err != nil {
+		// The previous provider set stays.
+		return err
+	}
 	consoleapi.SetMinIOConfig(consoleapi.MinIOConfig{
-		OpenIDProviders: buildOpenIDConsoleConfig(sys),
+		OpenIDProviders: providers,
 	})
+	return nil
 }
 
 func initConsoleServer() (*consoleapi.Server, error) {
@@ -254,7 +290,9 @@ func initConsoleServer() (*consoleapi.Server, error) {
 	}
 
 	// enable all console environment variables
-	minioConfigToConsoleFeatures()
+	if err := minioConfigToConsoleFeatures(); err != nil {
+		return nil, err
+	}
 
 	// set certs dir to minio directory
 	consoleCerts.GlobalCertsDir = &consoleCerts.ConfigDir{
@@ -285,7 +323,9 @@ func initConsoleServer() (*consoleapi.Server, error) {
 
 	// Pass in console application config. This needs to happen before the
 	// ConfigureAPI() call.
-	setConsoleOpenIDProviders(globalIAMSys)
+	if err := setConsoleOpenIDProviders(globalIAMSys); err != nil {
+		return nil, err
+	}
 
 	server := consoleapi.NewServer(api)
 	// register all APIs
