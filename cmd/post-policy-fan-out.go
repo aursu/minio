@@ -162,7 +162,7 @@ func fanOutMetadata(metadata map[string]string) (stored map[string]string, refus
 // signed policy's conditions on the form fields they stand for. An entry
 // stores its metadata and tags, not the form's, so a condition on such a
 // field must hold for the entry's value, as checkPostPolicyKey holds the
-// entry's key to $key (fork note 177). A setting the entry does not give is
+// entry's key to $key (fork note 184). A setting the entry does not give is
 // checked as empty, as a form without the field is. stored is the entry's
 // metadata as fanOutMetadata returns it.
 func checkPostPolicyEntry(postPolicyForm PostPolicyForm, stored map[string]string, entryTags *tags.Tags) error {

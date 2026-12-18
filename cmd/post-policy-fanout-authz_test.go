@@ -87,7 +87,7 @@ func fanOutTestTagging(key, value string) string {
 
 // TestPostPolicyFanOutPutObject: a fan-out entry is a PUT of its own key with
 // its own tags, so it needs s3:PutObject there, checked with those tags, in
-// addition to s3:PutObjectFanOut (CVE-2026-55801, fork note 177). A denied
+// addition to s3:PutObjectFanOut (CVE-2026-55801, fork note 184). A denied
 // entry refuses the whole form before any entry is written. The form's own
 // key is not written and needs the fan-out permission only.
 func TestPostPolicyFanOutPutObject(t *testing.T) {
@@ -166,7 +166,7 @@ func testPostPolicyFanOutPutObject(obj ObjectLayer, instanceType, bucket string,
 // TestPostPolicyFanOutEntryConditions: an entry's metadata and tags stand in
 // for the form's fields of the same names, so the signed policy's
 // conditions on those fields hold for each entry too; an entry that does
-// not set such a field is checked as a form without it (fork note 177).
+// not set such a field is checked as a form without it (fork note 184).
 func TestPostPolicyFanOutEntryConditions(t *testing.T) {
 	ExecObjectLayerAPITest(ExecObjectLayerAPITestArgs{t: t, objAPITest: testPostPolicyFanOutEntryConditions})
 }
@@ -265,7 +265,7 @@ func testPostPolicyFanOutEntryConditions(obj ObjectLayer, instanceType, bucket s
 // TestPostPolicyEncryptionKinds: a form that names SSE-C and another kind of
 // encryption is refused, plain or fan-out, as a PUT naming both in its
 // headers is: the upload takes one kind while conditions saw both (fork
-// note 177).
+// note 184).
 func TestPostPolicyEncryptionKinds(t *testing.T) {
 	ExecObjectLayerAPITest(ExecObjectLayerAPITestArgs{t: t, objAPITest: testPostPolicyEncryptionKinds})
 }

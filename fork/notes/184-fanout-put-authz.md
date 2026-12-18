@@ -1,4 +1,4 @@
-# 177 — POST fan-out entries authorized as the PUTs they are (CVE-2026-55801)
+# 184 — POST fan-out entries authorized as the PUTs they are (CVE-2026-55801)
 
 Date: 2026-12-18.
 
@@ -28,7 +28,9 @@ whole form (`cmd/bucket-handlers.go`, `PostPolicyBucketHandler`):
   (`crypto.IsRequested(formValues)`), and so do conditions
   (`postFormFieldsKey`). A form naming two kinds is refused with 400, as a
   PUT naming them in its headers is; before, one kind was stored while
-  conditions also saw the other.
+  conditions also saw the other. #248 (note 178), merged first, made the
+  same change to these three checks; after the merge the code is one, and
+  `TestPostPolicyEncryptionKinds` guards it.
 
 ## Why
 
@@ -98,6 +100,8 @@ nothing is written.
   SSE-KMS + SSE-C plain;
 - `TestPostPolicyFanOut`: fan-out-only user now refused.
 
-On `master` every new case fails (entries written with 200; the encryption
-forms get 501 or 200 instead of 400); on the branch all pass. Full
+On `master` before #248 (`e4b6274e0`) every new case fails (entries
+written with 200; the encryption forms get 501 or 200 instead of 400); on
+the branch all pass. With #248 merged, the encryption cases pass on
+`master` too, the fan-out cases still fail there. Full
 `go test ./cmd/` and `golangci-lint` v2.15.0: see the PR.

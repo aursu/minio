@@ -142,7 +142,7 @@ func TestParseFanOutList(t *testing.T) {
 // its signed policy names it, and every entry's key must meet the policy's
 // $key condition (fork note 134). The form's x-amz-meta-uuid and
 // Content-Encoding may be anything: an entry's own metadata must meet the
-// conditions on them too (fork note 177).
+// conditions on them too (fork note 184).
 func fanOutPolicyDoc(policyDoc []byte, prefix string) []byte {
 	policyDoc = bytes.Replace(policyDoc, []byte(fmt.Sprintf(`["eq", "$key", "%s/upload.txt"]`, prefix)), []byte(`["starts-with", "$key", ""]`), 1)
 	policyDoc = fanOutAnyFormMetadata(policyDoc)
@@ -300,7 +300,7 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 	// A user allowed fan-out but not s3:PutObject: a list with no entry is
 	// refused, not taken for a plain upload of the form's own key; a blank
 	// list is a plain upload and needs s3:PutObject; an entry is a PUT of
-	// its key and needs s3:PutObject too (fork note 177).
+	// its key and needs s3:PutObject too (fork note 184).
 	fanOutOnly := fanOutTestUser(t, bucket, "fanoutonly/", `"s3:PutObjectFanOut"`)
 	for _, c := range []struct {
 		name, form, list, want string

@@ -1226,7 +1226,7 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		// Each entry is a PUT of its own key with its own tags: before any
 		// is written, every entry needs the fan-out permission and
 		// s3:PutObject on its key, the latter checked with the tags the
-		// entry stores, not the form's (fork note 177). The form's key is
+		// entry stores, not the form's (fork note 184). The form's key is
 		// not written, so it needs the fan-out permission only.
 		for _, e := range fanOutEntries {
 			entryTags, err := tags.NewTags(e.UserTags, true)
