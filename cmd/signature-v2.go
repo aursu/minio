@@ -73,7 +73,7 @@ var resourceList = []string{
 
 // unsignedSubresources select another API (registerAPIRouter) but are not in
 // resourceList: minio-go does not sign them, so adding them there would break
-// such clients. A presigned URL must not have them (fork note 179).
+// such clients. A V2-signed request must not have them (fork notes 179, 188).
 var unsignedSubresources = []string{
 	"accelerate",
 	"attributes",
@@ -217,31 +217,8 @@ func doesPresignV2SignatureMatch(r *http.Request) APIErrorCode {
 		}
 	}
 
-	// The signature covers every x-amz-* header but no x-minio-* one, and of
-	// the query only resourceList. The holder of the URL could add the rest.
-	for k := range r.Header {
-		if isClientMinIOHeader(k) {
-			return ErrUnsignedHeaders
-		}
-	}
-	// A repeated x-amz-* header is signed joined and read by its first value.
-	// Of Content-Type only the first value is signed, and all are stored.
-	if hasSplitHeader(r.Header, xhttp.ContentType) {
-		return ErrUnsignedHeaders
-	}
-	for k, values := range query {
-		if slices.Contains(unsignedSubresources, k) {
-			return ErrInvalidQueryParams
-		}
-		if !stringsHasPrefixFold(k, "X-Amz-") && !stringsHasPrefixFold(k, "X-Minio-") && !strings.EqualFold(k, xhttp.ContentType) {
-			continue
-		}
-		// checkKeyValid accepts only the token of the access key. A query
-		// parameter that repeats a signed header adds nothing, so it passes.
-		if strings.EqualFold(k, xhttp.AmzSecurityToken) || slices.Equal(values, r.Header.Values(k)) {
-			continue
-		}
-		return ErrInvalidQueryParams
+	if s3Err = checkUnsignedPartsV2(r, query); s3Err != ErrNone {
+		return s3Err
 	}
 
 	r.Form.Del(xhttp.Expires)
@@ -367,13 +344,46 @@ func doesSignV2Match(r *http.Request) APIErrorCode {
 	if !compareSignatureV2(v2Auth, expectedAuth) {
 		return ErrSignatureDoesNotMatch
 	}
+	query, apiError := checkQueriesV2(encodedQuery, unescapedQueries)
+	if apiError != ErrNone {
+		return apiError
+	}
+	return checkUnsignedPartsV2(r, query)
+}
+
+// checkUnsignedPartsV2 refuses, after a Signature V2 has matched, the parts
+// of the request the signature does not cover and the handlers act on. V2
+// signs every x-amz-* header but no x-minio-* one, and of the query only
+// resourceList. Someone other than the signer can add the rest: to a
+// presigned URL its holder, and to a request signed in its Authorization
+// header whoever captured it, until its Date is 15 minutes old (fork notes
+// 179, 188).
+func checkUnsignedPartsV2(r *http.Request, query url.Values) APIErrorCode {
+	for k := range r.Header {
+		if isClientMinIOHeader(k) {
+			return ErrUnsignedHeaders
+		}
+	}
 	// A repeated x-amz-* header is signed joined and read by its first value.
 	// Of Content-Type only the first value is signed, and all are stored.
 	if hasSplitHeader(r.Header, xhttp.ContentType) {
 		return ErrUnsignedHeaders
 	}
-	_, apiError = checkQueriesV2(encodedQuery, unescapedQueries)
-	return apiError
+	for k, values := range query {
+		if slices.Contains(unsignedSubresources, k) {
+			return ErrInvalidQueryParams
+		}
+		if !stringsHasPrefixFold(k, "X-Amz-") && !stringsHasPrefixFold(k, "X-Minio-") && !strings.EqualFold(k, xhttp.ContentType) {
+			continue
+		}
+		// checkKeyValid accepts only the token of the access key. A query
+		// parameter that repeats a signed header adds nothing, so it passes.
+		if strings.EqualFold(k, xhttp.AmzSecurityToken) || slices.Equal(values, r.Header.Values(k)) {
+			continue
+		}
+		return ErrInvalidQueryParams
+	}
+	return ErrNone
 }
 
 func calculateSignatureV2(stringToSign string, secret string) string {
