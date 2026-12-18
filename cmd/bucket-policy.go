@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -200,7 +201,14 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 
 	// A copy's versionId parameter names the destination's version; the
 	// source's comes in requestVersionIDHeader (checkCopySourceAuth).
-	vid := r.Form.Get(xhttp.VersionID)
+	// A POST upload acts on its form only, not on the query
+	// (postFormFieldsKey, fork note 178).
+	postForm, isPostForm := r.Context().Value(postFormFieldsKey{}).(http.Header)
+	var query url.Values
+	if !isPostForm {
+		query = r.Form
+	}
+	vid := query.Get(xhttp.VersionID)
 	if values := r.Header.Values(requestVersionIDHeader); len(values) > 0 {
 		vid = values[0]
 	}
@@ -278,8 +286,8 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 	// A POST upload acts on its form's fields, not on the HTTP headers of
 	// the POST (postFormFieldsKey).
 	amzHeaders := r.Header
-	if form, ok := r.Context().Value(postFormFieldsKey{}).(http.Header); ok {
-		amzHeaders = form
+	if isPostForm {
+		amzHeaders = postForm
 	}
 	for key, values := range amzHeaders {
 		if !strings.HasPrefix(key, "X-Amz-") || key == xhttp.AmzObjectTagging || len(values) == 0 {
@@ -295,7 +303,7 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 		args[key] = values[:1]
 	}
 	for _, key := range []string{"prefix", "delimiter", "max-keys"} {
-		if value, ok := r.Form[key]; ok && len(value) > 0 {
+		if value, ok := query[key]; ok && len(value) > 0 {
 			args[key] = value[:1]
 		}
 	}

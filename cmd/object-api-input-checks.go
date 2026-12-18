@@ -102,7 +102,15 @@ func checkListMultipartArgs(ctx context.Context, bucket, prefix, keyMarker, uplo
 
 // Checks for NewMultipartUpload arguments validity, also validates if bucket exists.
 func checkNewMultipartArgs(ctx context.Context, bucket, object string) error {
-	return checkObjectArgs(ctx, bucket, object)
+	if err := checkObjectArgs(ctx, bucket, object); err != nil {
+		return err
+	}
+	// "x__XLDIR__" is the stored name of "x/", which is refused above: an
+	// upload to it would replace that object's null version (fork note 180).
+	if isDirObject(object) {
+		return ObjectNameInvalid{Bucket: bucket, Object: object}
+	}
+	return nil
 }
 
 func checkMultipartObjectArgs(ctx context.Context, bucket, object, uploadID string) error {
@@ -127,7 +135,14 @@ func checkListPartsArgs(ctx context.Context, bucket, object, uploadID string) er
 
 // Checks for CompleteMultipartUpload arguments validity, also validates if bucket exists.
 func checkCompleteMultipartArgs(ctx context.Context, bucket, object, uploadID string) error {
-	return checkMultipartObjectArgs(ctx, bucket, object, uploadID)
+	if err := checkMultipartObjectArgs(ctx, bucket, object, uploadID); err != nil {
+		return err
+	}
+	// An upload begun before checkNewMultipartArgs refused such a name.
+	if isDirObject(object) {
+		return ObjectNameInvalid{Bucket: bucket, Object: object}
+	}
+	return nil
 }
 
 // Checks for AbortMultipartUpload arguments validity, also validates if bucket exists.

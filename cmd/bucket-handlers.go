@@ -523,12 +523,20 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 			}
 		}
 
+		// All deletes on directory objects needs to be for `nullVersionID`,
+		// before that version is read for its lock (fork note 180).
+		if isDirObject(object.ObjectName) && object.VersionID == "" {
+			object.VersionID = nullVersionID
+		}
+
 		opts := ObjectOptions{
 			VersionID:        object.VersionID,
 			Versioned:        vc.PrefixEnabled(object.ObjectName),
 			VersionSuspended: vc.Suspended(),
 		}
 
+		// Not what was read for the entry before.
+		goi, gerr = ObjectInfo{}, nil
 		if replicateDeletes || object.VersionID != "" && hasLockEnabled || !globalTierConfigMgr.Empty() {
 			if !globalTierConfigMgr.Empty() && object.VersionID == "" && opts.VersionSuspended {
 				opts.VersionID = nullVersionID
@@ -539,11 +547,6 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 		if !globalTierConfigMgr.Empty() {
 			oss[index] = newObjSweeper(bucket, object.ObjectName).WithVersion(opts.VersionID).WithVersioning(opts.Versioned, opts.VersionSuspended)
 			oss[index].SetTransitionState(goi.TransitionedObject)
-		}
-
-		// All deletes on directory objects needs to be for `nullVersionID`
-		if isDirObject(object.ObjectName) && object.VersionID == "" {
-			object.VersionID = nullVersionID
 		}
 
 		if replicateDeletes {
@@ -1364,8 +1367,11 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		AutoEncrypt: globalAutoEncryption,
 	})
 
+	// The policy covers the form only: no option comes from the HTTP headers
+	// or the query, whose versionId would replace that version even when it is
+	// locked (fork note 178).
 	var opts ObjectOptions
-	opts, err = putOptsFromReq(ctx, r, bucket, object, metadata)
+	opts, err = putOpts(ctx, bucket, object, "", http.Header{}, metadata)
 	if err != nil {
 		writeErrorResponseHeadersOnly(w, toAPIError(ctx, err))
 		return
@@ -1378,7 +1384,7 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		// read the form's fields (postFormFieldsKey): refuse a form that
 		// names two kinds, as a PUT naming them in its headers is refused,
 		// instead of storing one while conditions also saw the other (fork
-		// note 177).
+		// notes 178, 184).
 		if crypto.SSECopy.IsRequested(formValues) {
 			writeErrorResponse(ctx, w, toAPIError(ctx, errInvalidEncryptionParameters), r.URL)
 			return
@@ -1610,6 +1616,14 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		quotaSize = r.ContentLength - headerLen
 	}
 	if err := enforceBucketQuotaHard(ctx, bucket, quotaSize); err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+
+	// A key ending in "/" has only the null version. A file that was not
+	// read into memory has no known size and counts as not empty; no
+	// replica exception, HTTP headers are not the form's (fork note 180).
+	if err = checkDirObjectLock(ctx, bucket, object, opts, actualSize, objectlock.GetObjectRetentionMeta(retentionMeta), false, objectAPI.GetObjectInfo); err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
 	}

@@ -245,7 +245,9 @@ func enforceRetentionBypassForPut(ctx context.Context, r *http.Request, oi Objec
 // For objects in "Compliance" mode, retention date cannot be shortened, and mode cannot be altered.
 // For objects with legal hold header set, the s3:PutObjectLegalHold permission is expected to be set
 // Both legal hold and retention can be applied independently on an object
-func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, object string, getObjectInfoFn GetObjectInfoFn, retentionPermErr, legalHoldPermErr APIErrorCode) (objectlock.RetMode, objectlock.RetentionDate, objectlock.ObjectLegalHold, APIErrorCode) {
+// versionID is the version the write replaces in place, if any; a GOVERNANCE
+// lock on it needs the bypass header and bypassPermErr ErrNone (note 181).
+func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, object, versionID string, getObjectInfoFn GetObjectInfoFn, retentionPermErr, legalHoldPermErr, bypassPermErr APIErrorCode) (objectlock.RetMode, objectlock.RetentionDate, objectlock.ObjectLegalHold, APIErrorCode) {
 	var mode objectlock.RetMode
 	var retainDate objectlock.RetentionDate
 	var legalHold objectlock.ObjectLegalHold
@@ -267,15 +269,12 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 		return mode, retainDate, legalHold, ErrNone
 	}
 
-	opts, err := getOpts(ctx, rq, bucket, object)
-	if err != nil {
-		return mode, retainDate, legalHold, toAPIErrorCode(ctx, err)
-	}
-
 	replica := rq.Header.Get(xhttp.AmzBucketReplicationStatus) == replication.Replica.String()
 
-	if opts.VersionID != "" && !replica {
-		if objInfo, err := getObjectInfoFn(ctx, bucket, object, opts); err == nil {
+	// checkDirObjectLock decides for the null version of a key ending in "/".
+	dirNull := isDirObject(object) && versionID == nullVersionID
+	if versionID != "" && !replica && !dirNull {
+		if objInfo, err := getObjectInfoFn(ctx, bucket, object, ObjectOptions{VersionID: versionID}); err == nil {
 			r := objectlock.GetObjectRetentionMeta(objInfo.UserDefined)
 			t, err := objectlock.UTCNowNTP()
 			if err != nil {
@@ -284,6 +283,15 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 			}
 			if r.Mode == objectlock.RetCompliance && r.RetainUntilDate.After(t) {
 				return mode, retainDate, legalHold, ErrObjectLocked
+			}
+			// As for a delete.
+			if r.Mode == objectlock.RetGovernance && r.RetainUntilDate.After(t) {
+				if !objectlock.IsObjectLockGovernanceBypassSet(rq.Header) {
+					return mode, retainDate, legalHold, ErrObjectLocked
+				}
+				if bypassPermErr != ErrNone {
+					return mode, retainDate, legalHold, bypassPermErr
+				}
 			}
 			mode = r.Mode
 			retainDate = r.RetainUntilDate
@@ -340,6 +348,39 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 		return "", objectlock.RetentionDate{}, legalHold, ErrNone
 	}
 	return mode, retainDate, legalHold, ErrNone
+}
+
+// checkDirObjectLock refuses a write that would replace in place the locked
+// null version of a key ending in "/". An empty object (size 0, -1 is unknown)
+// may replace an empty one not on legal hold when ret is not weaker (note 180).
+func checkDirObjectLock(ctx context.Context, bucket, object string, opts ObjectOptions, size int64, ret objectlock.ObjectRetention, replica bool, getObjectInfoFn GetObjectInfoFn) error {
+	if !isDirObject(object) || opts.VersionID != nullVersionID || replica {
+		return nil
+	}
+	cfg, err := globalBucketObjectLockSys.Get(bucket)
+	if err != nil {
+		return err
+	}
+	if !cfg.LockEnabled {
+		return nil
+	}
+	oi, err := getObjectInfoFn(ctx, bucket, object, ObjectOptions{VersionID: nullVersionID})
+	if err != nil {
+		if isErrObjectNotFound(err) || isErrVersionNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if !enforceRetentionForDeletion(ctx, oi) {
+		return nil
+	}
+	old := objectlock.GetObjectRetentionMeta(oi.UserDefined)
+	keeps := (ret.Mode == old.Mode || ret.Mode == objectlock.RetCompliance) && !ret.RetainUntilDate.Before(old.RetainUntilDate.Time)
+	actualSize, err := oi.GetActualSize()
+	if size == 0 && err == nil && actualSize == 0 && keeps && objectlock.GetObjectLegalHoldMeta(oi.UserDefined).Status != objectlock.LegalHoldOn {
+		return nil
+	}
+	return ObjectLocked{Bucket: bucket, Object: object, VersionID: nullVersionID}
 }
 
 // postPolicyDefaultRetention returns the object-lock metadata that a

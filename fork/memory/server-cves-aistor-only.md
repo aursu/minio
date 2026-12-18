@@ -19,6 +19,21 @@ plan 04 phase 4, releases `aursu.1` and `aursu.2`):
 | CVE-2026-33419 | LDAP STS enumeration and brute force | #54–#57, notes 29–32 |
 | CVE-2026-42600 | `ReadMultiple` path traversal | #64, note 35 |
 
+Two CVE records published later (2026-09-25 and 2026-11-05) describe one more
+defect in the same code: CVE-2026-97731 and CVE-2026-122267, unsigned
+`x-amz-*` headers accepted on Signature V4 requests. Fixed in note 175
+(2026-12-17); note 177 adds client `x-minio-*` headers and headers sent
+twice. Whether OSV lists them
+was not checked. The review of that fix found two more defects without a CVE:
+a POST policy upload could replace a locked version (note 178), and with a
+presigned Signature V2 URL any user could act as root (note 179).
+One more without a CVE: a second write to a key ending in "/", a multipart
+upload to its stored name, or `DeleteObjects` replaced or deleted its locked
+version (note 180).
+And one more: a write that names a version, by the `versionId` query or by
+an archive entry, replaced it under GOVERNANCE, and an archive entry under
+any lock (note 181).
+
 How they were fixed changed on 2026-11-24 (plan 04, phase 4): the first
 four are cherry-picks of public fixes from relvo-labs/granary; from the
 LDAP one on, the problem is analysed in our own code first and the forks'

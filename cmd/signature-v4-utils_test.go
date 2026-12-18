@@ -384,10 +384,13 @@ func TestCheckUnsignedHeaders(t *testing.T) {
 			"X-Amz-Meta-Test":   {"test"},
 			"X-Amz-Copy-Source": {"/bucket/object"},
 		}, ErrNone},
-		{"signed header with a second value", http.Header{"X-Amz-Copy-Source": {"/bucket/object", "/bucket/other"}}, ErrNone},
+		// The signature covers both values, the handler reads the first (note 177).
+		{"signed header with a second value", http.Header{"X-Amz-Copy-Source": {"/bucket/object", "/bucket/other"}}, ErrUnsignedHeaders},
 		{"unsigned payload hash", http.Header{xhttp.AmzContentSha256: {unsignedPayload}}, ErrNone},
 		{"unsigned payload hash, lower case", http.Header{"x-amz-content-sha256": {unsignedPayload}}, ErrNone},
-		{"unsigned non-amz headers", http.Header{"Content-Md5": {"x"}, "X-Minio-Extract": {"true"}, "Range": {"bytes=0-1"}}, ErrNone},
+		{"unsigned non-amz headers", http.Header{"Content-Md5": {"x"}, "Range": {"bytes=0-1"}}, ErrNone},
+		// Client x-minio-* headers count as x-amz-* ones (note 177).
+		{"unsigned x-minio header", http.Header{"X-Minio-Extract": {"true"}}, ErrUnsignedHeaders},
 		{"unsigned metadata", http.Header{"X-Amz-Meta-Clone": {"fail"}}, ErrUnsignedHeaders},
 		{"unsigned copy source range", http.Header{xhttp.AmzCopySourceRange: {"bytes=0-1"}}, ErrUnsignedHeaders},
 		{"unsigned tagging", http.Header{xhttp.AmzObjectTagging: {"a=b"}}, ErrUnsignedHeaders},
@@ -419,5 +422,54 @@ func TestCheckUnsignedHeaders(t *testing.T) {
 	r.Header.Set(xhttp.AmzCopySource, "/bucket/victim")
 	if got := checkUnsignedHeaders(http.Header{"Host": {"localhost:9000"}}, r); got != ErrUnsignedHeaders {
 		t.Errorf("copy source on a host-only signature: got %s", niceError(got))
+	}
+}
+
+// TestCheckUnsignedHeadersMinIOAndRepeated: client x-minio-* headers must be
+// signed like x-amz-* ones, and a header the server reads by its first value
+// must not repeat, signed or not (note 177).
+func TestCheckUnsignedHeadersMinIOAndRepeated(t *testing.T) {
+	r, err := http.NewRequest(http.MethodPut, "http://localhost:9000/bucket/object", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errCode APIErrorCode
+	signedHeadersMap := http.Header{"Host": {"localhost:9000"}}
+	signedHeadersMap["X-Amz-Meta-Test"] = []string{"a", "b"}
+	signedHeadersMap["X-Amz-Tagging"] = []string{"a=b", "c=d"}
+	signedHeadersMap["X-Amz-Trailer"] = []string{"x-amz-checksum-crc32", "x-amz-checksum-sha256"}
+	signedHeadersMap["X-Amz-Object-Attributes"] = []string{"ETag", "ObjectSize"}
+	signedHeadersMap[xhttp.MinIOSnowballPrefix] = []string{"a", "b"}
+	for _, testCase := range []struct {
+		header   string
+		values   []string
+		expected APIErrorCode
+	}{
+		{"X-Amz-Copy-Source", []string{"/bucket/object"}, ErrUnsignedHeaders},
+		{"X-Amz-Copy-Source", []string{""}, ErrUnsignedHeaders},
+		{"X-Amz-Copy-Source", []string{"", "/bucket/object"}, ErrUnsignedHeaders},
+		// A signed header with two values: refused unless the server reads
+		// all of them (isListHeader).
+		{"X-Amz-Tagging", []string{"a=b", "c=d"}, ErrUnsignedHeaders},
+		{xhttp.MinIOSnowballPrefix, []string{"a", "b"}, ErrUnsignedHeaders},
+		{"X-Amz-Meta-Test", []string{"a", "b"}, ErrNone},
+		{"X-Amz-Trailer", []string{"x-amz-checksum-crc32", "x-amz-checksum-sha256"}, ErrNone},
+		{"X-Amz-Object-Attributes", []string{"ETag", "ObjectSize"}, ErrNone},
+		{"X-Amz-Content-Sha256", []string{unsignedPayload}, ErrNone},
+		{"X-Amz-Content-Sha256", []string{unsignedPayload, unsignedPayload}, ErrUnsignedHeaders},
+		{"X-Minio-Force-Delete", []string{"true"}, ErrUnsignedHeaders},
+		{signatureAgeHeader, []string{"1"}, ErrNone},
+		{"X-Amzn-Trace-Id", []string{"Root=1"}, ErrNone},
+		{"Content-Type", []string{"text/plain"}, ErrNone},
+	} {
+		r.Header = http.Header{testCase.header: testCase.values}
+		if errCode = checkUnsignedHeaders(signedHeadersMap, r); errCode != testCase.expected {
+			t.Errorf("%s %q: expected the APIErrorCode to be %d, but got %d", testCase.header, testCase.values, testCase.expected, errCode)
+		}
+	}
+	signedHeadersMap["X-Amz-Copy-Source"] = []string{"/bucket/object"}
+	r.Header = http.Header{"X-Amz-Copy-Source": {"/bucket/object"}}
+	if errCode = checkUnsignedHeaders(signedHeadersMap, r); errCode != ErrNone {
+		t.Errorf("signed X-Amz-Copy-Source: expected the APIErrorCode to be %d, but got %d", ErrNone, errCode)
 	}
 }

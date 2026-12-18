@@ -277,9 +277,16 @@ func signV4TrimAll(input string) string {
 // into the canonical request on every path (getContentSha256Cksum), so a
 // changed value fails the signature anyway. Clients, and this package's
 // own tests, send it unsigned beside presigned URLs.
+//
+// Client x-minio-* headers count as x-amz-* ones, and a header that is no
+// list may not repeat: the signature covers the values joined with ",",
+// handlers read the first (note 177).
 func checkUnsignedHeaders(signedHeaders http.Header, r *http.Request) APIErrorCode {
+	if hasSplitHeader(r.Header) {
+		return ErrUnsignedHeaders
+	}
 	for k := range r.Header {
-		if !stringsHasPrefixFold(k, "X-Amz-") {
+		if !stringsHasPrefixFold(k, "X-Amz-") && !isClientMinIOHeader(k) {
 			continue
 		}
 		key := http.CanonicalHeaderKey(k)
@@ -291,4 +298,47 @@ func checkUnsignedHeaders(signedHeaders http.Header, r *http.Request) APIErrorCo
 		}
 	}
 	return ErrNone
+}
+
+// isClientMinIOHeader reports whether k is an x-minio-* header other than the
+// X-Minio-Internal-* ones. The server sets those on the request between two
+// checks of it; a client's are refused or not used (containsReservedMetadata).
+func isClientMinIOHeader(k string) bool {
+	return stringsHasPrefixFold(k, "X-Minio-") && !stringsHasPrefixFold(k, ReservedMetadataPrefix)
+}
+
+// hasSplitHeader reports whether an x-amz-* or client x-minio-* header that is
+// no list (isListHeader), or one named in also, has more than one value.
+// Signatures join values with ",", handlers read the first: "a,b" acts as "a".
+func hasSplitHeader(h http.Header, also ...string) bool {
+	for k, values := range h {
+		if len(values) < 2 {
+			continue
+		}
+		if slices.ContainsFunc(also, func(name string) bool { return strings.EqualFold(k, name) }) {
+			return true
+		}
+		if (stringsHasPrefixFold(k, "X-Amz-") || isClientMinIOHeader(k)) && !isListHeader(k) {
+			return true
+		}
+	}
+	return false
+}
+
+// isListHeader reports whether the server reads all values of k:
+//   - X-Amz-Trailer: one trailer name per value (newSignV4ChunkedReader,
+//     newUnsignedV4ChunkedReader, hash.GetContentChecksum); minio-go repeats it;
+//   - X-Amz-Object-Attributes: parseObjectAttributes splits each value at ",";
+//   - user metadata: extractMetadataFromMime joins the values with ",".
+//
+// X-Amz-Meta-Snowball-* and X-Amz-Meta-Minio-* are settings the server reads
+// by their first value, not metadata.
+func isListHeader(k string) bool {
+	if strings.EqualFold(k, xhttp.AmzTrailer) || strings.EqualFold(k, xhttp.AmzObjectAttributes) {
+		return true
+	}
+	if stringsHasPrefixFold(k, "X-Amz-Meta-Snowball-") || stringsHasPrefixFold(k, "X-Amz-Meta-Minio-") {
+		return false
+	}
+	return slices.ContainsFunc(userMetadataKeyPrefixes, func(prefix string) bool { return stringsHasPrefixFold(k, prefix) })
 }
