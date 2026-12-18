@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,6 +50,7 @@ var resourceList = []string{
 	"notification",
 	"partNumber",
 	"policy",
+	"replication",
 	"requestPayment",
 	"response-cache-control",
 	"response-content-disposition",
@@ -67,6 +69,23 @@ var resourceList = []string{
 	"versioning",
 	"versions",
 	"website",
+}
+
+// unsignedSubresources select another API (registerAPIRouter) but are not in
+// resourceList: minio-go does not sign them, so adding them there would break
+// such clients. A presigned URL must not have them (fork note 179).
+var unsignedSubresources = []string{
+	"accelerate",
+	"attributes",
+	"events",
+	"lambdaArn",
+	"object-lock",
+	"policyStatus",
+	"replication-check",
+	"replication-metrics",
+	"replication-reset",
+	"replication-reset-status",
+	"restore",
 }
 
 // Signature and API related constants.
@@ -182,9 +201,75 @@ func doesPresignV2SignatureMatch(r *http.Request) APIErrorCode {
 		return ErrSignatureDoesNotMatch
 	}
 
+	// The handlers take the identity from the query again
+	// (getReqAccessKeyV2): it must be the key whose signature was checked.
+	query, s3Err := checkQueriesV2(encodedQuery, filteredQueries)
+	if s3Err != ErrNone {
+		return s3Err
+	}
+	for name, value := range map[string]string{
+		xhttp.AmzAccessKeyID: accessKey,
+		xhttp.AmzSignatureV2: gotSignature,
+		xhttp.Expires:        expires,
+	} {
+		if !slices.Equal(query[name], []string{value}) {
+			return ErrInvalidQueryParams
+		}
+	}
+
+	// The signature covers every x-amz-* header but no x-minio-* one, and of
+	// the query only resourceList. The holder of the URL could add the rest.
+	for k := range r.Header {
+		if isClientMinIOHeader(k) {
+			return ErrUnsignedHeaders
+		}
+	}
+	// A repeated x-amz-* header is signed joined and read by its first value.
+	// Of Content-Type only the first value is signed, and all are stored.
+	if hasSplitHeader(r.Header, xhttp.ContentType) {
+		return ErrUnsignedHeaders
+	}
+	for k, values := range query {
+		if slices.Contains(unsignedSubresources, k) {
+			return ErrInvalidQueryParams
+		}
+		if !stringsHasPrefixFold(k, "X-Amz-") && !stringsHasPrefixFold(k, "X-Minio-") && !strings.EqualFold(k, xhttp.ContentType) {
+			continue
+		}
+		// checkKeyValid accepts only the token of the access key. A query
+		// parameter that repeats a signed header adds nothing, so it passes.
+		if strings.EqualFold(k, xhttp.AmzSecurityToken) || slices.Equal(values, r.Header.Values(k)) {
+			continue
+		}
+		return ErrInvalidQueryParams
+	}
+
 	r.Form.Del(xhttp.Expires)
 
 	return ErrNone
+}
+
+// checkQueriesV2 refuses a query whose signed parameters (resourceList) are
+// not the ones the handlers read, and returns the query as they read it. The
+// signature is computed over the unescaped parameters joined with "&", where
+// the last of a repeated name counts; handlers parse the query first and take
+// the first. An escaped "&" or "=" moves a parameter from one to the other.
+func checkQueriesV2(encodedQuery string, unescapedQueries []string) (url.Values, APIErrorCode) {
+	query, err := url.ParseQuery(encodedQuery)
+	if err != nil {
+		return nil, ErrInvalidQueryParams
+	}
+	signed := make(url.Values)
+	for param := range strings.SplitSeq(strings.Join(unescapedQueries, "&"), "&") {
+		name, value, _ := strings.Cut(param, "=")
+		signed.Add(name, value)
+	}
+	for _, name := range resourceList {
+		if len(signed[name]) > 1 || !slices.Equal(signed[name], query[name]) {
+			return nil, ErrInvalidQueryParams
+		}
+	}
+	return query, ErrNone
 }
 
 func getReqAccessKeyV2(r *http.Request) (auth.Credentials, bool, APIErrorCode) {
@@ -282,7 +367,13 @@ func doesSignV2Match(r *http.Request) APIErrorCode {
 	if !compareSignatureV2(v2Auth, expectedAuth) {
 		return ErrSignatureDoesNotMatch
 	}
-	return ErrNone
+	// A repeated x-amz-* header is signed joined and read by its first value.
+	// Of Content-Type only the first value is signed, and all are stored.
+	if hasSplitHeader(r.Header, xhttp.ContentType) {
+		return ErrUnsignedHeaders
+	}
+	_, apiError = checkQueriesV2(encodedQuery, unescapedQueries)
+	return apiError
 }
 
 func calculateSignatureV2(stringToSign string, secret string) string {
