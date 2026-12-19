@@ -167,7 +167,7 @@ func TestJWT(t *testing.T) {
 		RWMutex: &sync.RWMutex{},
 		pkMap:   map[arn.ARN]map[string]any{},
 	}
-	err := pubKeys.parseAndAdd(DummyRoleARN, bytes.NewBuffer([]byte(jsonkey)))
+	err := pubKeys.parseAndReplace(DummyRoleARN, bytes.NewBuffer([]byte(jsonkey)))
 	if err != nil {
 		t.Fatal("Error loading pubkeys:", err)
 	}

@@ -213,6 +213,7 @@ func LookupConfig(s config.Config, transport http.RoundTripper, closeRespFn func
 		pubKeys: publicKeys{
 			RWMutex: &sync.RWMutex{},
 			pkMap:   map[arn.ARN]map[string]any{},
+			fetches: map[arn.ARN]*jwksFetch{},
 		},
 		roleArnPolicyMap: map[arn.ARN]string{},
 		transport:        openIDClientTransport,
