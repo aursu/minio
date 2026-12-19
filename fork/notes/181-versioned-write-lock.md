@@ -53,8 +53,8 @@ record for it is known to us.
 
 `CompleteMultipartUpload` refuses the bypass header, so a complete request
 with a `versionId` query over GOVERNANCE is refused; the version an upload
-writes is set when it starts. Writes marked as replicas are not checked, as
-before.
+writes is set when it starts. Writes marked as replicas were not checked; note
+191 decides them.
 
 ## Tests
 

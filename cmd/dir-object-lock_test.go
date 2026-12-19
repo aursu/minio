@@ -352,22 +352,36 @@ func testDirObjectLock(obj ObjectLayer, instance, bucket string, router http.Han
 	}
 
 	// A copy marked as a replication request, without a retention
-	// timestamp of the source, stores no retention: the lock that counts
-	// is the one stored, not the one computed. The header needs a
-	// replication right; a caller without one gets 403.
+	// timestamp of the source, keeps the lock the marker has (fork note
+	// 191): the empty copy is the empty-over-empty case and the lock stays.
+	// The lock that counts is the one stored, not the one computed. The
+	// header needs a replication right; a caller without one gets 403.
 	seed(retained, "request/", nil, locks["COMPLIANCE"])
 	seed(retained, "request-source", nil, nil)
 	before = versions(retained, "request/")
 	copier := fanOutTestUser(t, retained, "", `"s3:PutObject","s3:GetObject"`)
-	for who, c := range map[string]auth.Credentials{"a user with s3:PutObject": copier, "the root user": cred} {
-		rec := serve(newTestSignedRequestV4(http.MethodPut, getPutObjectURL("", retained, "request/"), 0, nil, c.AccessKey, c.SecretKey, map[string]string{
+	lockOf := func(vs []version) string {
+		if len(vs) != 1 {
+			return fmt.Sprint(vs)
+		}
+		return strings.ReplaceAll(vs[0].lock, ".000Z", "Z")
+	}
+	for _, c := range []struct {
+		who  string
+		cred auth.Credentials
+	}{{"a user with s3:PutObject", copier}, {"the root user", cred}} {
+		rec := serve(newTestSignedRequestV4(http.MethodPut, getPutObjectURL("", retained, "request/"), 0, nil, c.cred.AccessKey, c.cred.SecretKey, map[string]string{
 			xhttp.AmzCopySource: "/" + retained + "/request-source", xhttp.MinIOSourceReplicationRequest: "true",
 		}))
-		// The root user is refused for the lock, the other caller for the header.
-		denied := c.AccessKey == copier.AccessKey && rec.Code == http.StatusForbidden && strings.Contains(rec.Body.String(), "<Code>AccessDenied</Code>")
-		locked := c.AccessKey == cred.AccessKey && refused(rec)
-		if after := versions(retained, "request/"); !denied && !locked || fmt.Sprint(after) != fmt.Sprint(before) {
-			t.Errorf("%s: copy as a replication request by %s over an empty locked marker: HTTP %d %s, want refused and unchanged:\n before %q\n after  %q", instance, who, rec.Code, rec.Body.String(), before, after)
+		after := versions(retained, "request/")
+		if c.cred.AccessKey == copier.AccessKey {
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "<Code>AccessDenied</Code>") || fmt.Sprint(after) != fmt.Sprint(before) {
+				t.Errorf("%s: copy as a replication request by %s over an empty locked marker: HTTP %d %s, want 403 and unchanged:\n before %q\n after  %q", instance, c.who, rec.Code, rec.Body.String(), before, after)
+			}
+			continue
+		}
+		if rec.Code != http.StatusOK || len(after) != 1 || after[0].data != "" || lockOf(after) != lockOf(before) {
+			t.Errorf("%s: copy as a replication request by %s over an empty locked marker: HTTP %d %s, want written empty with the lock kept:\n before %q\n after  %q", instance, c.who, rec.Code, rec.Body.String(), before, after)
 		}
 	}
 	if rec := signed(getPutObjectURL("", retained, "request/"), []byte("overwrite"), nil); !refused(rec) {
@@ -438,23 +452,33 @@ func testDirObjectLock(obj ObjectLayer, instance, bucket string, router http.Han
 		}
 	}
 
-	// Writes marked as replicas: unchanged by this change.
+	// Writes marked as replicas: COMPLIANCE and legal hold refuse them, even
+	// from the root user; GOVERNANCE is the source's (fork note 191).
 	seed(bucket, "replica/", []byte("locked"), locks["COMPLIANCE"])
 	before = versions(bucket, "replica/")
 	user := fanOutTestUser(t, bucket, "", `"s3:PutObject"`)
-	replicaPut := func(cred auth.Credentials) *httptest.ResponseRecorder {
+	replicaPut := func(cred auth.Credentials, key string) *httptest.ResponseRecorder {
 		body := []byte("overwrite")
-		return serve(newTestSignedRequestV4(http.MethodPut, getPutObjectURL("", bucket, "replica/"), int64(len(body)), bytes.NewReader(body),
+		return serve(newTestSignedRequestV4(http.MethodPut, getPutObjectURL("", bucket, key), int64(len(body)), bytes.NewReader(body),
 			cred.AccessKey, cred.SecretKey, map[string]string{xhttp.AmzBucketReplicationStatus: "REPLICA"}))
 	}
-	if rec := replicaPut(user); rec.Code != http.StatusForbidden {
+	if rec := replicaPut(user, "replica/"); rec.Code != http.StatusForbidden {
 		t.Errorf("%s: replica PUT without s3:ReplicateObject: HTTP %d, want 403", instance, rec.Code)
 	}
 	if after := versions(bucket, "replica/"); fmt.Sprint(after) != fmt.Sprint(before) {
 		t.Errorf("%s: replica PUT without s3:ReplicateObject changed the locked version: %q", instance, after)
 	}
-	if rec, after := replicaPut(cred), versions(bucket, "replica/"); rec.Code != http.StatusOK || len(after) != 1 || after[0].data != "overwrite" {
-		t.Errorf("%s: replica PUT by the root user: HTTP %d %s, %q, want written as before", instance, rec.Code, rec.Body.String(), after)
+	if rec, after := replicaPut(cred, "replica/"), versions(bucket, "replica/"); !strings.Contains(rec.Body.String(), "<Code>InvalidRequest</Code>") || fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("%s: replica PUT by the root user over COMPLIANCE: HTTP %d %s, %q, want refused and unchanged", instance, rec.Code, rec.Body.String(), after)
+	}
+	seed(bucket, "replica-hold/", []byte("locked"), locks["legal hold"])
+	before = versions(bucket, "replica-hold/")
+	if rec, after := replicaPut(cred, "replica-hold/"), versions(bucket, "replica-hold/"); !strings.Contains(rec.Body.String(), "<Code>InvalidRequest</Code>") || fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("%s: replica PUT by the root user over legal hold: HTTP %d %s, %q, want refused and unchanged", instance, rec.Code, rec.Body.String(), after)
+	}
+	seed(bucket, "replica-gov/", []byte("locked"), locks["GOVERNANCE"])
+	if rec, after := replicaPut(cred, "replica-gov/"), versions(bucket, "replica-gov/"); rec.Code != http.StatusOK || len(after) != 1 || after[0].data != "overwrite" {
+		t.Errorf("%s: replica PUT by the root user over GOVERNANCE: HTTP %d %s, %q, want written", instance, rec.Code, rec.Body.String(), after)
 	}
 }
 
