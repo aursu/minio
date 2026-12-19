@@ -188,7 +188,7 @@ func (api objectAPIHandlers) NewMultipartUploadHandler(w http.ResponseWriter, r 
 	getObjectInfo := objectAPI.GetObjectInfo
 
 	vid := strings.TrimSpace(r.Form.Get(xhttp.VersionID))
-	retentionMode, retentionDate, legalHold, s3Err := checkPutObjectLockAllowed(ctx, r, bucket, object, vid, getObjectInfo, retPerms, holdPerms, bypassPerms)
+	retentionMode, retentionDate, legalHold, s3Err := checkPutObjectLockAllowed(ctx, r, bucket, object, vid, false, getObjectInfo, retPerms, holdPerms, bypassPerms)
 	if s3Err == ErrNone && retentionMode.Valid() {
 		metadata[strings.ToLower(xhttp.AmzObjectLockMode)] = string(retentionMode)
 		metadata[strings.ToLower(xhttp.AmzObjectLockRetainUntilDate)] = amztime.ISO8601Format(retentionDate.UTC())
@@ -1002,7 +1002,7 @@ func (api objectAPIHandlers) CompleteMultipartUploadHandler(w http.ResponseWrite
 		return
 	}
 
-	if _, _, _, s3Err := checkPutObjectLockAllowed(ctx, r, bucket, object, strings.TrimSpace(r.Form.Get(xhttp.VersionID)), objectAPI.GetObjectInfo, ErrNone, ErrNone, ErrNone); s3Err != ErrNone {
+	if _, _, _, s3Err := checkPutObjectLockAllowed(ctx, r, bucket, object, strings.TrimSpace(r.Form.Get(xhttp.VersionID)), false, objectAPI.GetObjectInfo, ErrNone, ErrNone, ErrNone); s3Err != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
 		return
 	}

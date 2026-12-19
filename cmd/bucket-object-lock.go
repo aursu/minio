@@ -247,7 +247,10 @@ func enforceRetentionBypassForPut(ctx context.Context, r *http.Request, oi Objec
 // Both legal hold and retention can be applied independently on an object
 // versionID is the version the write replaces in place, if any; a GOVERNANCE
 // lock on it needs the bypass header and bypassPermErr ErrNone (note 181).
-func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, object, versionID string, getObjectInfoFn GetObjectInfoFn, retentionPermErr, legalHoldPermErr, bypassPermErr APIErrorCode) (objectlock.RetMode, objectlock.RetentionDate, objectlock.ObjectLegalHold, APIErrorCode) {
+// A write marked as a replica is decided by replicaOverLock instead, and
+// keeps the lock of that version where it sets none; sameData says the
+// write is a copy of that version onto itself (fork note 191).
+func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, object, versionID string, sameData bool, getObjectInfoFn GetObjectInfoFn, retentionPermErr, legalHoldPermErr, bypassPermErr APIErrorCode) (objectlock.RetMode, objectlock.RetentionDate, objectlock.ObjectLegalHold, APIErrorCode) {
 	var mode objectlock.RetMode
 	var retainDate objectlock.RetentionDate
 	var legalHold objectlock.ObjectLegalHold
@@ -273,6 +276,19 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 
 	// checkDirObjectLock decides for the null version of a key ending in "/".
 	dirNull := isDirObject(object) && versionID == nullVersionID
+	if versionID != "" && replica {
+		if objInfo, err := getObjectInfoFn(ctx, bucket, object, ObjectOptions{VersionID: versionID}); err == nil {
+			if !dirNull {
+				if code := replicaOverLock(ctx, rq, objInfo, sameData); code != ErrNone {
+					return mode, retainDate, legalHold, code
+				}
+			}
+			// What the replica does not set, the version keeps.
+			r := objectlock.GetObjectRetentionMeta(objInfo.UserDefined)
+			mode, retainDate = r.Mode, r.RetainUntilDate
+			legalHold = objectlock.GetObjectLegalHoldMeta(objInfo.UserDefined)
+		}
+	}
 	if versionID != "" && !replica && !dirNull {
 		if objInfo, err := getObjectInfoFn(ctx, bucket, object, ObjectOptions{VersionID: versionID}); err == nil {
 			r := objectlock.GetObjectRetentionMeta(objInfo.UserDefined)
@@ -314,9 +330,12 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 	}
 
 	if retentionRequested {
-		legalHold, err := objectlock.ParseObjectLockLegalHoldHeaders(rq.Header)
+		lh, err := objectlock.ParseObjectLockLegalHoldHeaders(rq.Header)
 		if err != nil {
-			return mode, retainDate, legalHold, toAPIErrorCode(ctx, err)
+			return mode, retainDate, lh, toAPIErrorCode(ctx, err)
+		}
+		if legalHoldRequested || !replica {
+			legalHold = lh
 		}
 		rMode, rDate, err := objectlock.ParseObjectLockRetentionHeaders(rq.Header)
 		if err != nil && (!replica || rMode != "" || !rDate.IsZero()) {
@@ -327,8 +346,8 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 		}
 		return rMode, rDate, legalHold, ErrNone
 	}
-	if replica { // replica inherits retention metadata only from source
-		return "", objectlock.RetentionDate{}, legalHold, ErrNone
+	if replica { // replica inherits retention metadata only from source, or keeps the version's
+		return mode, retainDate, legalHold, ErrNone
 	}
 	if !retentionRequested && retentionCfg.Validity > 0 {
 		if retentionPermErr != ErrNone {
@@ -350,11 +369,97 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 	return mode, retainDate, legalHold, ErrNone
 }
 
+// replicaOverLock decides a write marked as a replica that names an existing
+// version. Under active COMPLIANCE retention or legal hold the version keeps
+// its data: only a copy of the version onto itself (sameData) is written,
+// and COMPLIANCE is neither changed to another mode nor shortened. Releasing
+// a legal hold needs s3:PutObjectLegalHold, as checked by the caller.
+// GOVERNANCE is left to the source, which checked the bypass when its user
+// released it: a replica does not carry the bypass (fork note 191).
+func replicaOverLock(ctx context.Context, rq *http.Request, oi ObjectInfo, sameData bool) APIErrorCode {
+	locked, ret, err := replicaLock(oi)
+	if err != nil {
+		internalLogIf(ctx, err, logger.WarningKind)
+		return ErrObjectLocked
+	}
+	if !locked {
+		return ErrNone
+	}
+	if !sameData {
+		return ErrObjectLocked
+	}
+	if ret.Mode == objectlock.RetCompliance && objectlock.IsObjectLockRetentionRequested(rq.Header) {
+		rMode, rDate, err := objectlock.ParseObjectLockRetentionHeaders(rq.Header)
+		if err != nil || rMode != objectlock.RetCompliance || rDate.Before(ret.RetainUntilDate.Time) {
+			return ErrObjectLocked
+		}
+	}
+	return ErrNone
+}
+
+// replicaLock says whether a version is locked against a replica: legal hold
+// on, or COMPLIANCE retention not yet expired. ret is its retention.
+func replicaLock(oi ObjectInfo) (locked bool, ret objectlock.ObjectRetention, err error) {
+	ret = objectlock.GetObjectRetentionMeta(oi.UserDefined)
+	if objectlock.GetObjectLegalHoldMeta(oi.UserDefined).Status == objectlock.LegalHoldOn {
+		return true, ret, nil
+	}
+	if ret.Mode != objectlock.RetCompliance {
+		return false, ret, nil
+	}
+	t, err := objectlock.UTCNowNTP()
+	if err != nil {
+		return true, ret, err
+	}
+	return !ret.RetainUntilDate.Before(t), ret, nil
+}
+
+// enforceReplicaLockForDelete decides a delete marked as a replica that names
+// a version: a version locked by replicaLock stays. A version that is not on
+// disk (the delete marker a replica creates) is not refused (fork note 191).
+func enforceReplicaLockForDelete(ctx context.Context, oi ObjectInfo, gerr error) error {
+	if gerr != nil {
+		if _, ok := gerr.(MethodNotAllowed); ok && (oi.DeleteMarker || !oi.VersionPurgeStatus.Empty()) {
+			return nil
+		}
+		if isErrObjectNotFound(gerr) || isErrVersionNotFound(gerr) {
+			return nil
+		}
+		return gerr
+	}
+	locked, _, err := replicaLock(oi)
+	if err != nil {
+		internalLogIf(ctx, err, logger.WarningKind)
+	}
+	if locked {
+		return ObjectLocked{Bucket: oi.Bucket, Object: oi.Name, VersionID: oi.VersionID}
+	}
+	return nil
+}
+
+// keepObjectLockMetadata copies into metadata the retention and the legal
+// hold of stored where metadata sets none (fork note 191).
+func keepObjectLockMetadata(metadata, stored map[string]string) {
+	if !objectlock.GetObjectRetentionMeta(metadata).Mode.Valid() {
+		if ret := objectlock.GetObjectRetentionMeta(stored); ret.Mode.Valid() {
+			metadata[strings.ToLower(xhttp.AmzObjectLockMode)] = string(ret.Mode)
+			metadata[strings.ToLower(xhttp.AmzObjectLockRetainUntilDate)] = amztime.ISO8601Format(ret.RetainUntilDate.UTC())
+		}
+	}
+	if !objectlock.GetObjectLegalHoldMeta(metadata).Status.Valid() {
+		if hold := objectlock.GetObjectLegalHoldMeta(stored); hold.Status.Valid() {
+			metadata[strings.ToLower(xhttp.AmzObjectLockLegalHold)] = string(hold.Status)
+		}
+	}
+}
+
 // checkDirObjectLock refuses a write that would replace in place the locked
 // null version of a key ending in "/". An empty object (size 0, -1 is unknown)
 // may replace an empty one not on legal hold when ret is not weaker (note 180).
+// A write marked as a replica is refused only by a lock replicaLock sees
+// (fork note 191).
 func checkDirObjectLock(ctx context.Context, bucket, object string, opts ObjectOptions, size int64, ret objectlock.ObjectRetention, replica bool, getObjectInfoFn GetObjectInfoFn) error {
-	if !isDirObject(object) || opts.VersionID != nullVersionID || replica {
+	if !isDirObject(object) || opts.VersionID != nullVersionID {
 		return nil
 	}
 	cfg, err := globalBucketObjectLockSys.Get(bucket)
@@ -373,6 +478,11 @@ func checkDirObjectLock(ctx context.Context, bucket, object string, opts ObjectO
 	}
 	if !enforceRetentionForDeletion(ctx, oi) {
 		return nil
+	}
+	if replica {
+		if locked, _, _ := replicaLock(oi); !locked {
+			return nil
+		}
 	}
 	old := objectlock.GetObjectRetentionMeta(oi.UserDefined)
 	keeps := (ret.Mode == old.Mode || ret.Mode == objectlock.RetCompliance) && !ret.RetainUntilDate.Before(old.RetainUntilDate.Time)

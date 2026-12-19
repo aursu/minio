@@ -53,7 +53,7 @@ The 15 minutes are not a new tolerance. A source whose clock is further ahead ca
 - Versions dated in the future before this change are not repaired. They still hide later writes of their key until they are deleted by version ID. Find them with `mc ls --versions --recursive --json` and a filter on `lastModified`. They no longer replicate to an upgraded target: their status is FAILED.
 - Batch replication of small objects goes through an archive. A source version dated later than the target's clock arrives with the import time.
 - Internal paths (batch pull, decommission, rebalance, heal) do not pass `s3APIMiddleware` and keep the times they read.
-- A write marked as a replica still skips the Object Lock check of the version it names (note 181). That is a separate fix.
+- A write marked as a replica still skipped the Object Lock check of the version it names (note 181). Note 191 fixes that.
 
 ## Tests
 

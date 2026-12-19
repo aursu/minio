@@ -1608,13 +1608,16 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 
 	srcInfo.UserDefined = filterReplicationStatusMetadata(srcInfo.UserDefined)
 	srcInfo.UserDefined = objectlock.FilterObjectLockMetadata(srcInfo.UserDefined, true, true)
+	// A copy of a version onto itself keeps its data: a replica may write it
+	// over a lock (fork note 191).
+	selfCopy := cpSrcDstSame && srcOpts.VersionID != "" && srcOpts.VersionID == dstOpts.VersionID
 	retPerms := isPutActionAllowed(ctx, getRequestAuthType(r), dstBucket, dstObject, r, policy.PutObjectRetentionAction)
 	holdPerms := isPutActionAllowed(ctx, getRequestAuthType(r), dstBucket, dstObject, r, policy.PutObjectLegalHoldAction)
 	bypassPerms := isPutActionAllowed(ctx, getRequestAuthType(r), dstBucket, dstObject, r, policy.BypassGovernanceRetentionAction)
 	getObjectInfo := objectAPI.GetObjectInfo
 
 	// apply default bucket configuration/governance headers for dest side.
-	retentionMode, retentionDate, legalHold, s3Err := checkPutObjectLockAllowed(ctx, r, dstBucket, dstObject, dstOpts.VersionID, getObjectInfo, retPerms, holdPerms, bypassPerms)
+	retentionMode, retentionDate, legalHold, s3Err := checkPutObjectLockAllowed(ctx, r, dstBucket, dstObject, dstOpts.VersionID, selfCopy, getObjectInfo, retPerms, holdPerms, bypassPerms)
 	if s3Err == ErrNone && retentionMode.Valid() {
 		lastretentionTimestamp := srcInfo.UserDefined[ReservedMetadataPrefixLower+ObjectLockRetentionTimestamp]
 		if dstOpts.ReplicationRequest {
@@ -1655,9 +1658,18 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
 		return
 	}
+	// A replication request that names an existing version and does not
+	// change its lock (no lock headers, or a source time that is not newer)
+	// leaves that lock as it is, instead of dropping it (fork note 191).
+	if dstOpts.ReplicationRequest && dstOpts.VersionID != "" {
+		if oi, err := getObjectInfo(ctx, dstBucket, dstObject, ObjectOptions{VersionID: dstOpts.VersionID}); err == nil {
+			keepObjectLockMetadata(srcInfo.UserDefined, oi.UserDefined)
+		}
+	}
 	// A key ending in "/" has only the null version; the size is the
 	// source's. The retention is the one stored above: a replication
-	// request without a source timestamp stores none (fork note 180).
+	// request without a source timestamp stores none (fork note 180),
+	// unless it copies a version onto itself (fork note 191).
 	replica := r.Header.Get(xhttp.AmzBucketReplicationStatus) == replication.Replica.String()
 	ret := objectlock.GetObjectRetentionMeta(srcInfo.UserDefined)
 	if err = checkDirObjectLock(ctx, dstBucket, dstObject, dstOpts, actualSize, ret, replica, getObjectInfo); err != nil {
@@ -2090,7 +2102,7 @@ func (api objectAPIHandlers) PutObjectHandler(w http.ResponseWriter, r *http.Req
 
 	getObjectInfo := objectAPI.GetObjectInfo
 
-	retentionMode, retentionDate, legalHold, s3Err := checkPutObjectLockAllowed(ctx, r, bucket, object, opts.VersionID, getObjectInfo, retPerms, holdPerms, bypassPerms)
+	retentionMode, retentionDate, legalHold, s3Err := checkPutObjectLockAllowed(ctx, r, bucket, object, opts.VersionID, false, getObjectInfo, retPerms, holdPerms, bypassPerms)
 	if s3Err == ErrNone && retentionMode.Valid() {
 		metadata[strings.ToLower(xhttp.AmzObjectLockMode)] = string(retentionMode)
 		metadata[strings.ToLower(xhttp.AmzObjectLockRetainUntilDate)] = amztime.ISO8601Format(retentionDate.UTC())
@@ -2566,7 +2578,7 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 		holdPerms := entryCheck(object, policy.PutObjectLegalHoldAction, entry)
 		bypassPerms := entryCheck(object, policy.BypassGovernanceRetentionAction, entry)
 		// The version this entry writes, from its minio.versionId record.
-		retentionMode, retentionDate, legalHold, s3err := checkPutObjectLockAllowed(ctx, r, bucket, object, opts.VersionID, getObjectInfo, retPerms, holdPerms, bypassPerms)
+		retentionMode, retentionDate, legalHold, s3err := checkPutObjectLockAllowed(ctx, r, bucket, object, opts.VersionID, false, getObjectInfo, retPerms, holdPerms, bypassPerms)
 		if s3err == ErrNone && retentionMode.Valid() {
 			metadata[strings.ToLower(xhttp.AmzObjectLockMode)] = string(retentionMode)
 			metadata[strings.ToLower(xhttp.AmzObjectLockRetainUntilDate)] = amztime.ISO8601Format(retentionDate.UTC())
@@ -2871,6 +2883,12 @@ func (api objectAPIHandlers) DeleteObjectHandler(w http.ResponseWriter, r *http.
 		}
 	}
 	opts.SetEvalRetentionBypassFn(func(goi ObjectInfo, gerr error) (err error) {
+		// A replica deletes a named version under GOVERNANCE without the
+		// bypass, which its source checked; COMPLIANCE and legal hold
+		// keep it (fork note 191).
+		if replica && opts.VersionID != "" {
+			return enforceReplicaLockForDelete(ctx, goi, gerr)
+		}
 		err = nil
 		if vID != "" {
 			err := enforceRetentionBypassForDelete(ctx, r, bucket, ObjectToDelete{
