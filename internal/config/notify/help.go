@@ -107,7 +107,7 @@ var (
 		},
 		config.HelpKV{
 			Key:         target.AmqpMandatory,
-			Description: "quietly ignore undelivered messages when set to 'off', default is 'on'",
+			Description: "ask the broker to return messages no queue takes when set to 'on', default is 'off'; the server does not read returned messages, so either way an undelivered event is not reported as an error",
 			Optional:    true,
 			Type:        "on|off",
 		},
