@@ -44,23 +44,63 @@ type publicKeys struct {
 	// only with the keys of the provider whose role it asks for (fork note
 	// 135).
 	pkMap map[arn.ARN]map[string]any
+
+	// When each provider's JWKS was fetched (fork note 192). Config clones
+	// share it with the keys, so LookupConfig makes it before any clone.
+	fetches map[arn.ARN]*jwksFetch
 }
 
-func (pk *publicKeys) parseAndAdd(roleArn arn.ARN, b io.Reader) error {
+// jwksFetch is the fetch state of one provider's JWKS.
+type jwksFetch struct {
+	// One fetch at a time.
+	mu sync.Mutex
+
+	// Guarded by the publicKeys lock: the last attempt, and the last fetch
+	// that replaced the keys.
+	tried, fetched time.Time
+}
+
+const (
+	// jwksMaxAge is how long a provider's key set is used before it is
+	// fetched again: a key the provider removed stops working after it,
+	// whether or not a token misses (fork note 192).
+	jwksMaxAge = 5 * time.Minute
+
+	// jwksRetryInterval spaces the fetches tokens cause, so failed tokens
+	// cannot make the server flood the provider (fork note 192).
+	jwksRetryInterval = 5 * time.Second
+)
+
+// parseAndReplace decodes a JWKS and makes it the provider's key set. The
+// set is replaced only if every key decodes: otherwise the last good set
+// stays. An empty "keys" array clears the set; a document without one is
+// an error.
+func (pk *publicKeys) parseAndReplace(roleArn arn.ARN, b io.Reader) error {
 	var jwk JWKS
 	err := json.NewDecoder(b).Decode(&jwk)
 	if err != nil {
 		return err
 	}
+	if jwk.Keys == nil {
+		return errors.New("JWKS has no keys array")
+	}
 
+	keys := make(map[string]any, len(jwk.Keys))
 	for _, key := range jwk.Keys {
+		if key == nil {
+			return errors.New("JWKS has a null key")
+		}
 		pkey, err := key.DecodePublicKey()
 		if err != nil {
 			return err
 		}
-		pk.add(roleArn, key.Kid, pkey)
+		keys[key.Kid] = pkey
 	}
 
+	pk.Lock()
+	defer pk.Unlock()
+	pk.pkMap[roleArn] = keys
+	pk.fetchLocked(roleArn).fetched = time.Now()
 	return nil
 }
 
@@ -82,7 +122,61 @@ func (pk *publicKeys) get(roleArn arn.ARN, kid string) any {
 	return pk.pkMap[roleArn][kid]
 }
 
-// PopulatePublicKey - populates a new publickey from the JWKS URL.
+// fetchLocked returns the provider's fetch state; the caller holds the
+// write lock.
+func (pk *publicKeys) fetchLocked(roleArn arn.ARN) *jwksFetch {
+	if pk.fetches == nil {
+		pk.fetches = map[arn.ARN]*jwksFetch{}
+	}
+	f := pk.fetches[roleArn]
+	if f == nil {
+		f = &jwksFetch{}
+		pk.fetches[roleArn] = f
+	}
+	return f
+}
+
+func (pk *publicKeys) fetch(roleArn arn.ARN) *jwksFetch {
+	pk.Lock()
+	defer pk.Unlock()
+	return pk.fetchLocked(roleArn)
+}
+
+// stale reports whether the provider's key set is older than jwksMaxAge.
+func (pk *publicKeys) stale(f *jwksFetch) bool {
+	pk.RLock()
+	defer pk.RUnlock()
+	return time.Since(f.fetched) > jwksMaxAge
+}
+
+// refreshPublicKey fetches the provider's JWKS for a token, at most once
+// per jwksRetryInterval. With wait, a caller waits for a fetch in progress
+// and then uses the keys it left; without, it goes on with the current set
+// at once, so a provider that hangs does not hold every login.
+func (r *Config) refreshPublicKey(roleArn arn.ARN, wait bool) error {
+	f := r.pubKeys.fetch(roleArn)
+	if wait {
+		f.mu.Lock()
+	} else if !f.mu.TryLock() {
+		return nil
+	}
+	defer f.mu.Unlock()
+
+	r.pubKeys.RLock()
+	recent := time.Since(f.tried) < jwksRetryInterval
+	r.pubKeys.RUnlock()
+	if recent {
+		return nil
+	}
+
+	err := r.PopulatePublicKey(roleArn)
+	r.pubKeys.Lock()
+	f.tried = time.Now()
+	r.pubKeys.Unlock()
+	return err
+}
+
+// PopulatePublicKey fetches the provider's JWKS and replaces its key set.
 func (r *Config) PopulatePublicKey(arn arn.ARN) error {
 	pCfg := r.arnProviderCfgsMap[arn]
 	if pCfg.JWKS.URL == nil || pCfg.JWKS.URL.String() == "" {
@@ -108,7 +202,7 @@ func (r *Config) PopulatePublicKey(arn arn.ARN) error {
 		return errors.New(resp.Status)
 	}
 
-	return r.pubKeys.parseAndAdd(arn, resp.Body)
+	return r.pubKeys.parseAndReplace(arn, resp.Body)
 }
 
 // ErrTokenExpired - error token expired
@@ -201,12 +295,22 @@ func (r *Config) Validate(ctx context.Context, arn arn.ARN, token, accessToken, 
 		return fmt.Errorf("Role %s does not exist", arn)
 	}
 
+	// A key set older than jwksMaxAge is fetched again first; if that
+	// fetch fails, the last good set is used (fork note 192).
+	if r.pubKeys.stale(r.pubKeys.fetch(arn)) {
+		_ = r.refreshPublicKey(arn, false)
+	}
+
 	mclaims := jwtgo.MapClaims(claims)
 	jwtToken, err := jp.ParseWithClaims(token, &mclaims, keyFuncCallback)
 	if err != nil {
-		// Re-populate the public key in-case the JWKS
-		// pubkeys are refreshed
-		if err = r.PopulatePublicKey(arn); err != nil {
+		// A new key set can change only the key lookup and the signature
+		// check: a malformed token, an expired one or a failed claim does
+		// not make the server fetch the JWKS (fork note 192).
+		if !errors.Is(err, jwtgo.ErrTokenUnverifiable) && !errors.Is(err, jwtgo.ErrTokenSignatureInvalid) {
+			return err
+		}
+		if err = r.refreshPublicKey(arn, true); err != nil {
 			return err
 		}
 		// Use the same restricted parser; the package-level parser has
