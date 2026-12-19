@@ -20,16 +20,20 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	jsoniter "github.com/json-iterator/go"
 	miniogopolicy "github.com/minio/minio-go/v7/pkg/policy"
 	"github.com/minio/minio-go/v7/pkg/tags"
+	"github.com/minio/minio/internal/amztime"
 	"github.com/minio/minio/internal/auth"
+	"github.com/minio/minio/internal/crypto"
 	"github.com/minio/minio/internal/handlers"
 	xhttp "github.com/minio/minio/internal/http"
 	"github.com/minio/minio/internal/logger"
@@ -92,7 +96,7 @@ var (
 	requestTaggingHeader      = ReservedMetadataPrefix + "Request-Tagging"
 	requestStorageClassHeader = ReservedMetadataPrefix + "Request-Storage-Class"
 	// The version a check is about, when it is not the request's own
-	// versionId: a copy's source.
+	// versionId: a copy's source, an object of a DeleteObjects body.
 	requestVersionIDHeader = ReservedMetadataPrefix + "Request-Version-Id"
 	// The legal hold status from a PutObjectLegalHold body.
 	requestLegalHoldHeader = ReservedMetadataPrefix + "Request-Legal-Hold"
@@ -212,6 +216,7 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 	if values := r.Header.Values(requestVersionIDHeader); len(values) > 0 {
 		vid = values[0]
 	}
+	vid = canonicalVersionID(vid)
 
 	authType := getRequestAuthType(r)
 	var signatureVersion string
@@ -293,6 +298,25 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 		if !strings.HasPrefix(key, "X-Amz-") || key == xhttp.AmzObjectTagging || len(values) == 0 {
 			continue
 		}
+		value := values[:1]
+		switch key {
+		case xhttp.AmzObjectLockMode, xhttp.AmzObjectLockLegalHold:
+			// In upper case, as the handlers read them (parseRetMode,
+			// parseLegalHoldStatus): "compliance" sets COMPLIANCE.
+			value = []string{strings.ToUpper(values[0])}
+		case xhttp.AmzServerSideEncryption:
+			// Any value but aws:kms in any case asks for SSE-S3, which
+			// stores AES256 (crypto.S3.IsRequested).
+			if crypto.S3.IsRequested(amzHeaders) {
+				value = []string{xhttp.AmzEncryptionAES}
+			}
+		case xhttp.AmzServerSideEncryptionKmsID:
+			// The key is the ID without the ARN prefix
+			// (crypto.S3KMS.ParseHTTP); the server reports it with the
+			// prefix. Both names of the key are values.
+			id := strings.TrimPrefix(values[0], crypto.ARNPrefix)
+			value = []string{id, crypto.ARNPrefix + id}
+		}
 		switch key {
 		case xhttp.AmzObjectLockMode, xhttp.AmzObjectLockLegalHold, xhttp.AmzObjectLockRetainUntilDate:
 			// Under the names the policy engine reads last, so that the
@@ -300,7 +324,21 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 			// (isPutRetentionAllowed, requestLegalHoldHeader).
 			key = strings.ToLower(strings.TrimPrefix(key, "X-Amz-"))
 		}
-		args[key] = values[:1]
+		args[key] = value
+	}
+	// The retention days of a retain-until-date header, counted as
+	// isPutRetentionAllowed is given them on PutObjectRetention: a write
+	// that sets retention by header is checked for s3:PutObjectRetention
+	// with them too.
+	if date, err := amztime.ISO8601Parse(amzHeaders.Get(xhttp.AmzObjectLockRetainUntilDate)); err == nil {
+		if days := int(math.Ceil(math.Abs(date.Sub(currTime).Hours()) / 24)); days > 0 {
+			args["object-lock-remaining-retention-days"] = []string{strconv.Itoa(days)}
+		}
+	}
+	// The payload hash the signature check takes (getContentSha256Cksum):
+	// a presigned request without one is UNSIGNED-PAYLOAD.
+	if signatureVersion == signV4Algorithm && authType != authTypePostPolicy {
+		args[xhttp.AmzContentSha256] = []string{getContentSha256Cksum(r, serviceS3)}
 	}
 	for _, key := range []string{"prefix", "delimiter", "max-keys"} {
 		if value, ok := query[key]; ok && len(value) > 0 {
@@ -358,13 +396,25 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 
 	// JWT specific values
 	//
-	// Add all string claims
+	// Add all string claims, under their lower-case names without an LDAP
+	// prefix, except under a name that is already a value or that names a
+	// request value: the policy engine reads a key's lower-case name, so a
+	// claim there would replace or add to what the server and the request
+	// set. The short name of an LDAP user is its username (ldap:username).
+	ldapCred := claims[ldapUser] == cred.ParentUser
 	for k, v := range claims {
 		vStr, ok := v.(string)
-		if ok {
-			// Trim any LDAP specific prefix
-			args[strings.ToLower(strings.TrimPrefix(k, "ldap"))] = []string{vStr}
+		if !ok {
+			continue
 		}
+		// Trim any LDAP specific prefix
+		key := strings.ToLower(strings.TrimPrefix(k, "ldap"))
+		_, set := args[key]
+		ldapUsername := ldapCred && k == ldapUserN
+		if (set || requestValueName(key)) && !ldapUsername {
+			continue
+		}
+		args[key] = []string{vStr}
 	}
 
 	// Add groups claim which could be a list. This will ensure that the claim
@@ -391,6 +441,29 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 	}
 
 	return args
+}
+
+// canonicalVersionID gives a version ID as the server looks the version up:
+// trimmed and, for a UUID in any form uuid.Parse takes, in its canonical
+// form, so that " ID", upper case and "urn:uuid:ID" are the same version as
+// ID (getOpts, putOpts).
+func canonicalVersionID(vid string) string {
+	vid = strings.TrimSpace(vid)
+	if u, err := uuid.Parse(vid); err == nil {
+		return u.String()
+	}
+	return vid
+}
+
+// requestValueName says whether a lower-case condition value name is one a
+// request sets: an x-amz-* or object-lock-* value, or the listing's prefix,
+// delimiter and max-keys.
+func requestValueName(name string) bool {
+	switch name {
+	case "prefix", "delimiter", "max-keys":
+		return true
+	}
+	return strings.HasPrefix(name, "x-amz-") || strings.HasPrefix(name, "object-lock-")
 }
 
 // PolicyToBucketAccessPolicy converts a MinIO policy into a minio-go policy data structure.

@@ -496,6 +496,9 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 	vc, _ := globalBucketVersioningSys.Get(bucket)
 	oss := make([]*objSweeper, len(deleteObjectsReq.Objects))
 	for index, object := range deleteObjectsReq.Objects {
+		// The checks on this entry see its version, not the request's
+		// (fork note 194).
+		r.Header.Set(requestVersionIDHeader, object.VersionID)
 		if apiErrCode := checkRequestAuthTypeWithVID(ctx, r, policy.DeleteObjectAction, bucket, object.ObjectName, object.VersionID); apiErrCode != ErrNone {
 			if apiErrCode == ErrSignatureDoesNotMatch || apiErrCode == ErrInvalidAccessKeyID {
 				writeErrorResponse(ctx, w, errorCodes.ToAPIErr(apiErrCode), r.URL)
@@ -584,6 +587,7 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 			objectsToDelete[object] = index
 		}
 	}
+	r.Header.Del(requestVersionIDHeader)
 
 	toNames := func(input map[ObjectToDelete]int) (output []ObjectToDelete) {
 		output = make([]ObjectToDelete, len(input))
