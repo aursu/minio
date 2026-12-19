@@ -98,6 +98,18 @@ var (
 			Type:        "string",
 		},
 		config.HelpKV{
+			Key:         UserReadableClaim,
+			Description: `JWT claim whose value names the user in access key listings and details, e.g. "preferred_username"` + defaultHelpPostfix(UserReadableClaim),
+			Optional:    true,
+			Type:        "string",
+		},
+		config.HelpKV{
+			Key:         UserIDClaim,
+			Description: `JWT claim whose value is the user ID in access key listings and details, and by which they can be filtered; 'sub' when not set` + defaultHelpPostfix(UserIDClaim),
+			Optional:    true,
+			Type:        "string",
+		},
+		config.HelpKV{
 			Key:         RedirectURIDynamic,
 			Description: `Enable 'Host' header based dynamic redirect URI` + defaultHelpPostfix(RedirectURIDynamic),
 			Optional:    true,
