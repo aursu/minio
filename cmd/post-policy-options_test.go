@@ -62,16 +62,25 @@ func testPostPolicyIgnoresQueryAndHeaders(obj ObjectLayer, instance, bucket stri
 
 	now := UTCNow()
 	policy := buildGenericPolicy(now, cred.AccessKey, globalSite.Region(), bucket, "locked", false)
-	req, err := newPostRequestV4Generic("", bucket, "locked", posted, cred.AccessKey, cred.SecretKey, globalSite.Region(), now, policy, nil, false, false, false)
-	if err != nil {
-		t.Fatal(err)
+	post := func(headers map[string]string) *httptest.ResponseRecorder {
+		req, err := newPostRequestV4Generic("", bucket, "locked", posted, cred.AccessKey, cred.SecretKey, globalSite.Region(), now, policy, nil, false, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.URL.RawQuery = url.Values{xhttp.VersionID: {locked.VersionID}}.Encode()
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
 	}
-	req.URL.RawQuery = url.Values{xhttp.VersionID: {locked.VersionID}}.Encode()
-	req.Header.Set(xhttp.MinIOSourceMTime, "2001-01-01T00:00:00Z")
-	req.Header.Set(xhttp.MinIOSourceETag, "forged")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
+	// A POST form has no replication principal: the replication source
+	// headers are refused (fork note 190).
+	if rec := post(map[string]string{xhttp.MinIOSourceMTime: "2001-01-01T00:00:00Z", xhttp.MinIOSourceETag: "forged"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("%s: with replication source headers: HTTP %d %s, want 403", instance, rec.Code, rec.Body.String())
+	}
+	if rec := post(nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("%s: HTTP %d %s, want 204", instance, rec.Code, rec.Body.String())
 	}
 

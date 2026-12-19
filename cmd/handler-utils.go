@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/minio/madmin-go/v3"
 	"github.com/minio/minio/internal/auth"
@@ -278,11 +279,90 @@ func extractMetadataFromMime(ctx context.Context, v textproto.MIMEHeader, m map[
 // stripped: the marker may be a signed header. The signature is not
 // verified here; a request that is not the named caller's fails its
 // handler's own check.
+//
+// The same holds for the replication source headers (fork note 190), with
+// or without the marker.
 func isUnauthorizedReplicationRequest(r *http.Request, bucket, object string) bool {
-	if _, ok := r.Header[xhttp.MinIOSourceReplicationRequest]; !ok {
+	if !hasReplicationOnlyHeader(r.Header) {
 		return false
 	}
 	return !isReplicationPrincipal(r, bucket, object)
+}
+
+// replicationSourceHeaders carry the identity of the version a peer
+// replicates: its modification time and ETag, whether it is a delete marker,
+// and when its tags, retention and legal hold were set. Object options store
+// them as given, so an ordinary writer could date its version 2099 and keep
+// it the latest over every later write (fork note 190).
+var replicationSourceHeaders = []string{
+	http.CanonicalHeaderKey(xhttp.MinIOSourceMTime),
+	http.CanonicalHeaderKey(xhttp.MinIOSourceETag),
+	http.CanonicalHeaderKey(xhttp.MinIOSourceDeleteMarker),
+	http.CanonicalHeaderKey(xhttp.MinIOSourceTaggingTimestamp),
+	http.CanonicalHeaderKey(xhttp.MinIOSourceObjectRetentionTimestamp),
+	http.CanonicalHeaderKey(xhttp.MinIOSourceObjectLegalHoldTimestamp),
+}
+
+// hasReplicationOnlyHeader reports whether h carries the replication
+// request marker or one of the replication source headers.
+func hasReplicationOnlyHeader(h http.Header) bool {
+	if _, ok := h[xhttp.MinIOSourceReplicationRequest]; ok {
+		return true
+	}
+	for _, k := range replicationSourceHeaders {
+		if _, ok := h[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// replicationSourceTimeHeaders are the replication source headers that carry
+// a time: when the version was written, and when its tags, retention and
+// legal hold were set. The newest time wins, among the versions of a key and
+// between two sites' changes to one version.
+var replicationSourceTimeHeaders = []string{
+	http.CanonicalHeaderKey(xhttp.MinIOSourceMTime),
+	http.CanonicalHeaderKey(xhttp.MinIOSourceTaggingTimestamp),
+	http.CanonicalHeaderKey(xhttp.MinIOSourceObjectRetentionTimestamp),
+	http.CanonicalHeaderKey(xhttp.MinIOSourceObjectLegalHoldTimestamp),
+}
+
+// isPastTime reports whether t is after the Unix epoch and not later than
+// limit. A peer reports when something happened; a time that is still to
+// come would win over every write made until then (fork note 190).
+//
+// Whole seconds are compared first. Unix is exact for every time.Time, while
+// After and UnixNano are not: an archive entry's seconds can overflow
+// time.Time, and UnixNano, which is what a version stores, wraps for years
+// outside 1678-2262. A time this function accepts is stored as it is.
+func isPastTime(t, limit time.Time) bool {
+	sec, limitSec := t.Unix(), limit.Unix()
+	if sec <= 0 || sec > limitSec {
+		return false
+	}
+	return sec < limitSec || t.Nanosecond() <= limit.Nanosecond()
+}
+
+// hasFutureReplicationSourceTime reports whether h carries a replication
+// source time that is not a past one, or not a time at all. The clock of a
+// peer may be ahead of this server's by globalMaxSkewTime: further ahead, its
+// requests are refused for their date. Every value of a header is checked,
+// not only the first, which is the one the handlers read.
+func hasFutureReplicationSourceTime(h http.Header) bool {
+	limit := UTCNow().Add(globalMaxSkewTime)
+	for _, k := range replicationSourceTimeHeaders {
+		for _, v := range h[k] {
+			if v = strings.TrimSpace(v); v == "" {
+				continue
+			}
+			t, err := time.Parse(time.RFC3339Nano, v)
+			if err != nil || !isPastTime(t, limit) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isReplicationPrincipal reports whether the request's caller may replicate

@@ -252,6 +252,14 @@ func s3APIMiddleware(f http.HandlerFunc, flags ...s3HFlag) http.HandlerFunc {
 			writeErrorResponse(r.Context(), w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
 			return
 		}
+		// Nor may a replication principal date a version, or a change to
+		// it, in the future (fork note 190).
+		if hasFutureReplicationSourceTime(r.Header) {
+			apiErr := errorCodes.ToAPIErr(ErrInvalidArgument)
+			apiErr.Description = "a replication source time must be a past time"
+			writeErrorResponse(r.Context(), w, apiErr, r.URL)
+			return
+		}
 
 		// Call the final handler.
 		statsCollectedHandler(w, r)

@@ -2551,9 +2551,12 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 			return err
 		}
 
+		// An entry keeps its own time if it is a past one. A future time
+		// would keep its version the latest over every later write (fork
+		// note 190).
 		opts.MTime = info.ModTime()
-		if opts.MTime.Unix() <= 0 {
-			opts.MTime = UTCNow()
+		if now := UTCNow(); !isPastTime(opts.MTime, now) {
+			opts.MTime = now
 		}
 		opts.IndexCB = idxCb
 
