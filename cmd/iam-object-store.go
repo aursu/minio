@@ -31,6 +31,7 @@ import (
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/minio/madmin-go/v3"
+	"github.com/minio/minio-go/v7/pkg/set"
 	"github.com/minio/minio/internal/config"
 	xioutil "github.com/minio/minio/internal/ioutil"
 	"github.com/minio/minio/internal/kms"
@@ -785,12 +786,14 @@ func (iamOS *IAMObjectStore) loadAllFromObjStore(ctx context.Context, cache *iam
 	// Scan STS users on disk and purge expired ones.
 	stsAccountsFromStore := map[string]UserIdentity{}
 	stsAccPoliciesFromStore := xsync.NewMapOf[string, MappedPolicy]()
+	stsUnreadable := set.NewStringSet()
 	for _, item := range listedConfigItems[stsListKey] {
 		userName := path.Dir(item)
 		// loadUser() will delete expired user during the load.
 		err := iamOS.loadUser(ctx, userName, stsUser, stsAccountsFromStore)
 		if err != nil && !errors.Is(err, errNoSuchUser) {
 			iamLogIf(ctx, err)
+			stsUnreadable.Add(userName)
 		}
 		// No need to return errors for failed expiration of STS users
 	}
@@ -815,6 +818,8 @@ func (iamOS *IAMObjectStore) loadAllFromObjStore(ctx context.Context, cache *iam
 	// Store the newly populated map in the iam cache. This takes care of
 	// removing stale entries from the existing map.
 	cache.iamSTSAccountsMap = stsAccountsFromStore
+	cache.stsFromDisk = true
+	cache.stsUnreadable = stsUnreadable
 
 	stsAccPoliciesFromStore.Range(func(k string, v MappedPolicy) bool {
 		cache.iamSTSPolicyMap.Store(k, v)

@@ -300,6 +300,11 @@ type iamCache struct {
 	// STS accounts are loaded on demand and not via the periodic IAM reload.
 	// map of STS access key to credentials
 	iamSTSAccountsMap map[string]UserIdentity
+	// Set by a load from the object store, which reads every STS account
+	// on disk into iamSTSAccountsMap: stsUnreadable holds those whose read
+	// failed (LoadIAMCache).
+	stsFromDisk   bool
+	stsUnreadable set.StringSet
 	// map of STS access key to policy names
 	iamSTSPolicyMap *xsync.MapOf[string, MappedPolicy]
 
@@ -702,6 +707,19 @@ func (store *IAMStoreSys) LoadIAMCache(ctx context.Context, firstTime bool) erro
 
 	cache := store.lock()
 	defer store.unlock()
+
+	// STS accounts stay loaded on demand, but a session no longer on disk
+	// leaves the cache: one revoked or removed through another node, which
+	// may not have reached this one (fork note 195). A session whose read
+	// failed stays. One removed while it was being created is read again
+	// on its next use (CheckKey).
+	if newCache.stsFromDisk {
+		for key := range cache.iamSTSAccountsMap {
+			if _, ok := newCache.iamSTSAccountsMap[key]; !ok && !newCache.stsUnreadable.Contains(key) {
+				delete(cache.iamSTSAccountsMap, key)
+			}
+		}
+	}
 
 	// We should only update the in-memory cache if there were no changes
 	// to the in-memory cache since the disk loading began. If there
@@ -2046,9 +2064,9 @@ func (store *IAMStoreSys) SetTempUser(ctx context.Context, accessKey string, cre
 
 // RevokeTokens - revokes all temporary credentials, or those with matching type,
 // associated with the parent user.
-func (store *IAMStoreSys) RevokeTokens(ctx context.Context, parentUser string, tokenRevokeType string) error {
+func (store *IAMStoreSys) RevokeTokens(ctx context.Context, parentUser string, tokenRevokeType string) (revokedKeys []string, err error) {
 	if parentUser == "" {
-		return errInvalidArgument
+		return nil, errInvalidArgument
 	}
 
 	cache := store.lock()
@@ -2056,7 +2074,7 @@ func (store *IAMStoreSys) RevokeTokens(ctx context.Context, parentUser string, t
 
 	secret, err := getTokenSigningKey()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	var revoked bool
@@ -2075,17 +2093,18 @@ func (store *IAMStoreSys) RevokeTokens(ctx context.Context, parentUser string, t
 			}
 		}
 		if err := store.deleteUserIdentity(ctx, ui.Credentials.AccessKey, stsUser); err != nil {
-			return err
+			return revokedKeys, err
 		}
 		delete(cache.iamSTSAccountsMap, ui.Credentials.AccessKey)
 		revoked = true
+		revokedKeys = append(revokedKeys, ui.Credentials.AccessKey)
 	}
 
 	if revoked {
 		cache.updatedAt = time.Now()
 	}
 
-	return nil
+	return revokedKeys, nil
 }
 
 // DeleteUsers - given a set of users or access keys, deletes them along with

@@ -51,6 +51,9 @@ func getUserWithProvider(ctx context.Context, userProvider, user string, validat
 			if !globalIAMSys.LDAPConfig.ParsesAsDN(user) {
 				return "", errNoSuchUser
 			}
+			// A DN not in the directory, or the directory not answering:
+			// its sessions are still found by the DN (fork note 195).
+			return globalIAMSys.LDAPConfig.QuickNormalizeDN(user), nil
 		}
 		return res.NormDN, nil
 	default:

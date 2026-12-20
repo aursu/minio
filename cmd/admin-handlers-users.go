@@ -2029,18 +2029,17 @@ func (a adminAPIHandlers) RevokeTokens(w http.ResponseWriter, r *http.Request) {
 	tokenRevokeType := r.Form.Get("tokenRevokeType")
 	fullRevoke := r.Form.Get("fullRevoke") == "true"
 	isTokenSelfRevoke := user == ""
-	if !isTokenSelfRevoke {
-		var err error
-		user, err = getUserWithProvider(ctx, userProvider, user, false)
-		if err != nil {
-			writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
-			return
-		}
-	}
-
-	if (user != "" && tokenRevokeType == "" && !fullRevoke) || (tokenRevokeType != "" && fullRevoke) {
+	if (!isTokenSelfRevoke && tokenRevokeType == "" && !fullRevoke) || (tokenRevokeType != "" && fullRevoke) {
 		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrInvalidRequest), r.URL)
 		return
+	}
+
+	// The lookup's error is told only to a caller who may revoke for
+	// others: to anyone else every user but the caller is refused alike
+	// (fork note 195).
+	var lookupErr error
+	if !isTokenSelfRevoke {
+		user, lookupErr = getUserWithProvider(ctx, userProvider, user, false)
 	}
 
 	adminPrivilege := globalIAMSys.IsAllowed(policy.Args{
@@ -2057,7 +2056,7 @@ func (a adminAPIHandlers) RevokeTokens(w http.ResponseWriter, r *http.Request) {
 		if cred.ParentUser != "" {
 			parentUser = cred.ParentUser
 		}
-		if !isTokenSelfRevoke && user != parentUser {
+		if !isTokenSelfRevoke && (lookupErr != nil || user != parentUser) {
 			writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
 			return
 		}
@@ -2069,6 +2068,9 @@ func (a adminAPIHandlers) RevokeTokens(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		user = parentUser
+	} else if lookupErr != nil {
+		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, lookupErr), r.URL)
+		return
 	}
 
 	// Infer token revoke type from the request if requestor is STS.

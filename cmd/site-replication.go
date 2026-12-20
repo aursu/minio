@@ -1441,8 +1441,9 @@ func (c *SiteReplicationSys) PeerPolicyMappingHandler(ctx context.Context, mappi
 				iamLogIf(ctx, err)
 			} else if foundUserDN == nil {
 				return wrapSRErr(errNoSuchUser)
+			} else {
+				entityName = foundUserDN.NormDN
 			}
-			entityName = foundUserDN.NormDN
 		}
 		if err != nil {
 			return wrapSRErr(err)

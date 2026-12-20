@@ -112,6 +112,12 @@ func toAdminAPIErr(ctx context.Context, err error) APIError {
 		}
 	default:
 		switch {
+		case errors.Is(err, errInvalidSvcAcctExpiration):
+			apiErr = APIError{
+				Code:           "XMinioAdminInvalidArgument",
+				Description:    "The access key expiration must be between 15 minutes and 365 days from now",
+				HTTPStatusCode: http.StatusBadRequest,
+			}
 		case errors.Is(err, errTooManyPolicies):
 			apiErr = APIError{
 				Code:           "XMinioAdminInvalidRequest",
