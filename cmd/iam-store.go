@@ -2069,6 +2069,14 @@ func (store *IAMStoreSys) RevokeTokens(ctx context.Context, parentUser string, t
 		return nil, errInvalidArgument
 	}
 
+	// The cache holds the sessions this node has used since it started; the
+	// others are on disk only. The parent's sessions are taken from both,
+	// and a disk that cannot be read fails the call (fork note 198).
+	onDisk := make(map[string]UserIdentity)
+	if err := store.loadUsers(ctx, stsUser, onDisk); err != nil {
+		return nil, err
+	}
+
 	cache := store.lock()
 	defer store.unlock()
 
@@ -2077,11 +2085,17 @@ func (store *IAMStoreSys) RevokeTokens(ctx context.Context, parentUser string, t
 		return nil, err
 	}
 
-	var revoked bool
-	for _, ui := range cache.iamSTSAccountsMap {
-		if ui.Credentials.ParentUser != parentUser {
-			continue
+	sessions := make(map[string]UserIdentity)
+	for _, m := range []map[string]UserIdentity{onDisk, cache.iamSTSAccountsMap} {
+		for key, ui := range m {
+			if ui.Credentials.ParentUser == parentUser {
+				sessions[key] = ui
+			}
 		}
+	}
+
+	var revoked bool
+	for _, ui := range sessions {
 		if tokenRevokeType != "" {
 			claims, err := getClaimsFromTokenWithSecret(ui.Credentials.SessionToken, secret)
 			if err != nil {
@@ -2092,7 +2106,8 @@ func (store *IAMStoreSys) RevokeTokens(ctx context.Context, parentUser string, t
 				continue
 			}
 		}
-		if err := store.deleteUserIdentity(ctx, ui.Credentials.AccessKey, stsUser); err != nil {
+		// One removed since the listing is revoked already.
+		if err := store.deleteUserIdentity(ctx, ui.Credentials.AccessKey, stsUser); err != nil && !errors.Is(err, errNoSuchUser) {
 			return revokedKeys, err
 		}
 		delete(cache.iamSTSAccountsMap, ui.Credentials.AccessKey)
