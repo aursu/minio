@@ -644,6 +644,21 @@ func setDefaultCannedPolicies(policies map[string]PolicyDoc) {
 	}
 }
 
+// pruneSTSAccounts removes from the cache the sessions of before that the
+// disk listing in loaded no longer has. Only sessions cached before the
+// listing are judged: one created while it ran is missing from it and
+// stays (fork note 197). A session whose read failed stays too.
+func (c *iamCache) pruneSTSAccounts(loaded *iamCache, before []string) {
+	if !loaded.stsFromDisk {
+		return
+	}
+	for _, key := range before {
+		if _, ok := loaded.iamSTSAccountsMap[key]; !ok && !loaded.stsUnreadable.Contains(key) {
+			delete(c.iamSTSAccountsMap, key)
+		}
+	}
+}
+
 // LoadIAMCache reads all IAM items and populates a new iamCache object and
 // replaces the in-memory cache object.
 func (store *IAMStoreSys) LoadIAMCache(ctx context.Context, firstTime bool) error {
@@ -657,6 +672,17 @@ func (store *IAMStoreSys) LoadIAMCache(ctx context.Context, firstTime bool) erro
 	newCache := newIamCache()
 
 	loadedAt := time.Now()
+
+	// The STS sessions cached before the disk is read. Each is on disk by
+	// then (SetTempUser saves before it caches), so only these can be told
+	// "no longer on disk". A session created while the load runs is missing
+	// from its listing and must stay (fork note 197).
+	c := store.rlock()
+	stsBefore := make([]string, 0, len(c.iamSTSAccountsMap))
+	for key := range c.iamSTSAccountsMap {
+		stsBefore = append(stsBefore, key)
+	}
+	store.runlock()
 
 	if iamOS, ok := store.IAMStorageAPI.(*IAMObjectStore); ok {
 		err := iamOS.loadAllFromObjStore(ctx, newCache, firstTime)
@@ -711,15 +737,9 @@ func (store *IAMStoreSys) LoadIAMCache(ctx context.Context, firstTime bool) erro
 	// STS accounts stay loaded on demand, but a session no longer on disk
 	// leaves the cache: one revoked or removed through another node, which
 	// may not have reached this one (fork note 195). A session whose read
-	// failed stays. One removed while it was being created is read again
-	// on its next use (CheckKey).
-	if newCache.stsFromDisk {
-		for key := range cache.iamSTSAccountsMap {
-			if _, ok := newCache.iamSTSAccountsMap[key]; !ok && !newCache.stsUnreadable.Contains(key) {
-				delete(cache.iamSTSAccountsMap, key)
-			}
-		}
-	}
+	// failed stays, and so does one created while the disk was read (fork
+	// note 197).
+	cache.pruneSTSAccounts(newCache, stsBefore)
 
 	// We should only update the in-memory cache if there were no changes
 	// to the in-memory cache since the disk loading began. If there

@@ -1292,6 +1292,17 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	}
 	cpSrcDstSame := isStringEqual(pathJoin(srcBucket, srcObject), pathJoin(dstBucket, dstObject))
 
+	// Replication sends a change of a version's lock, tags or metadata as a
+	// copy of that version onto itself. Such a copy changes the metadata
+	// only: the data, its encryption, checksums and parts stay as the first
+	// replication wrote them. It carries no SSE-C key (fork note 197).
+	replicaSelfCopy := cpSrcDstSame && getOpts.ReplicationRequest &&
+		srcOpts.VersionID != "" && srcOpts.VersionID == dstOpts.VersionID
+	if replicaSelfCopy && (crypto.SSEC.IsRequested(r.Header) || crypto.SSECopy.IsRequested(r.Header)) {
+		writeErrorResponse(ctx, w, toAPIError(ctx, errInvalidEncryptionParameters), r.URL)
+		return
+	}
+
 	getObjectNInfo := objectAPI.GetObjectNInfo
 
 	checkCopyPrecondFn := func(o ObjectInfo) bool {
@@ -1343,7 +1354,7 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	}
 
 	var chStorageClass bool
-	if dstSc != "" && dstSc != srcInfo.StorageClass {
+	if dstSc != "" && dstSc != srcInfo.StorageClass && !replicaSelfCopy {
 		chStorageClass = true
 		srcInfo.metadataOnly = false
 	} // no changes in storage-class expected so its a metadataonly operation.
@@ -1368,7 +1379,7 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	var compressMetadata map[string]string
 	// No need to compress for remote etcd calls
 	// Pass the decompressed stream to such calls.
-	isDstCompressed := isCompressible(r.Header, dstObject) &&
+	isDstCompressed := !replicaSelfCopy && isCompressible(r.Header, dstObject) &&
 		length > minCompressibleSize &&
 		!isRemoteCopyRequired(ctx, srcBucket, dstBucket, objectAPI)
 	if isDstCompressed {
@@ -1384,7 +1395,7 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		defer s2c.Close()
 		reader = etag.Wrap(s2c, reader)
 		length = -1
-	} else {
+	} else if !replicaSelfCopy {
 		delete(srcInfo.UserDefined, ReservedMetadataPrefix+"compression")
 		delete(srcInfo.UserDefined, ReservedMetadataPrefix+"actual-size")
 		reader = gr
@@ -1466,7 +1477,7 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		// Since we are rotating the keys, make sure to update the metadata.
 		srcInfo.metadataOnly = true
 		srcInfo.keyRotation = true
-	} else {
+	} else if !replicaSelfCopy {
 		if isSourceEncrypted || isTargetEncrypted {
 			// We are not only copying just metadata instead
 			// we are creating a new object at this point, even
@@ -1572,10 +1583,25 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 
 	srcInfo.PutObjReader = pReader
 
+	versionMeta := srcInfo.UserDefined
 	srcInfo.UserDefined, err = getCpObjMetadataFromHeader(ctx, r, srcInfo.UserDefined)
 	if err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
+	}
+	if replicaSelfCopy {
+		// The metadata the request replaces is the caller's; the internal
+		// entries describe the stored data (its sealed key, compression,
+		// size) and stay.
+		for k, v := range versionMeta {
+			switch k {
+			case metaTierName, metaTierStatus, metaTierObjName, metaTierVersionID:
+				continue
+			}
+			if _, ok := srcInfo.UserDefined[k]; !ok && stringsHasPrefixFold(k, ReservedMetadataPrefixLower) {
+				srcInfo.UserDefined[k] = v
+			}
+		}
 	}
 
 	objTags := srcInfo.UserTags
@@ -1610,7 +1636,9 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	srcInfo.UserDefined = objectlock.FilterObjectLockMetadata(srcInfo.UserDefined, true, true)
 	// A copy of a version onto itself keeps its data: a replica may write it
 	// over a lock (fork note 191).
-	selfCopy := cpSrcDstSame && srcOpts.VersionID != "" && srcOpts.VersionID == dstOpts.VersionID
+	// Not with an SSE-C key of the request: the copy would store the data
+	// under a key only its caller has. Replication sends none (fork note 197).
+	selfCopy := cpSrcDstSame && srcOpts.VersionID != "" && srcOpts.VersionID == dstOpts.VersionID && !sseC
 	retPerms := isPutActionAllowed(ctx, getRequestAuthType(r), dstBucket, dstObject, r, policy.PutObjectRetentionAction)
 	holdPerms := isPutActionAllowed(ctx, getRequestAuthType(r), dstBucket, dstObject, r, policy.PutObjectLegalHoldAction)
 	bypassPerms := isPutActionAllowed(ctx, getRequestAuthType(r), dstBucket, dstObject, r, policy.BypassGovernanceRetentionAction)
@@ -1662,8 +1690,18 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	// change its lock (no lock headers, or a source time that is not newer)
 	// leaves that lock as it is, instead of dropping it (fork note 191).
 	if dstOpts.ReplicationRequest && dstOpts.VersionID != "" {
-		if oi, err := getObjectInfo(ctx, dstBucket, dstObject, ObjectOptions{VersionID: dstOpts.VersionID}); err == nil {
+		oi, err := getObjectInfo(ctx, dstBucket, dstObject, ObjectOptions{VersionID: dstOpts.VersionID})
+		if err == nil {
 			keepObjectLockMetadata(srcInfo.UserDefined, oi.UserDefined)
+			if replicaSelfCopy {
+				// The reader gives the ETag as a client sees it; a copy
+				// that keeps the data keeps the ETag as stored, sealed
+				// when the data is encrypted (fork note 197).
+				srcInfo.ETag = oi.ETag
+			}
+		} else if replicaSelfCopy {
+			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+			return
 		}
 	}
 	// A key ending in "/" has only the null version; the size is the
