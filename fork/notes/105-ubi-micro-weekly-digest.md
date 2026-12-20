@@ -58,6 +58,7 @@ them in one place.
 | Date | Old digest | New digest | Found by |
 |---|---|---|---|
 | 2026-12-13 | `56beb286…` (not found at 22:48 UTC) | `sha256:5a63da5cd911d7d257180778b664e5dc6af2cda4d6c97488be4c3c5a70216a99` (amd64 `37990d8a…`, arm64 `19419ae7…`) | checklist item 5 before aursu.16 |
+| 2026-12-20 | `5a63da5c…` (not found on 2026-12-20, checked before 10:30 UTC) | `sha256:22b48076e45725b6502b11d2ac2e474834bc8eca002777119cffd8c54c7d8edf` (amd64 `7803d688…`, arm64 `ada6e561…`) | the digest check before aursu.19 |
 
 aursu/mc `Dockerfile.release` has the same stale pin; it is bumped with
 the next aursu/mc release.

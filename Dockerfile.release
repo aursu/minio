@@ -76,7 +76,7 @@ COPY --from=build /out/dist/ /
 # Rocky Linux rebuilds 9-ubi-micro every week (Sundays, about 08:30 UTC)
 # and quay stops serving the previous digest: a build after that fails with
 # "not found" until this digest is bumped (notes 57, 105).
-FROM quay.io/rockylinux/rockylinux:9-ubi-micro@sha256:5a63da5cd911d7d257180778b664e5dc6af2cda4d6c97488be4c3c5a70216a99
+FROM quay.io/rockylinux/rockylinux:9-ubi-micro@sha256:22b48076e45725b6502b11d2ac2e474834bc8eca002777119cffd8c54c7d8edf
 
 ARG RELEASE=""
 
