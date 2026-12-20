@@ -97,7 +97,7 @@ docker run -p 9000:9000 -p 9001:9001 myminio:minio server /data --console-addres
 Complete documentation for building Docker containers, managing custom images, or loading images into orchestration platforms is out of scope for this README.
 You can modify [`Dockerfile`](Dockerfile), [`Dockerfile.release`](Dockerfile.release), and [`dockerscripts/docker-entrypoint.sh`](dockerscripts/docker-entrypoint.sh) as needed for your environment.
 
-See the [MinIO Container](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst) documentation for more guidance on running MinIO within a container image.
+See the [MinIO Container](https://aursu.github.io/minio/operations/deployments/baremetal-deploy-minio-as-a-container.html) documentation for more guidance on running MinIO within a container image.
 
 ## Install from Source
 
@@ -144,7 +144,7 @@ mc admin info local
 ```
 
 See [Test using MinIO Client `mc`](#test-using-minio-client-mc) for more information on using the `mc` command-line tool.
-For application developers, see [MinIO SDKs](https://github.com/aursu/docs/blob/main/source/developers/minio-drivers.rst) to view MinIO SDKs for supported languages.
+For application developers, see [MinIO SDKs](https://aursu.github.io/minio/developers/minio-drivers.html) to view MinIO SDKs for supported languages.
 
 > [!NOTE]
 > The AGPLv3 license provides no warranties or liabilities for production usage. Validate upgrades and backups against your workload before deploying.
@@ -156,7 +156,7 @@ There are two paths for installing MinIO onto Kubernetes infrastructure:
 - Use the MinIO Operator: this fork's build is [`aursu/operator`](https://github.com/aursu/operator) (tags `v7.1.1-aursu.<N>`, images `ghcr.io/aursu/minio/operator` and `ghcr.io/aursu/minio/operator-sidecar`; new tenants default to a release of this fork). Install it as its [installation guide](https://github.com/aursu/operator/blob/master/fork/install.md) describes.
 - Use the community-maintained [Helm charts](helm/minio)
 
-See the [MinIO Kubernetes Documentation](https://github.com/aursu/docs/blob/main/source/operations/deployments/kubernetes.rst) for general guidance on deploying using the Operator.
+See the [MinIO Kubernetes Documentation](https://aursu.github.io/minio/operations/deployments/kubernetes.html) for general guidance on deploying using the Operator.
 The community Helm chart has instructions in its [chart README](helm/minio/README.md); its default image is a release of this fork (`ghcr.io/aursu/minio`).
 
 ## Test MinIO Connectivity
@@ -183,16 +183,16 @@ mc cp ~/Downloads/mydata local/data/
 mc ls local/data/
 ```
 
-Follow the MinIO Client [Quickstart Guide](https://github.com/aursu/docs/blob/main/source/reference/minio-mc.rst) for further instructions, or see [`aursu/mc`](https://github.com/aursu/mc) for the fork's client builds.
+Follow the MinIO Client [Quickstart Guide](https://aursu.github.io/minio/reference/minio-mc.html) for further instructions, or see [`aursu/mc`](https://github.com/aursu/mc) for the fork's client builds.
 
 ## Explore Further
 
 - [Fork Release Reports](fork/reports) and [Engineering Notes](fork/notes)
 - [In-Repository Documentation](docs) (`config`, `distributed`, `erasure`, `resiliency`, `security`)
-- [The MinIO documentation sources](https://github.com/aursu/docs/blob/main/source/index.rst)
-- [MinIO Erasure Code Overview](https://github.com/aursu/docs/blob/main/source/operations/concepts/erasure-coding.rst)
-- [Use `mc` with MinIO Server](https://github.com/aursu/docs/blob/main/source/reference/minio-mc.rst)
-- [Use `minio-go` SDK with MinIO Server](https://github.com/aursu/docs/blob/main/source/developers/go/minio-go.rst)
+- [The MinIO documentation](https://aursu.github.io/minio/)
+- [MinIO Erasure Code Overview](https://aursu.github.io/minio/operations/concepts/erasure-coding.html)
+- [Use `mc` with MinIO Server](https://aursu.github.io/minio/reference/minio-mc.html)
+- [Use `minio-go` SDK with MinIO Server](https://aursu.github.io/minio/developers/go/minio-go.html)
 
 ## Contribute to MinIO Project
 
