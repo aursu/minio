@@ -2454,6 +2454,43 @@ func (sys *IAMSys) IsAllowedServiceAccount(args policy.Args, parentUser string) 
 	return (isOwnerDerived || combinedPolicy.IsAllowed(parentArgs))
 }
 
+// sessionPolicies returns the policies an OpenID session was issued with:
+// assumeRoleWithSSO writes the ones it resolved into the session's claims,
+// under the policy claim name. Sessions by role ARN, LDAP sessions and
+// sessions issued without policies have none. Neither have access keys,
+// which copy the claims of the session that created them (also its policy
+// claim) and follow the parent's mapping (fork note 196).
+func sessionPolicies(claims map[string]any) ([]string, bool) {
+	if _, ok := claims[iamPolicyClaimNameSA()]; ok {
+		return nil, false
+	}
+	if _, ok := claims[ldapUser]; ok {
+		return nil, false
+	}
+	if _, ok := claims[roleArnClaim]; ok {
+		return nil, false
+	}
+	name := iamPolicyClaimNameOpenID()
+	if name == "" {
+		return nil, false
+	}
+	policySet, ok := policy.GetPoliciesFromClaims(claims, name)
+	if !ok || policySet.IsEmpty() {
+		return nil, false
+	}
+	return policySet.ToSlice(), true
+}
+
+// storedSessionPolicies returns sessionPolicies of a stored account, from
+// the claims of its session token.
+func (sys *IAMSys) storedSessionPolicies(ctx context.Context, accessKey string) ([]string, bool) {
+	_, claims, err := sys.getAccountWithClaims(ctx, accessKey)
+	if err != nil {
+		return nil, false
+	}
+	return sessionPolicies(claims.Map())
+}
+
 // IsAllowedSTS is meant for STS based temporary credentials,
 // which implements claims validation and verification other than
 // applying policies.
@@ -2479,6 +2516,14 @@ func (sys *IAMSys) IsAllowedSTS(args policy.Args, parentUser string) bool {
 		policies = newMappedPolicy(sys.roleMap()[arn]).toSlice()
 
 	default:
+		// An OpenID session is authorized by the policies it was issued
+		// with, not by the parent's mapping, which each login of the same
+		// user overwrites (fork note 196).
+		if own, ok := sessionPolicies(args.Claims); ok {
+			policies = own
+			break
+		}
+
 		// Otherwise, inherit parent user's policy
 		var err error
 		policies, err = sys.PolicyDBGet(parentUser, args.Groups...)

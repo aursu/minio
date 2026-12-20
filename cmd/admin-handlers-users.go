@@ -593,6 +593,9 @@ func (a adminAPIHandlers) TemporaryAccountInfo(w http.ResponseWriter, r *http.Re
 
 	if sessionPolicy != nil {
 		stsAccountPolicy = *sessionPolicy
+	} else if own, ok := globalIAMSys.storedSessionPolicies(ctx, accessKey); ok {
+		// As IsAllowedSTS decides (fork note 196).
+		stsAccountPolicy = globalIAMSys.GetCombinedPolicy(own...)
 	} else {
 		policiesNames, err := globalIAMSys.PolicyDBGet(stsAccount.ParentUser, stsAccount.Groups...)
 		if err != nil {
@@ -2183,9 +2186,14 @@ func (a adminAPIHandlers) InfoAccessKey(w http.ResponseWriter, r *http.Request) 
 
 	var svcAccountPolicy policy.Policy
 
-	if !impliedPolicy {
+	own, ownPolicies := globalIAMSys.storedSessionPolicies(ctx, accessKey)
+	switch {
+	case !impliedPolicy:
 		svcAccountPolicy = *sessionPolicy
-	} else {
+	case targetCred.IsTemp() && ownPolicies:
+		// As IsAllowedSTS decides (fork note 196).
+		svcAccountPolicy = globalIAMSys.GetCombinedPolicy(own...)
+	default:
 		policiesNames, err := globalIAMSys.PolicyDBGet(targetCred.ParentUser, targetCred.Groups...)
 		if err != nil {
 			writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
