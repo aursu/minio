@@ -853,7 +853,12 @@ func (sys *IAMSys) RevokeTokens(ctx context.Context, accessKey, tokenRevokeType 
 		return errServerNotInitialized
 	}
 
-	return sys.store.RevokeTokens(ctx, accessKey, tokenRevokeType)
+	revokedKeys, err := sys.store.RevokeTokens(ctx, accessKey, tokenRevokeType)
+	// Every node keeps the sessions it has used in its cache: tell the
+	// peers of each revoked one, also of those revoked before an error
+	// (fork note 195).
+	sys.notifyForUsers(ctx, revokedKeys, true)
+	return err
 }
 
 // DeleteUser - delete user (only for long-term users not STS users).
@@ -901,6 +906,24 @@ func (sys *IAMSys) notifyForUser(ctx context.Context, accessKey string, isTemp b
 			}
 		}
 	}
+}
+
+// notifyForUsers tells the peers of several users (notifyForUser), at most
+// 16 at a time: a peer that does not answer then delays the whole by its
+// timeout, not by its timeout once per user.
+func (sys *IAMSys) notifyForUsers(ctx context.Context, accessKeys []string, isTemp bool) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 16)
+	for _, accessKey := range accessKeys {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			sys.notifyForUser(ctx, accessKey, isTemp)
+		}()
+	}
+	wg.Wait()
 }
 
 // SetTempUser - set temporary user credentials, these credentials have an
