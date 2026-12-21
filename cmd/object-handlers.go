@@ -19,6 +19,7 @@ package cmd
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/xml"
@@ -241,7 +242,12 @@ func (api objectAPIHandlers) SelectObjectContentHandler(w http.ResponseWriter, r
 		actualSize,
 	)
 	defer objectRSC.Close()
-	s3Select, err := s3select.NewS3Select(r.Body)
+	body, err := readRequestBody(r, maxRequestDocumentSize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+	s3Select, err := s3select.NewS3Select(bytes.NewReader(body))
 	if err != nil {
 		if serr, ok := err.(s3select.SelectError); ok {
 			encodedErrorResponse := encodeResponse(APIErrorResponse{
@@ -3057,7 +3063,12 @@ func (api objectAPIHandlers) PutObjectLegalHoldHandler(w http.ResponseWriter, r 
 		return
 	}
 
-	legalHold, err := objectlock.ParseObjectLegalHold(r.Body)
+	body, err := readRequestBody(r, maxRequestDocumentSize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+	legalHold, err := objectlock.ParseObjectLegalHold(bytes.NewReader(body))
 	if err != nil {
 		apiErr := errorCodes.ToAPIErr(ErrMalformedXML)
 		apiErr.Description = err.Error()
@@ -3242,7 +3253,12 @@ func (api objectAPIHandlers) PutObjectRetentionHandler(w http.ResponseWriter, r 
 		return
 	}
 
-	objRetention, err := objectlock.ParseObjectRetention(r.Body)
+	body, err := readRequestBody(r, maxRequestDocumentSize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+	objRetention, err := objectlock.ParseObjectRetention(bytes.NewReader(body))
 	if err != nil {
 		apiErr := errorCodes.ToAPIErr(ErrMalformedXML)
 		apiErr.Description = err.Error()
@@ -3505,8 +3521,25 @@ func (api objectAPIHandlers) PutObjectTaggingHandler(w http.ResponseWriter, r *h
 		return
 	}
 
+	// The caller is authenticated before the body is read: authentication
+	// puts the payload hash and Content-MD5 checks over the body, and
+	// readRequestBody reads it to its end so that they compare. The
+	// permission needs the new tags and is checked after them (fork note 205).
+	reqInfo := logger.GetReqInfo(ctx)
+	reqInfo.BucketName = bucket
+	reqInfo.ObjectName = object
+	if s3Error := authenticateRequest(ctx, r, policy.PutObjectTaggingAction); s3Error != ErrNone {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+		return
+	}
+
 	// Tags XML will not be bigger than 1MiB in size, fail if its bigger.
-	tags, err := tags.ParseObjectXML(io.LimitReader(r.Body, 1<<20))
+	body, err := readRequestBody(r, 1<<20)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+	tags, err := tags.ParseObjectXML(bytes.NewReader(body))
 	if err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
@@ -3525,7 +3558,7 @@ func (api objectAPIHandlers) PutObjectTaggingHandler(w http.ResponseWriter, r *h
 	loadStoredObjectTags(ctx, r, objAPI, bucket, object, opts)
 
 	// Allow putObjectTagging if policy action is set
-	if s3Error := checkRequestAuthType(ctx, r, policy.PutObjectTaggingAction, bucket, object); s3Error != ErrNone {
+	if s3Error := authorizeRequest(ctx, r, policy.PutObjectTaggingAction); s3Error != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
 	}
@@ -3762,6 +3795,13 @@ func (api objectAPIHandlers) PostRestoreObjectHandler(w http.ResponseWriter, r *
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrEmptyRequestBody), r.URL)
 		return
 	}
+	// The body is read to its end, and so checked against its signature,
+	// before the object is looked up (fork note 205).
+	body, err := readRequestBody(r, maxRestoreObjectRequestSize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
 	opts, err := postRestoreOpts(ctx, r, bucket, object)
 	if err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
@@ -3779,7 +3819,7 @@ func (api objectAPIHandlers) PostRestoreObjectHandler(w http.ResponseWriter, r *
 		return
 	}
 
-	rreq, err := parseRestoreRequest(io.LimitReader(r.Body, r.ContentLength))
+	rreq, err := parseRestoreRequest(bytes.NewReader(body))
 	if err != nil {
 		apiErr := errorCodes.ToAPIErr(ErrMalformedXML)
 		apiErr.Description = err.Error()

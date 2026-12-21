@@ -18,8 +18,8 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/xml"
-	"io"
 	"net/http"
 	"reflect"
 
@@ -135,7 +135,12 @@ func (api objectAPIHandlers) PutBucketNotificationHandler(w http.ResponseWriter,
 		return
 	}
 
-	config, err := event.ParseConfig(io.LimitReader(r.Body, r.ContentLength), globalSite.Region(), globalEventNotifier.targetList)
+	body, err := readRequestBody(r, maxRequestDocumentSize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+	config, err := event.ParseConfig(bytes.NewReader(body), globalSite.Region(), globalEventNotifier.targetList)
 	if err != nil {
 		apiErr := errorCodes.ToAPIErr(ErrMalformedXML)
 		if event.IsEventError(err) {

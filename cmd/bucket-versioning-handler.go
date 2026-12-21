@@ -18,9 +18,9 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/xml"
-	"io"
 	"net/http"
 
 	humanize "github.com/dustin/go-humanize"
@@ -59,7 +59,12 @@ func (api objectAPIHandlers) PutBucketVersioningHandler(w http.ResponseWriter, r
 		return
 	}
 
-	v, err := versioning.ParseConfig(io.LimitReader(r.Body, maxBucketVersioningConfigSize))
+	body, err := readRequestBody(r, maxBucketVersioningConfigSize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+	v, err := versioning.ParseConfig(bytes.NewReader(body))
 	if err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return

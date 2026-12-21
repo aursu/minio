@@ -1215,7 +1215,15 @@ func (a adminAPIHandlers) HealHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hip, errCode := extractHealInitParams(mux.Vars(r), r.Form, r.Body)
+	// Read to its end so that the payload hash is checked before the heal
+	// options are decoded (fork note 205).
+	body, err := readRequestBody(r, maxRequestDocumentSize)
+	if err != nil {
+		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
+		return
+	}
+
+	hip, errCode := extractHealInitParams(mux.Vars(r), r.Form, bytes.NewReader(body))
 	if errCode != ErrNone {
 		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(errCode), r.URL)
 		return

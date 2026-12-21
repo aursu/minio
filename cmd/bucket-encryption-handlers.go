@@ -18,11 +18,11 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/minio/kms-go/kes"
@@ -66,7 +66,12 @@ func (api objectAPIHandlers) PutBucketEncryptionHandler(w http.ResponseWriter, r
 	}
 
 	// Parse bucket encryption xml
-	encConfig, err := validateBucketSSEConfig(io.LimitReader(r.Body, maxBucketSSEConfigSize))
+	body, err := readRequestBody(r, maxBucketSSEConfigSize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+	encConfig, err := validateBucketSSEConfig(bytes.NewReader(body))
 	if err != nil {
 		apiErr := APIError{
 			Code:           "MalformedXML",
