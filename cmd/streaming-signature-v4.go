@@ -185,6 +185,19 @@ const maxLineLength = 4 * humanize.KiByte // assumed <= bufio.defaultBufSize 4Ki
 // lineTooLong is generated as chunk header is bigger than 4KiB.
 var errLineTooLong = errors.New("header line too long")
 
+// trailerReadError is the error of a failed read in a trailer: a read
+// error ends the trailer. Before fork note 204 only io.EOF did; any other
+// error was dropped and the read loop went on writing the zero byte it
+// got, so a connection that kept failing (reset, read deadline) spun the
+// request at 100% CPU with an unbounded buffer. A trailer line is also
+// bounded by maxLineLength, as a chunk header line is.
+func trailerReadError(err error) error {
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return err
+}
+
 // malformed encoding is generated when chunk header is wrongly formed.
 var errMalformedEncoding = errors.New("malformed chunked encoding")
 
@@ -456,20 +469,19 @@ func (cr *s3ChunkedReader) readTrailers() error {
 	for {
 		v, err := cr.reader.ReadByte()
 		if err != nil {
-			if err == io.EOF {
-				return io.ErrUnexpectedEOF
-			}
+			return trailerReadError(err)
 		}
 		if v != '\r' {
+			if valueBuffer.Len() >= maxLineLength {
+				return errLineTooLong
+			}
 			valueBuffer.WriteByte(v)
 			continue
 		}
 		// End of buffer, do not add to value.
 		v, err = cr.reader.ReadByte()
 		if err != nil {
-			if err == io.EOF {
-				return io.ErrUnexpectedEOF
-			}
+			return trailerReadError(err)
 		}
 		if v != '\n' {
 			return errMalformedEncoding
@@ -482,20 +494,19 @@ func (cr *s3ChunkedReader) readTrailers() error {
 	for {
 		v, err := cr.reader.ReadByte()
 		if err != nil {
-			if err == io.EOF {
-				return io.ErrUnexpectedEOF
-			}
+			return trailerReadError(err)
 		}
 		if v != '\r' {
+			if signatureBuffer.Len() >= maxLineLength {
+				return errLineTooLong
+			}
 			signatureBuffer.WriteByte(v)
 			continue
 		}
 		var tmp [3]byte
 		_, err = io.ReadFull(cr.reader, tmp[:])
 		if err != nil {
-			if err == io.EOF {
-				return io.ErrUnexpectedEOF
-			}
+			return trailerReadError(err)
 		}
 		if string(tmp[:]) != "\n\r\n" {
 			if cr.debug {

@@ -201,11 +201,12 @@ func (cr *s3UnsignedChunkedReader) readTrailers() error {
 	for {
 		v, err := cr.reader.ReadByte()
 		if err != nil {
-			if err == io.EOF {
-				return io.ErrUnexpectedEOF
-			}
+			return trailerReadError(err)
 		}
 		if v != '\r' {
+			if valueBuffer.Len() >= maxLineLength {
+				return errLineTooLong
+			}
 			valueBuffer.WriteByte(v)
 			continue
 		}
@@ -213,9 +214,7 @@ func (cr *s3UnsignedChunkedReader) readTrailers() error {
 		var tmp [3]byte
 		_, err = io.ReadFull(cr.reader, tmp[:])
 		if err != nil {
-			if err == io.EOF {
-				return io.ErrUnexpectedEOF
-			}
+			return trailerReadError(err)
 		}
 		if !bytes.Equal(tmp[:], []byte{'\n', '\r', '\n'}) {
 			if cr.debug {
