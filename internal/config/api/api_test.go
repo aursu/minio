@@ -45,7 +45,7 @@ func clearAPIEnv(t *testing.T) {
 	for _, env := range []string{
 		EnvAPICorsAllowOrigin, EnvAPIRequestsMax, EnvAPIRemoteTransportDeadline,
 		EnvAPISyncEvents, EnvAPIObjectMaxVersions, EnvAPIObjectMaxVersionsLegacy,
-		EnvAPITrustedProxies, EnvAPITrustedProxyHeader,
+		EnvAPITrustedProxies, EnvAPITrustedProxyHeader, EnvAPISignatureV2,
 	} {
 		t.Setenv(env, "")
 	}
@@ -218,5 +218,46 @@ func TestLookupConfigEarlierErrorTrustsNoProxy(t *testing.T) {
 	}
 	if got := clientOf(t, cfg, "10.0.0.1"); got != "10.0.0.1" {
 		t.Errorf("got %s", got)
+	}
+}
+
+// TestLookupConfigSignatureV2: signature_v2 is on by default, set by the
+// config key or MINIO_API_SIGNATURE_V2, the variable first; an invalid
+// value is an error (fork note 203).
+func TestLookupConfigSignatureV2(t *testing.T) {
+	clearAPIEnv(t)
+	for _, c := range []struct {
+		name, kv, env string
+		want, err     bool
+	}{
+		{name: "default", want: true},
+		{name: "config off", kv: "off"},
+		{name: "config on", kv: "on", want: true},
+		{name: "variable off over config on", kv: "on", env: "off"},
+		{name: "variable on over config off", kv: "off", env: "on", want: true},
+		{name: "invalid", kv: "maybe", err: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.env != "" {
+				t.Setenv(EnvAPISignatureV2, c.env)
+			}
+			var kvs map[string]string
+			if c.kv != "" {
+				kvs = map[string]string{apiSignatureV2: c.kv}
+			}
+			cfg, err := LookupConfig(apiKVS(kvs))
+			if c.err {
+				if err == nil {
+					t.Fatal("an invalid value was accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.SignatureV2 != c.want {
+				t.Errorf("SignatureV2 = %v, want %v", cfg.SignatureV2, c.want)
+			}
+		})
 	}
 }

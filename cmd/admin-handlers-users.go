@@ -867,6 +867,15 @@ func (a adminAPIHandlers) UpdateServiceAccount(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// A restricted credential changes no key but itself, and of itself only
+	// the secret, name and description: a new policy, status or expiry
+	// would lift its restriction (fork note 200).
+	if restrictedCredential(cred) && (accessKey != cred.AccessKey ||
+		len(updateReq.NewPolicy) > 0 || updateReq.NewStatus != "" || updateReq.NewExpiration != nil) {
+		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
+		return
+	}
+
 	sp, removeSP, err := sessionPolicyUpdate(updateReq.NewPolicy)
 	if err != nil {
 		writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
@@ -2942,6 +2951,12 @@ func commonAddServiceAccount(r *http.Request, ldap bool) (context.Context, auth.
 		return ctx, auth.Credentials{}, newServiceAccountOpts{}, madmin.AddServiceAccountReq{}, "", errorCodes.ToAPIErr(s3Err)
 	}
 
+	// A restricted credential creates no access key: one without its
+	// restriction would have the parent's rights (fork note 200).
+	if restrictedCredential(cred) {
+		return ctx, auth.Credentials{}, newServiceAccountOpts{}, madmin.AddServiceAccountReq{}, "", errorCodes.ToAPIErr(ErrAccessDenied)
+	}
+
 	password := cred.SecretKey
 	reqBytes, err := madmin.DecryptData(password, io.LimitReader(r.Body, r.ContentLength))
 	if err != nil {
@@ -3085,6 +3100,27 @@ func mayManageKeysOf(r *http.Request, cred auth.Credentials, owner bool, parent 
 		IsOwner:         owner,
 		Claims:          cred.Claims,
 	})
+}
+
+// restrictedCredential tells whether cred acts under a policy of its own
+// on top of its parent's: an access key with an embedded policy, or an STS
+// session with a session policy. Such a credential may not create access
+// keys, nor change any but itself beyond its secret, name and description,
+// or it would get its parent's rights (fork note 200). An access key that
+// inherits its parent's policy, and an STS session without a session
+// policy, act as the parent and are not restricted.
+func restrictedCredential(cred auth.Credentials) bool {
+	if cred.ParentUser == "" || cred.Claims == nil {
+		return false
+	}
+	if _, ok := cred.Claims[policy.SessionPolicyName]; !ok {
+		return false
+	}
+	if cred.IsServiceAccount() {
+		pt, _ := cred.Claims[iamPolicyClaimNameSA()].(string)
+		return pt == embeddedPolicyType
+	}
+	return cred.IsTemp()
 }
 
 // sessionPolicyUpdate reads the policy of an access key update: nil and false

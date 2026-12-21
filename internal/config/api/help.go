@@ -105,6 +105,12 @@ var (
 			Type:        "boolean",
 		},
 		config.HelpKV{
+			Key:         apiSignatureV2,
+			Description: "set to 'off' to refuse requests signed with AWS Signature Version 2 (Authorization header, presigned URLs, POST forms); 'off' will become the default in a later release" + defaultHelpPostfix(apiSignatureV2),
+			Optional:    true,
+			Type:        "boolean",
+		},
+		config.HelpKV{
 			Key:         apiSyncEvents,
 			Description: "set to enable synchronous bucket notifications" + defaultHelpPostfix(apiSyncEvents),
 			Optional:    true,

@@ -22,10 +22,12 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minio/madmin-go/v3"
@@ -291,14 +293,68 @@ func processLDAPAuthentication(key ssh.PublicKey, pass []byte, user, clientAddr 
 		}
 	}
 
+	// The credentials are issued after the SSH handshake, by
+	// sftpLDAPIdentity.credentials: for a public key this callback also
+	// runs on the client's key query, before any signature, and anyone who
+	// knows the user's public key could make the server write STS
+	// credentials (fork note 199).
+	id := &sftpLDAPIdentity{claims: claims, user: user, parent: lookupResult.NormDN, groups: targetGroups}
+	return &ssh.Permissions{
+		CriticalOptions: map[string]string{},
+		Extensions:      make(map[string]string),
+		ExtraData:       map[any]any{sftpLDAPIdentityKey{}: id},
+	}, nil
+}
+
+// sftpLDAPIdentityKey is the Permissions.ExtraData key of an LDAP user's
+// pending SFTP credentials (fork note 199).
+type sftpLDAPIdentityKey struct{}
+
+// sftpLDAPIdentity is an LDAP user the SSH authentication accepted. Its STS
+// credentials are issued once per connection, after the handshake.
+type sftpLDAPIdentity struct {
+	claims map[string]any
+	user   string
+	parent string
+	groups []string
+
+	once  sync.Once
+	creds map[string]string
+	err   error
+}
+
+// sftpSessionPermissions returns the permissions an SFTP session works
+// with: those of the connection, with the credentials of an LDAP user
+// issued now, after the handshake, if they are pending (fork note 199).
+func sftpSessionPermissions(perms *ssh.Permissions) (*ssh.Permissions, error) {
+	id, ok := perms.ExtraData[sftpLDAPIdentityKey{}].(*sftpLDAPIdentity)
+	if !ok {
+		return perms, nil
+	}
+	creds, err := id.credentials()
+	if err != nil {
+		return nil, err
+	}
+	return &ssh.Permissions{CriticalOptions: creds, Extensions: perms.Extensions}, nil
+}
+
+// credentials issues and stores the STS credentials of the identity, once.
+func (id *sftpLDAPIdentity) credentials() (map[string]string, error) {
+	id.once.Do(func() { id.creds, id.err = id.issue() })
+	return id.creds, id.err
+}
+
+func (id *sftpLDAPIdentity) issue() (map[string]string, error) {
 	expiryDur, err := globalIAMSys.LDAPConfig.GetExpiryDuration("")
 	if err != nil {
 		return nil, err
 	}
 
+	claims := make(map[string]any, len(id.claims)+3)
+	maps.Copy(claims, id.claims)
 	claims[expClaim] = UTCNow().Add(expiryDur).Unix()
-	claims[ldapUserN] = user
-	claims[ldapUser] = lookupResult.NormDN
+	claims[ldapUserN] = id.user
+	claims[ldapUser] = id.parent
 
 	cred, err := auth.GetNewCredentialsWithMetadata(claims, globalActiveCred.SecretKey)
 	if err != nil {
@@ -307,11 +363,11 @@ func processLDAPAuthentication(key ssh.PublicKey, pass []byte, user, clientAddr 
 
 	// Set the parent of the temporary access key, this is useful
 	// in obtaining service accounts by this cred.
-	cred.ParentUser = lookupResult.NormDN
+	cred.ParentUser = id.parent
 
 	// Set this value to LDAP groups, LDAP user can be part
 	// of large number of groups
-	cred.Groups = targetGroups
+	cred.Groups = id.groups
 
 	// Set the newly generated credentials, policyName is empty on purpose
 	// LDAP policies are applied automatically using their ldapUser, ldapGroups
@@ -332,13 +388,10 @@ func processLDAPAuthentication(key ssh.PublicKey, pass []byte, user, clientAddr 
 		UpdatedAt: updatedAt,
 	}))
 
-	return &ssh.Permissions{
-		CriticalOptions: map[string]string{
-			"AccessKey":    cred.AccessKey,
-			"SecretKey":    cred.SecretKey,
-			"SessionToken": cred.SessionToken,
-		},
-		Extensions: make(map[string]string),
+	return map[string]string{
+		"AccessKey":    cred.AccessKey,
+		"SecretKey":    cred.SecretKey,
+		"SessionToken": cred.SessionToken,
 	}, nil
 }
 
@@ -423,7 +476,13 @@ func startSFTPServer(args []string) {
 		if host, _, err := net.SplitHostPort(sconn.RemoteAddr().String()); err == nil {
 			remoteIP = host
 		}
-		server := sftp.NewRequestServer(channel, NewSFTPDriver(sconn.Permissions, remoteIP), sftp.WithRSAllocator())
+		perms, err := sftpSessionPermissions(sconn.Permissions)
+		if err != nil {
+			sftpLogOnceIf(context.Background(), fmt.Errorf("SFTP credentials for %s: %w", sconn.User(), err), "sftp-ldap-credentials")
+			channel.Close()
+			return
+		}
+		server := sftp.NewRequestServer(channel, NewSFTPDriver(perms, remoteIP), sftp.WithRSAllocator())
 		defer server.Close()
 		server.Serve()
 	}

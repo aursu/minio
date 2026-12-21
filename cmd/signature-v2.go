@@ -96,6 +96,9 @@ const (
 // AWS S3 Signature V2 calculation rule is give here:
 // http://docs.aws.amazon.com/AmazonS3/latest/dev/RESTAuthentication.html#RESTAuthenticationStringToSign
 func doesPolicySignatureV2Match(formValues http.Header) (auth.Credentials, APIErrorCode) {
+	if !globalAPIConfig.permitSignatureV2() {
+		return auth.Credentials{}, ErrSignatureVersionNotSupported
+	}
 	accessKey := formValues.Get(xhttp.AmzAccessKeyID)
 
 	r := &http.Request{Header: formValues}
@@ -130,6 +133,9 @@ func unescapeQueries(encodedQuery string) (unescapedQueries []string, err error)
 //
 // returns ErrNone if matches. S3 errors otherwise.
 func doesPresignV2SignatureMatch(r *http.Request) APIErrorCode {
+	if !globalAPIConfig.permitSignatureV2() {
+		return ErrSignatureVersionNotSupported
+	}
 	// r.RequestURI will have raw encoded URI as sent by the client.
 	tokens := strings.SplitN(r.RequestURI, "?", 2)
 	encodedResource := tokens[0]
@@ -250,6 +256,10 @@ func checkQueriesV2(encodedQuery string, unescapedQueries []string) (url.Values,
 }
 
 func getReqAccessKeyV2(r *http.Request) (auth.Credentials, bool, APIErrorCode) {
+	// Signature V2 can be switched off (api signature_v2, fork note 203).
+	if !globalAPIConfig.permitSignatureV2() {
+		return auth.Credentials{}, false, ErrSignatureVersionNotSupported
+	}
 	if accessKey := r.Form.Get(xhttp.AmzAccessKeyID); accessKey != "" {
 		return checkKeyValid(r, accessKey)
 	}

@@ -56,6 +56,7 @@ type apiConfig struct {
 	enableODirect               bool
 	gzipObjects                 bool
 	rootAccess                  bool
+	signatureV2                 bool
 	syncEvents                  bool
 	objectMaxVersions           int64
 }
@@ -186,6 +187,7 @@ func (t *apiConfig) init(cfg api.Config, setDriveCounts []int, legacy bool) {
 	t.enableODirect = cfg.EnableODirect
 	t.gzipObjects = cfg.GzipObjects
 	t.rootAccess = cfg.RootAccess
+	t.signatureV2 = cfg.SignatureV2
 	t.syncEvents = cfg.SyncEvents
 	t.objectMaxVersions = cfg.ObjectMaxVersions
 	handlers.SetTrustedProxies(cfg.TrustedProxies)
@@ -220,6 +222,15 @@ func (t *apiConfig) permitRootAccess() bool {
 	defer t.mu.RUnlock()
 
 	return t.rootAccess
+}
+
+// permitSignatureV2 tells whether requests signed with Signature V2 are
+// accepted: the api signature_v2 setting (fork note 203).
+func (t *apiConfig) permitSignatureV2() bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	return t.signatureV2
 }
 
 func (t *apiConfig) getListQuorum() string {

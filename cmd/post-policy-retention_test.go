@@ -160,24 +160,21 @@ func testPostPolicyDefaultRetention(obj ObjectLayer, instanceType, plainBucket s
 		wantLocked("fan-out without s3:PutObjectRetention", lockBucket, e.Key)
 	}
 
-	// Lock fields in the form. Not named by the policy, they are refused as
-	// any such field is; named, they are accepted and not taken: the object
-	// gets the bucket's retention and no legal hold.
+	// Lock fields in the form are refused with 400, named by the policy or
+	// not: a POST never set them, and ignoring them let the uploader believe
+	// the object locked (fork note 201).
 	lockFields := map[string]string{
 		"x-amz-object-lock-mode":              "COMPLIANCE",
 		"x-amz-object-lock-retain-until-date": UTCNow().AddDate(10, 0, 0).Format(time.RFC3339),
 		"x-amz-object-lock-legal-hold":        "ON",
 	}
-	if rec := postFields(lockBucket, "noret/unnamed", noRet, lockFields, false); rec.Code != http.StatusForbidden {
-		t.Errorf("%s: POST with lock fields the policy does not name: got %d %.300s, want 403", instanceType, rec.Code, rec.Body.String())
-	}
-	if rec := postFields(lockBucket, "noret/named", noRet, lockFields, true); rec.Code != http.StatusNoContent {
-		t.Errorf("%s: POST with lock fields the policy names: got %d %.300s, want 204", instanceType, rec.Code, rec.Body.String())
-	}
-	wantLocked("POST with lock fields", lockBucket, "noret/named/upload.txt")
-	if oi, err := obj.GetObjectInfo(t.Context(), lockBucket, "noret/named/upload.txt", ObjectOptions{}); err == nil {
-		if lh := objectlock.GetObjectLegalHoldMeta(oi.UserDefined); lh.Status != "" {
-			t.Errorf("%s: POST with lock fields: legal hold %q, want none", instanceType, lh.Status)
+	for _, named := range []bool{false, true} {
+		prefix := map[bool]string{false: "noret/unnamed", true: "noret/named"}[named]
+		if rec := postFields(lockBucket, prefix, noRet, lockFields, named); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: POST with lock fields (named by the policy: %v): got %d %.300s, want 400", instanceType, named, rec.Code, rec.Body.String())
+		}
+		if _, err := obj.GetObjectInfo(t.Context(), lockBucket, prefix+"/upload.txt", ObjectOptions{}); err == nil {
+			t.Errorf("%s: POST with lock fields (named by the policy: %v): written", instanceType, named)
 		}
 	}
 

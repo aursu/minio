@@ -223,8 +223,16 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 	switch authType {
 	case authTypeSignedV2, authTypePresignedV2:
 		signatureVersion = signV2Algorithm
-	case authTypeSigned, authTypePresigned, authTypeStreamingSigned, authTypeStreamingSignedTrailer, authTypePostPolicy:
+	case authTypeSigned, authTypePresigned, authTypeStreamingSigned, authTypeStreamingSignedTrailer:
 		signatureVersion = signV4Algorithm
+	case authTypePostPolicy:
+		// The version the form's signature was checked with, as
+		// doesPolicySignatureMatch chooses it: a V2 form is not V4 to a
+		// condition on s3:signatureversion (fork note 202).
+		signatureVersion = signV4Algorithm
+		if _, v2 := postForm[xhttp.AmzSignatureV2]; isPostForm && v2 {
+			signatureVersion = signV2Algorithm
+		}
 	case authTypeStreamingUnsignedTrailer:
 		if isRequestSignatureV4(r) {
 			signatureVersion = signV4Algorithm
