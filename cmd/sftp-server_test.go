@@ -97,6 +97,7 @@ func TestSFTPAuthentication(t *testing.T) {
 				suite.SFTPValidLDAPLoginWithPassword(c)
 
 				suite.SFTPPublicKeyAuthentication(c)
+				suite.SFTPPublicKeyOfferIssuesNoCredentials(c)
 				suite.SFTPFailedPublicKeyAuthenticationInvalidKey(c)
 				suite.SFTPPublicKeyAuthNoPubKey(c)
 			},
@@ -149,6 +150,64 @@ func (s *TestSuiteIAM) SFTPPublicKeyAuthentication(c *check) {
 	_, err = sshPubKeyAuth(newSSHCon, testKey)
 	if err != nil {
 		c.Fatalf("expected no error but got(%s)", err)
+	}
+}
+
+// SFTPPublicKeyOfferIssuesNoCredentials: the public-key callback also runs
+// on the client's key query, before any signature, so it must not issue
+// STS credentials; they are issued once per connection, after the
+// handshake (fork note 199).
+func (s *TestSuiteIAM) SFTPPublicKeyOfferIssuesNoCredentials(c *check) {
+	ctx := context.Background()
+	keyBytes, err := os.ReadFile("./testdata/dillon_test_key.pub")
+	if err != nil {
+		c.Fatalf("could not read test key file: %s", err)
+	}
+	testKey, _, _, _, err := ssh.ParseAuthorizedKey(keyBytes)
+	if err != nil {
+		c.Fatalf("could not parse test key file: %s", err)
+	}
+	const dn = "uid=dillon,ou=people,ou=swengg,dc=min,dc=io"
+	count := func() int {
+		creds, err := globalIAMSys.ListSTSAccounts(ctx, dn)
+		if err != nil {
+			c.Fatalf("list STS accounts: %v", err)
+		}
+		return len(creds)
+	}
+
+	before := count()
+	var perms *ssh.Permissions
+	for range 5 {
+		if perms, err = sshPubKeyAuth(newSSHConnMock("dillon=ldap"), testKey); err != nil {
+			c.Fatalf("public key authentication: %v", err)
+		}
+	}
+	if got := count(); got != before {
+		c.Fatalf("5 key offers wrote %d STS credentials, want none", got-before)
+	}
+	if len(perms.CriticalOptions) != 0 {
+		c.Fatalf("the callback returned credentials: %v", perms.CriticalOptions)
+	}
+
+	// After the handshake: issued once, whatever the number of sessions.
+	first, err := sftpSessionPermissions(perms)
+	if err != nil {
+		c.Fatalf("session permissions: %v", err)
+	}
+	second, err := sftpSessionPermissions(perms)
+	if err != nil {
+		c.Fatalf("session permissions: %v", err)
+	}
+	if first.CriticalOptions["AccessKey"] == "" || first.CriticalOptions["AccessKey"] != second.CriticalOptions["AccessKey"] {
+		c.Fatalf("sessions of one connection got %q and %q, want one issued key", first.CriticalOptions["AccessKey"], second.CriticalOptions["AccessKey"])
+	}
+	if got := count(); got != before+1 {
+		c.Fatalf("the connection's sessions wrote %d STS credentials, want 1", got-before)
+	}
+	// The issued credentials are the user's: a request with them is LDAP's.
+	if _, ok := globalIAMSys.GetUser(ctx, first.CriticalOptions["AccessKey"]); !ok {
+		c.Fatalf("the issued key %s is not known", first.CriticalOptions["AccessKey"])
 	}
 }
 

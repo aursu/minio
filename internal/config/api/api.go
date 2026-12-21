@@ -51,6 +51,7 @@ const (
 	apiODirect                     = "odirect"
 	apiGzipObjects                 = "gzip_objects"
 	apiRootAccess                  = "root_access"
+	apiSignatureV2                 = "signature_v2"
 	apiSyncEvents                  = "sync_events"
 	apiObjectMaxVersions           = "object_max_versions"
 	apiTrustedProxies              = "trusted_proxies"
@@ -75,8 +76,9 @@ const (
 	EnvAPIODirect                     = "MINIO_API_ODIRECT"
 	EnvAPIDisableODirect              = "MINIO_API_DISABLE_ODIRECT"
 	EnvAPIGzipObjects                 = "MINIO_API_GZIP_OBJECTS"
-	EnvAPIRootAccess                  = "MINIO_API_ROOT_ACCESS" // default config.EnableOn
-	EnvAPISyncEvents                  = "MINIO_API_SYNC_EVENTS" // default "off"
+	EnvAPIRootAccess                  = "MINIO_API_ROOT_ACCESS"  // default config.EnableOn
+	EnvAPISignatureV2                 = "MINIO_API_SIGNATURE_V2" // default config.EnableOn (fork note 203)
+	EnvAPISyncEvents                  = "MINIO_API_SYNC_EVENTS"  // default "off"
 	EnvAPIObjectMaxVersions           = "MINIO_API_OBJECT_MAX_VERSIONS"
 	EnvAPIObjectMaxVersionsLegacy     = "_MINIO_OBJECT_MAX_VERSIONS"
 	EnvAPITrustedProxies              = "MINIO_API_TRUSTED_PROXIES"
@@ -160,6 +162,10 @@ var (
 			Value: config.EnableOn,
 		},
 		config.KV{
+			Key:   apiSignatureV2,
+			Value: config.EnableOn,
+		},
+		config.KV{
 			Key:   apiSyncEvents,
 			Value: config.EnableOff,
 		},
@@ -195,6 +201,7 @@ type Config struct {
 	EnableODirect               bool          `json:"enable_odirect"`
 	GzipObjects                 bool          `json:"gzip_objects"`
 	RootAccess                  bool          `json:"root_access"`
+	SignatureV2                 bool          `json:"signature_v2"`
 	SyncEvents                  bool          `json:"sync_events"`
 	ObjectMaxVersions           int64         `json:"object_max_versions"`
 
@@ -228,11 +235,16 @@ func LookupConfig(kvs config.KVS) (cfg Config, err error) {
 	enableODirect := env.Get(EnvAPIODirect, kvs.Get(apiODirect)) == config.EnableOn
 	gzipObjects := env.Get(EnvAPIGzipObjects, kvs.Get(apiGzipObjects)) == config.EnableOn
 	rootAccess := env.Get(EnvAPIRootAccess, kvs.Get(apiRootAccess)) == config.EnableOn
+	signatureV2, err := config.ParseBool(env.Get(EnvAPISignatureV2, kvs.GetWithDefault(apiSignatureV2, DefaultKVS)))
+	if err != nil {
+		return cfg, fmt.Errorf("%s: %w", apiSignatureV2, err)
+	}
 
 	cfg = Config{
 		EnableODirect: enableODirect || !disableODirect,
 		GzipObjects:   gzipObjects,
 		RootAccess:    rootAccess,
+		SignatureV2:   signatureV2,
 	}
 
 	var corsAllowOrigin []string

@@ -1182,6 +1182,17 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 		return
 	}
 
+	// A POST never set a retention or legal hold: such fields were ignored
+	// while the uploader believed the object locked. They are refused
+	// (fork note 201).
+	for _, h := range []string{xhttp.AmzObjectLockMode, xhttp.AmzObjectLockRetainUntilDate, xhttp.AmzObjectLockLegalHold} {
+		if _, ok := formValues[http.CanonicalHeaderKey(h)]; ok {
+			writeErrorResponse(ctx, w, errorCodes.ToAPIErrWithErr(ErrInvalidRequest,
+				fmt.Errorf("a POST upload does not set %s; set retention and legal hold with PutObjectRetention and PutObjectLegalHold", h)), r.URL)
+			return
+		}
+	}
+
 	// The form's tagging field is what the upload stores, so it, not an HTTP
 	// header, is what conditions on request tags see (fork note 132).
 	r.Header.Del(xhttp.AmzObjectTagging)

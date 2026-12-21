@@ -243,7 +243,7 @@ var (
 	globalBucketTargetSys    *BucketTargetSys
 	// globalAPIConfig controls S3 API requests throttling,
 	// healthCheck readiness deadlines and cors settings.
-	globalAPIConfig = apiConfig{listQuorum: "strict", rootAccess: true}
+	globalAPIConfig = apiConfig{listQuorum: "strict", rootAccess: true, signatureV2: true}
 
 	globalStorageClass storageclass.Config
 

@@ -452,9 +452,11 @@ func TestAdminAccessKeyChecks(t *testing.T) {
 		const granting = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::s1pub/*"]},{"Effect":"Allow","Action":["admin:CreateServiceAccount"]}]}`
 		g := e.svc(ctx, plain.ak, "s1c-plain-grant", granting)
 		e.row("C.g0", "service account of s1plain, session policy GetObject s1pub/* + admin:CreateServiceAccount: PUT s1pub/g0.txt (control)", true, e.put(ctx, g, akPub, "g0.txt"), "")
+		// A restricted credential creates no key (fork note 200): the key of
+		// C.g1 had the parent's readwrite, outside the creator's session policy.
 		got, err := e.adm(g).AddServiceAccount(ctx, madmin.AddServiceAccountReq{AccessKey: "s1c-plain-grant2", SecretKey: "s1c-plain-grant2-secret"})
-		if e.row("C.g1", "  it: add-service-account, no policy (the session policy grants the action)", false, err, e.svcExists(ctx, "s1c-plain-grant2")) {
-			e.row("C.g2", "  the key of C.g1: PUT s1pub/g2.txt (the parent's readwrite, outside the creator's session policy)", false, e.put(ctx, akCred{ak: got.AccessKey, sk: got.SecretKey}, akPub, "g2.txt"), "")
+		if e.row("C.g1", "  it: add-service-account, no policy (the session policy grants the action)", true, err, e.svcExists(ctx, "s1c-plain-grant2")) {
+			e.row("C.g2", "  the key of C.g1: PUT s1pub/g2.txt (the parent's readwrite, outside the creator's session policy)", true, e.put(ctx, akCred{ak: got.AccessKey, sk: got.SecretKey}, akPub, "g2.txt"), "")
 		}
 		_, err = e.adm(g).AddServiceAccount(ctx, madmin.AddServiceAccountReq{TargetUser: root.ak, AccessKey: "s1c-plain-grant3", SecretKey: "s1c-plain-grant3-secret"})
 		e.row("C.g3", "  it: add-service-account TargetUser=<root> (the parent s1plain has no admin grant)", true, err, e.svcExists(ctx, "s1c-plain-grant3"))
@@ -475,6 +477,43 @@ func TestAdminAccessKeyChecks(t *testing.T) {
 		gp := e.svc(ctx, plain.ak, "s1c-plain-grantupd", grantingUpdate)
 		err = e.adm(gp).UpdateServiceAccount(ctx, gp.ak, madmin.UpdateServiceAccountReq{NewDescription: "x"})
 		e.row("C.g8", "service account of s1plain with the same session policy: update-service-account <itself> (the parent has no admin grant)", true, err, e.svcExists(ctx, gp.ak))
+
+		// K6 (fork note 200): a restricted credential whose session policy
+		// grants the access-key actions changes no key but itself, and of
+		// itself only the secret, name and description.
+		const grantingKeys = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::s1pub/*"]},{"Effect":"Allow","Action":["admin:CreateServiceAccount","admin:UpdateServiceAccount"]}]}`
+		kr := e.svc(ctx, cadmin.ak, "s1k-cadmin-r", grantingKeys)
+		ksib := e.svc(ctx, cadmin.ak, "s1k-cadmin-sib", akRestricted)
+		err = e.adm(kr).UpdateServiceAccount(ctx, kr.ak, madmin.UpdateServiceAccountReq{NewPolicy: []byte(akAllowAll)})
+		e.row("K6.1", "restricted key of s1cadmin (session policy grants the key actions): update <itself>, allow-all policy", true, err, e.svcExists(ctx, kr.ak))
+		e.row("K6.1b", "  it: PUT s1pub/k6.txt after K6.1", true, e.put(ctx, kr, akPub, "k6.txt"), "")
+		err = e.adm(kr).UpdateServiceAccount(ctx, kr.ak, madmin.UpdateServiceAccountReq{NewStatus: "off"})
+		e.row("K6.2", "  it: update <itself>, status off", true, err, "")
+		later := time.Now().Add(48 * time.Hour)
+		err = e.adm(kr).UpdateServiceAccount(ctx, kr.ak, madmin.UpdateServiceAccountReq{NewExpiration: &later})
+		e.row("K6.3", "  it: update <itself>, new expiration", true, err, "")
+		err = e.adm(kr).UpdateServiceAccount(ctx, ksib.ak, madmin.UpdateServiceAccountReq{NewSecretKey: "s1k-taken-over-secret"})
+		e.row("K6.4", "  it: update <a sibling key>, new secret", true, err, "")
+		err = e.adm(kr).UpdateServiceAccount(ctx, ksib.ak, madmin.UpdateServiceAccountReq{NewPolicy: []byte(akAllowAll)})
+		e.row("K6.5", "  it: update <a sibling key>, allow-all policy", true, err, "")
+		_, err = e.adm(kr).AddServiceAccount(ctx, madmin.AddServiceAccountReq{AccessKey: "s1k-cadmin-new", SecretKey: "s1k-cadmin-new-secret"})
+		e.row("K6.6", "  it: add-service-account, no policy", true, err, e.svcExists(ctx, "s1k-cadmin-new"))
+		err = e.adm(kr).UpdateServiceAccount(ctx, kr.ak, madmin.UpdateServiceAccountReq{NewSecretKey: "s1k-rotated-secret", NewName: "rotated", NewDescription: "rotated by itself"})
+		e.row("K6.7", "  it: update <itself>, new secret, name and description (control: rotation)", false, err, e.svcExists(ctx, kr.ak))
+		kr.sk = "s1k-rotated-secret"
+		e.row("K6.7b", "  it, with the new secret: GET s1pub/hello.txt (still restricted)", false, e.get(ctx, kr, akPub, "hello.txt"), "")
+		e.row("K6.7c", "  it, with the new secret: PUT s1pub/k6.txt (still restricted)", true, e.put(ctx, kr, akPub, "k6.txt"), "")
+
+		ks := e.sts(cadmin, grantingKeys)
+		_, err = e.adm(ks).AddServiceAccount(ctx, madmin.AddServiceAccountReq{AccessKey: "s1k-cadmin-new2", SecretKey: "s1k-cadmin-new2-secret"})
+		e.row("K6.8", "temporary credentials of s1cadmin with the same session policy: add-service-account, no policy", true, err, e.svcExists(ctx, "s1k-cadmin-new2"))
+		err = e.adm(ks).UpdateServiceAccount(ctx, ksib.ak, madmin.UpdateServiceAccountReq{NewSecretKey: "s1k-taken-over-secret", NewPolicy: []byte(akAllowAll)})
+		e.row("K6.9", "  them: update <a key of s1cadmin>, new secret and allow-all policy", true, err, "")
+		kfree := e.sts(cadmin, "")
+		_, err = e.adm(kfree).AddServiceAccount(ctx, madmin.AddServiceAccountReq{AccessKey: "s1k-cadmin-new3", SecretKey: "s1k-cadmin-new3-secret"})
+		e.row("K6.10", "temporary credentials of s1cadmin without a session policy: add-service-account (control: acts as the user)", false, err, "")
+		err = e.adm(kfree).UpdateServiceAccount(ctx, ksib.ak, madmin.UpdateServiceAccountReq{NewDescription: "updated by the user's session"})
+		e.row("K6.11", "  them: update <a key of s1cadmin>, new description (control)", false, err, "")
 	}
 
 	// ------------------------------------------------------------------
