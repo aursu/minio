@@ -75,7 +75,7 @@ func TestTrailerReadError(t *testing.T) {
 		} {
 			src := &failingConn{data: []byte(data), err: reset}
 			err := read(src)
-			if !errors.Is(err, reset) && !(name == "unsigned" && err == errMalformedEncoding) {
+			if !errors.Is(err, reset) {
 				t.Errorf("%s, data %q: got %v, want the read error", name, data, err)
 			}
 			if src.reads > 1 {
