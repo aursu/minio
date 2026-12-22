@@ -343,8 +343,35 @@ func (r BatchJobExpire) Notify(ctx context.Context, body io.Reader) error {
 	return nil
 }
 
-// Expire expires object versions which have already matched supplied filter conditions
-func (r *BatchJobExpire) Expire(ctx context.Context, api ObjectLayer, vc *versioning.Versioning, objsToDel []ObjectToDelete) []error {
+// Expire expires object versions which have already matched supplied filter conditions.
+// On a bucket with Object Lock each version goes through DeleteObject,
+// which checks the lock under the object's write lock as S3 DELETE does;
+// a locked version comes back as ObjectLocked, see
+// fork/notes/206-batch-expire-object-lock.md.
+func (r *BatchJobExpire) Expire(ctx context.Context, api ObjectLayer, vc *versioning.Versioning, lockEnabled bool, objsToDel []ObjectToDelete) []error {
+	if lockEnabled {
+		errs := make([]error, len(objsToDel))
+		for i, od := range objsToDel {
+			_, err := api.DeleteObject(ctx, r.Bucket, od.ObjectName, ObjectOptions{
+				VersionID:        od.VersionID,
+				Versioned:        vc.PrefixEnabled(od.ObjectName),
+				VersionSuspended: vc.Suspended(),
+				EvalRetentionBypassFn: func(goi ObjectInfo, _ error) error {
+					if enforceRetentionForDeletion(ctx, goi) {
+						return ObjectLocked{Bucket: r.Bucket, Object: od.ObjectName, VersionID: od.VersionID}
+					}
+					return nil
+				},
+			})
+			// Gone already (a retry, a resumed job): as DeleteObjects.
+			if isErrObjectNotFound(err) || isErrVersionNotFound(err) {
+				err = nil
+			}
+			errs[i] = err
+		}
+		return errs
+	}
+
 	opts := ObjectOptions{
 		PrefixEnabledFn:  vc.PrefixEnabled,
 		VersionSuspended: vc.Suspended(),
@@ -394,7 +421,7 @@ func (oiCache objInfoCache) Get(toDel ObjectToDelete) (*ObjectInfo, bool) {
 	return oi, ok
 }
 
-func batchObjsForDelete(ctx context.Context, r *BatchJobExpire, ri *batchJobInfo, job BatchJobRequest, api ObjectLayer, wk *workers.Workers, expireCh <-chan []expireObjInfo) {
+func batchObjsForDelete(ctx context.Context, r *BatchJobExpire, ri *batchJobInfo, job BatchJobRequest, api ObjectLayer, wk *workers.Workers, lockEnabled bool, expireCh <-chan []expireObjInfo) {
 	vc, _ := globalBucketVersioningSys.Get(r.Bucket)
 	retryAttempts := job.Expire.Retry.Attempts
 	if retryAttempts <= 0 {
@@ -484,10 +511,16 @@ func batchObjsForDelete(ctx context.Context, r *BatchJobExpire, ri *batchJobInfo
 				// deletion failed
 				copy(toDelCopy, toDel)
 				var failed int
-				errs := r.Expire(ctx, api, vc, toDel)
+				errs := r.Expire(ctx, api, vc, lockEnabled, toDel)
 				// reslice toDel in preparation for next retry attempt
 				toDel = toDel[:0]
 				for i, err := range errs {
+					if errors.As(err, &ObjectLocked{}) {
+						// Left under its lock: neither expired nor
+						// failed, not retried (fork note 206).
+						stopFn(toDelCopy[i], err)
+						continue
+					}
 					if err != nil {
 						stopFn(toDelCopy[i], err)
 						batchLogIf(ctx, fmt.Errorf("Failed to expire %s/%s versionID=%s due to %v (attempts=%d)", ri.Bucket, toDelCopy[i].ObjectName, toDelCopy[i].VersionID,
@@ -539,6 +572,12 @@ func (r *BatchJobExpire) Start(ctx context.Context, api ObjectLayer, job BatchJo
 	if err := ri.loadOrInit(ctx, api, job); err != nil {
 		return err
 	}
+	// Object Lock is set only when a bucket is created, so it is read once.
+	lockCfg, err := globalBucketObjectLockSys.Get(r.Bucket)
+	if err != nil {
+		return err
+	}
+	lockEnabled := lockCfg.LockEnabled
 
 	globalBatchJobsMetrics.save(job.ID, ri)
 	lastObject := ri.Object
@@ -586,7 +625,9 @@ func (r *BatchJobExpire) Start(ctx context.Context, api ObjectLayer, job BatchJo
 
 	// Goroutine to periodically save batch-expire job's in-memory state
 	saverQuitCh := make(chan struct{})
+	saverDoneCh := make(chan struct{})
 	go func() {
+		defer xioutil.SafeClose(saverDoneCh)
 		saveTicker := time.NewTicker(10 * time.Second)
 		defer saveTicker.Stop()
 		quit := false
@@ -615,7 +656,7 @@ func (r *BatchJobExpire) Start(ctx context.Context, api ObjectLayer, job BatchJo
 	expireDoneCh := make(chan struct{})
 	go func() {
 		defer close(expireDoneCh)
-		batchObjsForDelete(ctx, r, ri, job, api, wk, expireCh)
+		batchObjsForDelete(ctx, r, ri, job, api, wk, lockEnabled, expireCh)
 	}()
 
 	var (
@@ -625,9 +666,31 @@ func (r *BatchJobExpire) Start(ctx context.Context, api ObjectLayer, job BatchJo
 		toDel         []expireObjInfo
 		failed        bool
 		done          bool
+		// retainVersions 0 on a bucket with Object Lock: the versions of
+		// the current key, and whether one of them is locked.
+		keyVersions []expireObjInfo
+		keyLocked   bool
 	)
 	deleteMarkerCountMap := map[string]int64{}
+	// flushKey queues every version of the key, one by one, or none of
+	// them when one is locked: the key is left whole (fork note 206).
+	flushKey := func() {
+		if len(keyVersions) == 0 {
+			return
+		}
+		if keyLocked {
+			first := keyVersions[0]
+			stopFn := globalBatchJobsMetrics.trace(batchJobMetricExpire, ri.JobID, 1)
+			stopFn(first, ObjectLocked{Bucket: first.Bucket, Object: first.Name})
+		} else {
+			toDel = append(toDel, keyVersions...)
+		}
+		delete(deleteMarkerCountMap, keyVersions[0].Name)
+		keyVersions = keyVersions[:0]
+		keyLocked = false
+	}
 	pushToExpire := func() {
+		flushKey()
 		// set preObject deleteMarkerCount
 		if len(toDel) > 0 {
 			lastDelIndex := len(toDel) - 1
@@ -692,6 +755,11 @@ func (r *BatchJobExpire) Start(ctx context.Context, api ObjectLayer, job BatchJo
 				matchedFilter = match
 				versionsCount = 1
 				// Include the latest version
+				if matchedFilter.Purge.RetainVersions == 0 && lockEnabled {
+					keyVersions = append(keyVersions, expireObjInfo{ObjectInfo: result.Item})
+					keyLocked = enforceRetentionForDeletion(ctx, result.Item)
+					continue
+				}
 				if matchedFilter.Purge.RetainVersions == 0 {
 					toDel = append(toDel, expireObjInfo{
 						ObjectInfo: result.Item,
@@ -701,6 +769,10 @@ func (r *BatchJobExpire) Start(ctx context.Context, api ObjectLayer, job BatchJo
 				}
 			} else if prevObj.Name == result.Item.Name {
 				if matchedFilter.Purge.RetainVersions == 0 {
+					if lockEnabled {
+						keyVersions = append(keyVersions, expireObjInfo{ObjectInfo: result.Item})
+						keyLocked = keyLocked || enforceRetentionForDeletion(ctx, result.Item)
+					}
 					continue // including latest version in toDel suffices, skipping other versions
 				}
 				versionsCount++
@@ -744,13 +816,17 @@ func (r *BatchJobExpire) Start(ctx context.Context, api ObjectLayer, job BatchJo
 	<-expireDoneCh // waits for the expire goroutine to complete
 	wk.Wait()      // waits for all expire workers to retire
 
+	// The saver goroutine reads ri under ri.mu until it exits (fork note 206).
+	ri.mu.Lock()
 	ri.Complete = !failed && ri.ObjectsFailed == 0
 	ri.Failed = failed || ri.ObjectsFailed > 0
+	ri.mu.Unlock()
 	globalBatchJobsMetrics.save(job.ID, ri)
 
 	// Close the saverQuitCh - this also triggers saving in-memory state
 	// immediately one last time before we exit this method.
 	xioutil.SafeClose(saverQuitCh)
+	<-saverDoneCh // the last save writes ri.LastUpdate
 
 	// Notify expire jobs final status to the configured endpoint
 	buf, _ := json.Marshal(ri)
