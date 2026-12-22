@@ -386,6 +386,9 @@ func authenticateRequest(ctx context.Context, r *http.Request, action policy.Act
 		if s3Err = isReqAuthenticatedV2(r); s3Err != ErrNone {
 			return s3Err
 		}
+		if s3Err = checkContentMD5V2(ctx, r); s3Err != ErrNone {
+			return s3Err
+		}
 		cred, owner, s3Err = getReqAccessKeyV2(r)
 	case authTypeSigned, authTypePresigned:
 		region := globalSite.Region()
@@ -409,11 +412,13 @@ func authenticateRequest(ctx context.Context, r *http.Request, action policy.Act
 	// region is valid only for CreateBucketAction.
 	var region string
 	if action == policy.CreateBucketAction {
-		// To extract region from XML in request body, get copy of request body.
-		payload, err := io.ReadAll(io.LimitReader(r.Body, maxLocationConstraintSize))
+		// To extract region from XML in request body, get copy of request
+		// body, read to its end so that its signature is checked (fork
+		// note 205).
+		payload, err := readRequestBody(r, maxLocationConstraintSize)
 		if err != nil {
 			authZLogIf(ctx, err, logger.ErrorKind)
-			return ErrMalformedXML
+			return toAPIErrorCode(ctx, err)
 		}
 
 		// Populate payload to extract location constraint.

@@ -443,9 +443,22 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 		return
 	}
 
+	// Call checkRequestAuthType to populate ReqInfo.AccessKey before GetBucketInfo()
+	// Ignore errors here to preserve the S3 error behavior of GetBucketInfo()
+	// and the per-object checks below. It runs before the body is read: it
+	// puts the payload hash and Content-MD5 checks over the body, and
+	// readRequestBody reads it to its end so that they compare (fork note 205).
+	checkRequestAuthType(ctx, r, policy.DeleteObjectAction, bucket, "")
+
+	body, err := readRequestBody(r, maxBodySize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+
 	// Unmarshal list of keys to be deleted.
 	deleteObjectsReq := &DeleteObjectsRequest{}
-	if err := xmlDecoder(r.Body, deleteObjectsReq, maxBodySize); err != nil {
+	if err := xmlDecoder(bytes.NewReader(body), deleteObjectsReq, maxBodySize); err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
 	}
@@ -459,10 +472,6 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 
 	// Make sure to update context to print ObjectNames for multi objects.
 	ctx = updateReqContext(ctx, objects...)
-
-	// Call checkRequestAuthType to populate ReqInfo.AccessKey before GetBucketInfo()
-	// Ignore errors here to preserve the S3 error behavior of GetBucketInfo()
-	checkRequestAuthType(ctx, r, policy.DeleteObjectAction, bucket, "")
 
 	deleteObjectsFn := objectAPI.DeleteObjects
 
@@ -1955,7 +1964,12 @@ func (api objectAPIHandlers) PutBucketObjectLockConfigHandler(w http.ResponseWri
 		return
 	}
 
-	config, err := objectlock.ParseObjectLockConfig(r.Body)
+	body, err := readRequestBody(r, maxRequestDocumentSize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+	config, err := objectlock.ParseObjectLockConfig(bytes.NewReader(body))
 	if err != nil {
 		apiErr := errorCodes.ToAPIErr(ErrInvalidArgument)
 		apiErr.Description = err.Error()
@@ -2075,7 +2089,12 @@ func (api objectAPIHandlers) PutBucketTaggingHandler(w http.ResponseWriter, r *h
 		return
 	}
 
-	tags, err := tags.ParseBucketXML(io.LimitReader(r.Body, r.ContentLength))
+	body, err := readRequestBody(r, maxRequestDocumentSize)
+	if err != nil {
+		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+		return
+	}
+	tags, err := tags.ParseBucketXML(bytes.NewReader(body))
 	if err != nil {
 		apiErr := errorCodes.ToAPIErr(ErrMalformedXML)
 		apiErr.Description = err.Error()

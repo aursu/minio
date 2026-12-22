@@ -18,6 +18,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/xml"
 	"io"
 	"net/http"
@@ -89,7 +90,12 @@ func (api objectAPIHandlers) PutBucketACLHandler(w http.ResponseWriter, r *http.
 	aclHeader := r.Header.Get(xhttp.AmzACL)
 	if aclHeader == "" {
 		acl := &accessControlPolicy{}
-		if err = xmlDecoder(r.Body, acl, r.ContentLength); err != nil {
+		body, err := readRequestBody(r, maxRequestDocumentSize)
+		if err != nil {
+			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+			return
+		}
+		if err = xmlDecoder(bytes.NewReader(body), acl, int64(len(body))); err != nil {
 			if terr, ok := err.(*xml.SyntaxError); ok && terr.Msg == io.EOF.Error() {
 				writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrMalformedXML),
 					r.URL)
@@ -205,7 +211,12 @@ func (api objectAPIHandlers) PutObjectACLHandler(w http.ResponseWriter, r *http.
 	aclHeader := r.Header.Get(xhttp.AmzACL)
 	if aclHeader == "" {
 		acl := &accessControlPolicy{}
-		if err = xmlDecoder(r.Body, acl, r.ContentLength); err != nil {
+		body, err := readRequestBody(r, maxRequestDocumentSize)
+		if err != nil {
+			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+			return
+		}
+		if err = xmlDecoder(bytes.NewReader(body), acl, int64(len(body))); err != nil {
 			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 			return
 		}
