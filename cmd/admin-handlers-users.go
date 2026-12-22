@@ -230,7 +230,9 @@ func (a adminAPIHandlers) GetUserInfo(w http.ResponseWriter, r *http.Request) {
 func (a adminAPIHandlers) UpdateGroupMembers(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	objectAPI, _ := validateAdminReq(ctx, w, r, policy.AddUserToGroupAdminAction)
+	// Either membership action admits the request; the operation the body
+	// names decides which one it needs (fork note 209).
+	objectAPI, cred := validateAdminReq(ctx, w, r, policy.AddUserToGroupAdminAction, policy.RemoveUserFromGroupAdminAction)
 	if objectAPI == nil {
 		return
 	}
@@ -245,6 +247,23 @@ func (a adminAPIHandlers) UpdateGroupMembers(w http.ResponseWriter, r *http.Requ
 	err = json.Unmarshal(data, &updReq)
 	if err != nil {
 		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrInvalidRequest), r.URL)
+		return
+	}
+
+	// Removing with no member named deletes an empty group: a removal too.
+	action := policy.AddUserToGroupAdminAction
+	if updReq.IsRemove {
+		action = policy.RemoveUserFromGroupAdminAction
+	}
+	if !globalIAMSys.IsAllowed(policy.Args{
+		AccountName:     cred.AccessKey,
+		Groups:          cred.Groups,
+		Action:          policy.Action(action),
+		ConditionValues: getConditionValues(r, "", cred),
+		IsOwner:         logger.GetReqInfo(ctx).Owner,
+		Claims:          cred.Claims,
+	}) {
+		writeErrorResponseJSON(ctx, w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
 		return
 	}
 

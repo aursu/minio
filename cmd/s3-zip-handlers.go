@@ -117,6 +117,10 @@ func (api objectAPIHandlers) getObjectInArchiveFileHandler(ctx context.Context, 
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
 	}
+	if s3Error := checkAnonymousRespHeaders(r); s3Error != ErrNone {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+		return
+	}
 
 	// We do not allow offsetting into extracted files.
 	if opts.PartNumber != 0 {
@@ -416,6 +420,10 @@ func (api objectAPIHandlers) headObjectInArchiveFileHandler(ctx context.Context,
 		w.Header().Set(xMinIOErrCodeHeader, errCode.Code)
 		w.Header().Set(xMinIOErrDescHeader, "\""+errCode.Description+"\"")
 		writeErrorResponseHeadersOnly(w, errCode)
+		return
+	}
+	if s3Error := checkAnonymousRespHeaders(r); s3Error != ErrNone {
+		writeErrorResponseHeadersOnly(w, errorCodes.ToAPIErr(s3Error))
 		return
 	}
 

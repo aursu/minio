@@ -91,12 +91,28 @@ const (
 )
 
 // setHeadGetRespHeaders - set any requested parameters as response headers.
+// The names match exactly, as Signature V2 signs them (fork note 208).
 func setHeadGetRespHeaders(w http.ResponseWriter, reqParams url.Values) {
 	for k, v := range reqParams {
-		if header, ok := supportedHeadGetReqParams[strings.ToLower(k)]; ok {
+		if header, ok := supportedHeadGetReqParams[k]; ok {
 			w.Header()[header] = []string{strings.Join(v, ",")}
 		}
 	}
+}
+
+// checkAnonymousRespHeaders refuses response-* parameters on an anonymous
+// GET or HEAD, as S3 does: only a signer may choose the response headers
+// (fork note 208).
+func checkAnonymousRespHeaders(r *http.Request) APIErrorCode {
+	if getRequestAuthType(r) != authTypeAnonymous {
+		return ErrNone
+	}
+	for k := range r.Form {
+		if _, ok := supportedHeadGetReqParams[k]; ok {
+			return ErrAnonymousResponseHeaders
+		}
+	}
+	return ErrNone
 }
 
 // SelectObjectContentHandler - GET Object?select
@@ -362,6 +378,10 @@ func (api objectAPIHandlers) getObjectHandler(ctx context.Context, objectAPI Obj
 				}
 			}
 		}
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+		return
+	}
+	if s3Error := checkAnonymousRespHeaders(r); s3Error != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
 		return
 	}
@@ -797,6 +817,10 @@ func (api objectAPIHandlers) headObjectHandler(ctx context.Context, objectAPI Ob
 				}
 			}
 		}
+		writeErrorResponseHeadersOnly(w, errorCodes.ToAPIErr(s3Error))
+		return
+	}
+	if s3Error := checkAnonymousRespHeaders(r); s3Error != ErrNone {
 		writeErrorResponseHeadersOnly(w, errorCodes.ToAPIErr(s3Error))
 		return
 	}

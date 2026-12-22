@@ -451,6 +451,9 @@ const (
 
 	ErrIAMNotInitialized
 
+	// An anonymous GET or HEAD with response-* parameters (fork note 208).
+	ErrAnonymousResponseHeaders
+
 	apiErrCodeEnd // This is used only for the testing code
 )
 
@@ -1335,6 +1338,11 @@ var errorCodes = errorCodeMap{
 		Code:           "XMinioIAMNotInitialized",
 		Description:    "IAM sub-system not initialized yet, please try again.",
 		HTTPStatusCode: http.StatusServiceUnavailable,
+	},
+	ErrAnonymousResponseHeaders: {
+		Code:           "InvalidRequest",
+		Description:    "Request specific response headers cannot be used for anonymous GET requests.",
+		HTTPStatusCode: http.StatusBadRequest,
 	},
 	ErrBucketMetadataNotInitialized: {
 		Code:           "XMinioBucketMetadataNotInitialized",
