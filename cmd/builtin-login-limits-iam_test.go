@@ -284,15 +284,22 @@ func (s *TestSuiteIAM) SFTPRootAndPlainUserLoginLimits(c *check) {
 	lockedOut(c, user, secret)
 }
 
-// user=ldap has no fallback to the internal path: only the check on the
-// LDAP path can lock a service account out there, and the refusal must be
-// exactly errAuthentication, not the internal errSFTPServiceAccountRefused
-// (which wraps it, so errors.Is would not tell them apart).
+// user=ldap is an LDAP login only (D53, fork note 210): a service account's
+// access key and secret with the suffix are refused, and those attempts,
+// failed LDAP logins, do not count against the key, which still logs in
+// with =svc from the same address.
 func (s *TestSuiteIAM) SFTPServiceAccountLDAPSuffixLoginLimits(c *check) {
 	defer s.setBuiltinLoginLimits(c, testLoginLimits)()
 
 	accessKey, secretKey := s.newLDAPServiceAccount(c)
-	lockedOut(c, accessKey+"=ldap", secretKey)
+	for i := 1; i <= 4; i++ {
+		if err := sftpPassword(accessKey+"=ldap", attackerAddr, secretKey); err == nil {
+			c.Fatalf("%s=ldap with the key's secret, login %d: accepted", accessKey, i)
+		}
+	}
+	if err := sftpPassword(accessKey+"=svc", attackerAddr, secretKey); err != nil {
+		c.Fatalf("%s=svc with the key's secret after the =ldap logins: %v", accessKey, err)
+	}
 }
 
 // An invalid identity_builtin value is refused by mc admin config set, and
