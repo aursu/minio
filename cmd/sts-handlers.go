@@ -849,9 +849,11 @@ func (sts *stsAPIHandlers) AssumeRoleWithCertificate(w http.ResponseWriter, r *h
 	// policy mapping would be ambiguous.
 	// However, we can filter all CA certificates and only check
 	// whether they client has sent exactly one (non-CA) leaf certificate.
+	// The chain is counted, not filtered in place: r.TLS is the
+	// connection's state, shared by its requests (fork note 207).
 	const MaxIntermediateCAs = 10
 	var (
-		peerCertificates = make([]*x509.Certificate, 0, len(r.TLS.PeerCertificates))
+		numLeaves        int
 		intermediates    *x509.CertPool
 		numIntermediates int
 	)
@@ -867,23 +869,28 @@ func (sts *stsAPIHandlers) AssumeRoleWithCertificate(w http.ResponseWriter, r *h
 			}
 			intermediates.AddCert(cert)
 		} else {
-			peerCertificates = append(peerCertificates, cert)
+			numLeaves++
 		}
 	}
-	r.TLS.PeerCertificates = peerCertificates
 
 	// Now, we have to check that the client has provided exactly one leaf
 	// certificate that we can map to a policy.
-	if len(r.TLS.PeerCertificates) == 0 {
+	if numLeaves == 0 {
 		writeSTSErrorResponse(ctx, w, ErrSTSMissingParameter, errors.New("No client certificate provided"))
 		return
 	}
-	if len(r.TLS.PeerCertificates) > 1 {
+	if numLeaves > 1 {
 		writeSTSErrorResponse(ctx, w, ErrSTSInvalidParameterValue, errors.New("More than one client certificate provided"))
 		return
 	}
 
+	// The handshake proves the key of the first certificate only, so the
+	// leaf mapped to a policy must be that one (fork note 207).
 	certificate := r.TLS.PeerCertificates[0]
+	if certificate.IsCA {
+		writeSTSErrorResponse(ctx, w, ErrSTSInvalidClientCertificate, errors.New("the client certificate must be the first of the TLS chain"))
+		return
+	}
 	if !globalIAMSys.STSTLSConfig.InsecureSkipVerify { // Verify whether the client certificate has been issued by a trusted CA.
 		_, err := certificate.Verify(x509.VerifyOptions{
 			KeyUsages: []x509.ExtKeyUsage{
