@@ -144,10 +144,11 @@ func sshPasswordAuth(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) 
 func authenticateSSHConnection(c ssh.ConnMetadata, key ssh.PublicKey, pass []byte) (*ssh.Permissions, error) {
 	user, found := strings.CutSuffix(c.User(), "=ldap")
 	if found {
-		if !globalIAMSys.LDAPConfig.Enabled() {
+		if !loginLDAP().Enabled() {
 			return nil, errSFTPLDAPNotEnabled
 		}
-		perms, err := processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()))
+		// "=ldap" names an LDAP user only (D53, fork note 210).
+		perms, err := processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()), false)
 		if errors.Is(err, errSFTPServiceAccountRefused) {
 			// The same error as for every other refusal, in the server
 			// log too.
@@ -161,8 +162,8 @@ func authenticateSSHConnection(c ssh.ConnMetadata, key ssh.PublicKey, pass []byt
 		goto internalAuth
 	}
 
-	if globalIAMSys.LDAPConfig.Enabled() {
-		perms, err := processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()))
+	if loginLDAP().Enabled() {
+		perms, err := processLDAPAuthentication(key, pass, user, remoteHost(c.RemoteAddr()), true)
 		if perms != nil {
 			return perms, nil
 		}
@@ -214,7 +215,11 @@ internalAuth:
 	}, nil
 }
 
-func processLDAPAuthentication(key ssh.PublicKey, pass []byte, user, clientAddr string) (perms *ssh.Permissions, err error) {
+// processLDAPAuthentication authenticates an SFTP login of user with LDAP
+// on: by password, the service account with that access key when
+// withServiceAccount and the password is its secret, otherwise the LDAP
+// user (passwordLoginLDAP, fork note 210); by public key, the LDAP user.
+func processLDAPAuthentication(key ssh.PublicKey, pass []byte, user, clientAddr string, withServiceAccount bool) (perms *ssh.Permissions, err error) {
 	var lookupResult *xldap.DNSearchResult
 	var targetGroups []string
 
@@ -222,33 +227,30 @@ func processLDAPAuthentication(key ssh.PublicKey, pass []byte, user, clientAddr 
 		return nil, errAuthentication
 	}
 
-	if pass != nil {
-		sa, _, err := globalIAMSys.getServiceAccount(context.Background(), user)
-		if err == nil {
-			if !checkBuiltinSecret(context.Background(), "SFTP", sa.Credentials, pass, clientAddr) {
-				return nil, errSFTPServiceAccountRefused
-			}
-
+	switch {
+	case pass != nil && withServiceAccount:
+		var sa *auth.Credentials
+		sa, lookupResult, targetGroups, err = passwordLoginLDAP(context.Background(), "SFTP", user, pass, clientAddr)
+		if err != nil {
+			return nil, err
+		}
+		if sa != nil {
 			return &ssh.Permissions{
 				CriticalOptions: map[string]string{
-					"AccessKey": sa.Credentials.AccessKey,
-					"SecretKey": sa.Credentials.SecretKey,
+					"AccessKey": sa.AccessKey,
+					"SecretKey": sa.SecretKey,
 				},
 				Extensions: make(map[string]string),
 			}, nil
 		}
-
-		if !errors.Is(err, errNoSuchServiceAccount) {
-			return nil, err
-		}
-
-		lookupResult, targetGroups, err = globalIAMSys.LDAPConfig.Bind(user, string(pass), clientAddr)
+	case pass != nil:
+		lookupResult, targetGroups, err = loginLDAP().Bind(user, string(pass), clientAddr)
 		if err != nil {
 			logLDAPLoginFailure(context.Background(), err)
 			return nil, err
 		}
-	} else if key != nil {
-		lookupResult, targetGroups, err = globalIAMSys.LDAPConfig.LookupUserDN(user)
+	default: // a public key
+		lookupResult, targetGroups, err = loginLDAP().LookupUserDN(user)
 		if err != nil {
 			return nil, err
 		}
@@ -345,7 +347,7 @@ func (id *sftpLDAPIdentity) credentials() (map[string]string, error) {
 }
 
 func (id *sftpLDAPIdentity) issue() (map[string]string, error) {
-	expiryDur, err := globalIAMSys.LDAPConfig.GetExpiryDuration("")
+	expiryDur, err := loginLDAP().GetExpiryDuration("")
 	if err != nil {
 		return nil, err
 	}

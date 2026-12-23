@@ -263,144 +263,167 @@ func (driver *ftpDriver) CheckPasswd(c *ftp.Context, username, password string) 
 	stopFn := globalFtpMetrics.log(c, username)
 	defer stopFn(0, err)
 
-	return checkFTPPassword(username, password, remoteHost(c.Sess.RemoteAddr()))
+	login, err := ftpPasswordLogin(username, password, remoteHost(c.Sess.RemoteAddr()))
+	if login == nil {
+		return false, err
+	}
+	// goftp keeps the session only after a successful check; the session's
+	// operations run as this identity (fork note 210).
+	c.Sess.Data[ftpLoginKey] = *login
+	return true, nil
 }
 
-// checkFTPPassword checks the password of an FTP login of username from
-// clientAddr: an LDAP user, or with LDAP off a built-in user, or a service
-// account, the last two under the identity_builtin login limits. It is
-// apart from CheckPasswd so that tests can give it a client address; an
-// ftp.Context with one cannot be built outside the FTP server.
+// checkFTPPassword is ftpPasswordLogin's verdict.
 func checkFTPPassword(username, password, clientAddr string) (bool, error) {
-	if globalIAMSys.LDAPConfig.Enabled() {
-		sa, _, err := globalIAMSys.getServiceAccount(context.Background(), username)
-		if err != nil && !errors.Is(err, errNoSuchServiceAccount) {
-			return false, err
+	login, err := ftpPasswordLogin(username, password, clientAddr)
+	return login != nil, err
+}
+
+// ftpPasswordLogin checks the password of an FTP login of username from
+// clientAddr and returns the identity it proves: with LDAP on, a service
+// account or an LDAP user (passwordLoginLDAP), with LDAP off, a built-in
+// user or a service account, the built-in accounts under the
+// identity_builtin login limits. It is apart from CheckPasswd so that tests
+// can give it a client address; an ftp.Context with one cannot be built
+// outside the FTP server.
+func ftpPasswordLogin(username, password, clientAddr string) (*ftpLogin, error) {
+	ctx := context.Background()
+	if loginLDAP().Enabled() {
+		sa, lookup, groups, err := passwordLoginLDAP(ctx, "FTP", username, []byte(password), clientAddr)
+		if errors.Is(err, errSFTPServiceAccountRefused) {
+			return nil, nil
 		}
-		if errors.Is(err, errNoSuchServiceAccount) {
-			lookupRes, groupDistNames, err := globalIAMSys.LDAPConfig.Bind(username, password, clientAddr)
-			if err != nil {
-				logLDAPLoginFailure(context.Background(), err)
-				return false, err
-			}
-			ldapPolicies, _ := globalIAMSys.PolicyDBGet(lookupRes.NormDN, groupDistNames...)
-			return len(ldapPolicies) > 0, nil
+		if err != nil {
+			return nil, err
 		}
-		return checkBuiltinSecret(context.Background(), "FTP", sa.Credentials, []byte(password), clientAddr), nil
+		if sa != nil {
+			login := loginFromCredentials(*sa)
+			return &login, nil
+		}
+		if ldapPolicies, _ := globalIAMSys.PolicyDBGet(lookup.NormDN, groups...); len(ldapPolicies) == 0 {
+			return nil, nil
+		}
+		return &ftpLogin{ldapDN: lookup.NormDN}, nil
 	}
 
-	ui, ok := globalIAMSys.GetUser(context.Background(), username)
+	ui, ok := globalIAMSys.GetUser(ctx, username)
 	if !ok {
-		return false, nil
+		return nil, nil
 	}
 	// Temporary credentials are not allowed, as over SFTP; getMinIOClient
 	// refuses them too, so a login with them could do nothing.
 	if ui.Credentials.IsTemp() {
-		return false, nil
+		return nil, nil
 	}
-	return checkBuiltinSecret(context.Background(), "FTP", ui.Credentials, []byte(password), clientAddr), nil
+	if !checkBuiltinSecret(ctx, "FTP", ui.Credentials, []byte(password), clientAddr) {
+		return nil, nil
+	}
+	login := loginFromCredentials(ui.Credentials)
+	return &login, nil
 }
 
+// getMinIOClient returns a client with the credentials of the identity the
+// session's login proved, checked again now (fork note 210).
 func (driver *ftpDriver) getMinIOClient(ctx *ftp.Context) (*minio.Client, error) {
 	tr := http.RoundTripper(globalRemoteFTPClientTransport)
 	if host, _, err := net.SplitHostPort(ctx.Sess.RemoteAddr().String()); err == nil {
 		tr = forwardForTransport{tr: tr, fwd: host}
 	}
-	ui, ok := globalIAMSys.GetUser(context.Background(), ctx.Sess.LoginUser())
-	if !ok && !globalIAMSys.LDAPConfig.Enabled() {
-		return nil, errNoSuchUser
-	}
-	if !ok && globalIAMSys.LDAPConfig.Enabled() {
-		sa, _, err := globalIAMSys.getServiceAccount(context.Background(), ctx.Sess.LoginUser())
-		if err != nil && !errors.Is(err, errNoSuchServiceAccount) {
-			return nil, err
-		}
-
-		var mcreds *credentials.Credentials
-		if errors.Is(err, errNoSuchServiceAccount) {
-			lookupResult, targetGroups, err := globalIAMSys.LDAPConfig.LookupUserDN(ctx.Sess.LoginUser())
-			if err != nil {
-				return nil, err
-			}
-			ldapPolicies, _ := globalIAMSys.PolicyDBGet(lookupResult.NormDN, targetGroups...)
-			if len(ldapPolicies) == 0 {
-				return nil, errAuthentication
-			}
-			expiryDur, err := globalIAMSys.LDAPConfig.GetExpiryDuration("")
-			if err != nil {
-				return nil, err
-			}
-			claims := make(map[string]any)
-			claims[expClaim] = UTCNow().Add(expiryDur).Unix()
-
-			claims[ldapUser] = lookupResult.NormDN
-			claims[ldapActualUser] = lookupResult.ActualDN
-			claims[ldapUserN] = ctx.Sess.LoginUser()
-
-			// Add LDAP attributes that were looked up into the claims.
-			for attribKey, attribValue := range lookupResult.Attributes {
-				claims[ldapAttribPrefix+attribKey] = attribValue
-			}
-
-			cred, err := auth.GetNewCredentialsWithMetadata(claims, globalActiveCred.SecretKey)
-			if err != nil {
-				return nil, err
-			}
-
-			// Set the parent of the temporary access key, this is useful
-			// in obtaining service accounts by this cred.
-			cred.ParentUser = lookupResult.NormDN
-
-			// Set this value to LDAP groups, LDAP user can be part
-			// of large number of groups
-			cred.Groups = targetGroups
-
-			// Set the newly generated credentials, policyName is empty on purpose
-			// LDAP policies are applied automatically using their ldapUser, ldapGroups
-			// mapping.
-			updatedAt, err := globalIAMSys.SetTempUser(context.Background(), cred.AccessKey, cred, "")
-			if err != nil {
-				return nil, err
-			}
-
-			// Call hook for site replication.
-			replLogIf(context.Background(), globalSiteReplicationSys.IAMChangeHook(context.Background(), madmin.SRIAMItem{
-				Type: madmin.SRIAMItemSTSAcc,
-				STSCredential: &madmin.SRSTSCredential{
-					AccessKey:    cred.AccessKey,
-					SecretKey:    cred.SecretKey,
-					SessionToken: cred.SessionToken,
-					ParentUser:   cred.ParentUser,
-				},
-				UpdatedAt: updatedAt,
-			}))
-
-			mcreds = credentials.NewStaticV4(cred.AccessKey, cred.SecretKey, cred.SessionToken)
-		} else {
-			mcreds = credentials.NewStaticV4(sa.Credentials.AccessKey, sa.Credentials.SecretKey, "")
-		}
-
-		return minio.New(driver.endpoint, &minio.Options{
-			Creds:           mcreds,
-			Secure:          globalIsTLS,
-			Transport:       tr,
-			TrailingHeaders: true,
-		})
-	}
-
-	// ok == true - at this point
-
-	if ui.Credentials.IsTemp() {
-		// Temporary credentials are not allowed.
+	login, ok := ctx.Sess.Data[ftpLoginKey].(ftpLogin)
+	if !ok {
 		return nil, errAuthentication
 	}
-
+	mcreds, err := login.minioCredentials(ctx.Sess.LoginUser())
+	if err != nil {
+		return nil, err
+	}
 	return minio.New(driver.endpoint, &minio.Options{
-		Creds:           credentials.NewStaticV4(ui.Credentials.AccessKey, ui.Credentials.SecretKey, ""),
+		Creds:           mcreds,
 		Secure:          globalIsTLS,
 		Transport:       tr,
 		TrailingHeaders: true,
 	})
+}
+
+// minioCredentials returns the credentials of the login's identity, if it
+// still holds: the same access key of the same kind and parent, or the
+// LDAP user the login name finds now still the DN that logged in, with a
+// policy. An LDAP user gets temporary credentials, as before.
+func (l ftpLogin) minioCredentials(loginName string) (*credentials.Credentials, error) {
+	ctx := context.Background()
+	if l.ldapDN == "" {
+		cred, err := l.current(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return credentials.NewStaticV4(cred.AccessKey, cred.SecretKey, ""), nil
+	}
+
+	directory := loginLDAP()
+	if !directory.Enabled() {
+		return nil, errAuthentication
+	}
+	lookupResult, targetGroups, err := directory.LookupUserDN(loginName)
+	if err != nil {
+		return nil, err
+	}
+	if lookupResult == nil || lookupResult.NormDN != l.ldapDN {
+		return nil, errAuthentication
+	}
+	ldapPolicies, _ := globalIAMSys.PolicyDBGet(lookupResult.NormDN, targetGroups...)
+	if len(ldapPolicies) == 0 {
+		return nil, errAuthentication
+	}
+	expiryDur, err := directory.GetExpiryDuration("")
+	if err != nil {
+		return nil, err
+	}
+	claims := make(map[string]any)
+	claims[expClaim] = UTCNow().Add(expiryDur).Unix()
+
+	claims[ldapUser] = lookupResult.NormDN
+	claims[ldapActualUser] = lookupResult.ActualDN
+	claims[ldapUserN] = loginName
+
+	// Add LDAP attributes that were looked up into the claims.
+	for attribKey, attribValue := range lookupResult.Attributes {
+		claims[ldapAttribPrefix+attribKey] = attribValue
+	}
+
+	cred, err := auth.GetNewCredentialsWithMetadata(claims, globalActiveCred.SecretKey)
+	if err != nil {
+		return nil, err
+	}
+
+	// Set the parent of the temporary access key, this is useful
+	// in obtaining service accounts by this cred.
+	cred.ParentUser = lookupResult.NormDN
+
+	// Set this value to LDAP groups, LDAP user can be part
+	// of large number of groups
+	cred.Groups = targetGroups
+
+	// Set the newly generated credentials, policyName is empty on purpose
+	// LDAP policies are applied automatically using their ldapUser, ldapGroups
+	// mapping.
+	updatedAt, err := globalIAMSys.SetTempUser(ctx, cred.AccessKey, cred, "")
+	if err != nil {
+		return nil, err
+	}
+
+	// Call hook for site replication.
+	replLogIf(ctx, globalSiteReplicationSys.IAMChangeHook(ctx, madmin.SRIAMItem{
+		Type: madmin.SRIAMItemSTSAcc,
+		STSCredential: &madmin.SRSTSCredential{
+			AccessKey:    cred.AccessKey,
+			SecretKey:    cred.SecretKey,
+			SessionToken: cred.SessionToken,
+			ParentUser:   cred.ParentUser,
+		},
+		UpdatedAt: updatedAt,
+	}))
+
+	return credentials.NewStaticV4(cred.AccessKey, cred.SecretKey, cred.SessionToken), nil
 }
 
 // DeleteDir implements ftpDriver
