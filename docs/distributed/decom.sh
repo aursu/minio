@@ -70,6 +70,7 @@ sleep 30
 ./mc ls -r --versions mytier/tiered/ >tiered_ns_versions.txt
 
 kill $pid
+wait $pid 2>/dev/null # the next server needs the port (fork note 233)
 
 (minio server http://localhost:9000/tmp/xl/{1...10}/disk{0...1} http://localhost:9001/tmp/xl/{11...30}/disk{0...3} 2>&1 >/tmp/expanded_1.log) &
 pid_1=$!
@@ -118,6 +119,7 @@ done
 
 kill $pid_1
 kill $pid_2
+wait $pid_1 $pid_2 2>/dev/null # the next server needs the ports (fork note 233)
 
 sleep 5
 
@@ -215,3 +217,4 @@ s3-check-md5 -versions -access-key minioadmin -secret-key minioadmin -endpoint h
 s3-check-md5 -versions -access-key minioadmin -secret-key minioadmin -endpoint http://127.0.0.1:9001/ -bucket versioned
 
 kill $pid
+wait $pid 2>/dev/null # the next server needs the port (fork note 233)
