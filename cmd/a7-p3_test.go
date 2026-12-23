@@ -56,6 +56,57 @@ func TestMetricsEmptyReadBeforeObjectLayerNotCached(t *testing.T) {
 	if _, err := newDataUsageInfoCache().Get(); !errors.Is(err, errServerNotInitialized) {
 		t.Fatalf("v3 data usage before the object layer: err %v, want errServerNotInitialized (an empty value is cached)", err)
 	}
+
+	// The object layer is up, but no usage can be read yet, as on a node
+	// just started: the empty read is not cached either.
+	usage := &MetricsGroupV2{
+		cacheInterval:    time.Minute,
+		metricsGroupOpts: MetricsGroupOpts{dependGlobalObjectAPI: true},
+		retryEmpty:       true,
+	}
+	var reads int
+	usage.RegisterRead(func(context.Context) []MetricV2 {
+		if reads++; reads == 1 {
+			return nil
+		}
+		return []MetricV2{{Description: getUsageLastScanActivityMD(), Value: 1}}
+	})
+	setObjectLayer(&erasureServerPools{})
+	if got := usage.Get(); len(got) != 0 {
+		t.Fatalf("v2 usage, first read empty: %d metrics, want 0", len(got))
+	}
+	if got := usage.Get(); len(got) != 1 {
+		t.Fatalf("v2 usage after an empty read: %d metrics, want 1 (the empty read was cached)", len(got))
+	}
+	for _, name := range []string{"getClusterUsageMetrics", "getBucketUsageMetrics"} {
+		g := map[string]func(MetricsGroupOpts) *MetricsGroupV2{
+			"getClusterUsageMetrics": getClusterUsageMetrics,
+			"getBucketUsageMetrics":  getBucketUsageMetrics,
+		}[name](MetricsGroupOpts{})
+		if !g.retryEmpty {
+			t.Errorf("%s: an empty usage read would be cached", name)
+		}
+	}
+}
+
+// With the object layer up and no usage written yet, the v3 data-usage cache
+// reports errDataUsageNotReady and stores nothing (fork/notes/228-a7-p3.md).
+func TestDataUsageCacheEmptyNotCached(t *testing.T) {
+	obj, fsDir, err := prepareFS(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer obj.Shutdown(t.Context())
+	defer removeRoots([]string{fsDir})
+	globalObjLayerMutex.RLock()
+	saved := globalObjectAPI
+	globalObjLayerMutex.RUnlock()
+	defer setObjectLayer(saved)
+	setObjectLayer(obj)
+
+	if _, err := newDataUsageInfoCache().Get(); !errors.Is(err, errDataUsageNotReady) {
+		t.Fatalf("v3 data usage with none written: err %v, want errDataUsageNotReady (an empty value is cached)", err)
+	}
 }
 
 // The check after a decommission ignores a listing cache block that a

@@ -337,6 +337,8 @@ type MetricsGroupV2 struct {
 	metricsCache     *cachevalue.Cache[[]MetricV2] `msg:"-"`
 	cacheInterval    time.Duration
 	metricsGroupOpts MetricsGroupOpts
+	// retryEmpty: an empty read is not cached (the usage groups).
+	retryEmpty bool `msg:"-"`
 }
 
 // MetricsGroupOpts are a group of metrics opts to be used to initialize the metrics group.
@@ -420,7 +422,14 @@ func (g *MetricsGroupV2) RegisterRead(read func(context.Context) []MetricV2) {
 					return []MetricV2{}, nil
 				}
 			}
-			return read(GlobalContext), nil
+			metrics := read(GlobalContext)
+			// An empty usage read (the usage not readable yet, as just after
+			// a start) is not cached: the last good value stays, and the next
+			// scrape reads again (fork/notes/228-a7-p3.md).
+			if g.retryEmpty && len(metrics) == 0 {
+				return nil, errDataUsageNotReady
+			}
+			return metrics, nil
 		},
 	)
 }
@@ -3154,6 +3163,7 @@ func getClusterUsageMetrics(opts MetricsGroupOpts) *MetricsGroupV2 {
 	mg := &MetricsGroupV2{
 		cacheInterval:    1 * time.Minute,
 		metricsGroupOpts: opts,
+		retryEmpty:       true,
 	}
 	mg.RegisterRead(func(ctx context.Context) (metrics []MetricV2) {
 		objLayer := newObjectLayerFn()
@@ -3260,6 +3270,7 @@ func getBucketUsageMetrics(opts MetricsGroupOpts) *MetricsGroupV2 {
 	mg := &MetricsGroupV2{
 		cacheInterval:    1 * time.Minute,
 		metricsGroupOpts: opts,
+		retryEmpty:       true,
 	}
 	mg.RegisterRead(func(ctx context.Context) (metrics []MetricV2) {
 		objLayer := newObjectLayerFn()
