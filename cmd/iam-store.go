@@ -2312,8 +2312,11 @@ type ParentUserInfo struct {
 // derives from the token's sub and iss.
 func isOpenIDParent(parentUser string, claims *jwt.MapClaims) bool {
 	sub, okSub := claims.Lookup(subClaim)
-	iss, okIss := claims.Lookup(issClaim)
-	if !okSub || !okIss || sub == "" {
+	// Credentials made before aursu.14 have no iss; their parent is the
+	// hash with an empty issuer, which the comparison below still binds
+	// (fork note 232).
+	iss, _ := claims.Lookup(issClaim)
+	if !okSub || sub == "" {
 		return false
 	}
 	h := sha256.Sum256([]byte("openid:" + sub + ":" + iss))
@@ -2382,11 +2385,15 @@ func (store *IAMStoreSys) getParentUsers(cache *iamCache, withTemp bool) map[str
 			continue
 		}
 
+		openID := isOpenIDParent(cred.ParentUser, claims)
 		subClaimValue := cred.ParentUser
 		if v, ok := claims.Lookup(subClaim); ok {
 			subClaimValue = v
 		}
-		if v, ok := claims.Lookup(ldapActualUser); ok {
+		// An OpenID parent is its token's subject: the provider is asked
+		// about sub, never about a claim the token may carry
+		// (fork note 232).
+		if v, ok := claims.Lookup(ldapActualUser); ok && !openID {
 			subClaimValue = v
 		}
 
@@ -2395,7 +2402,6 @@ func (store *IAMStoreSys) getParentUsers(cache *iamCache, withTemp bool) map[str
 		if ok {
 			roleArn = s
 		}
-		openID := isOpenIDParent(cred.ParentUser, claims)
 		v, ok := res[cred.ParentUser]
 		if ok {
 			res[cred.ParentUser] = ParentUserInfo{

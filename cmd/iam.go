@@ -212,6 +212,25 @@ func (sys *IAMSys) initStore(objAPI ObjectLayer, etcdClient *etcd.Client) {
 	}
 }
 
+// policyConditionGroups returns the groups an internal user is a member of,
+// sorted, for the aws:groups condition key. It returns nothing for root, for
+// parents that are not internal users (OpenID, LDAP: their groups come with
+// their credentials) and before IAM is loaded. A member of a disabled group
+// gets no policy at all (policyDBGet), so group status needs no check here
+// (fork note 232).
+func (sys *IAMSys) policyConditionGroups(name string) []string {
+	if name == "" || name == globalActiveCred.AccessKey || !sys.Initialized() || sys.usersSysType != MinIOUsersSysType {
+		return nil
+	}
+	cache := sys.store.rlock()
+	defer sys.store.runlock()
+	if u, ok := cache.iamUsersMap[name]; !ok || u.Credentials.IsTemp() || u.Credentials.IsServiceAccount() {
+		return nil
+	}
+	// Sorted (ToSlice sorts): a policy variable takes the first value.
+	return cache.iamUserGroupMemberships[name].ToSlice()
+}
+
 // Initialized checks if IAM is initialized
 func (sys *IAMSys) Initialized() bool {
 	if sys == nil {

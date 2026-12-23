@@ -486,6 +486,7 @@ func (sts *stsAPIHandlers) AssumeRoleWithSSO(w http.ResponseWriter, r *http.Requ
 	for _, name := range []string{
 		roleArnClaim, parentClaim, iamPolicyClaimNameSA(), policy.SessionPolicyName,
 		sessionPolicyNameExtracted, "accessKey", tokenRevokeTypeClaim, ldapUser, ldapUserN,
+		ldapActualUser, // the purge would ask the provider about it (fork note 232)
 	} {
 		delete(claims, name)
 	}
@@ -595,10 +596,21 @@ func (sts *stsAPIHandlers) AssumeRoleWithSSO(w http.ResponseWriter, r *http.Requ
 			}
 		}
 
+		// sts:DurationSeconds is the lifetime the session gets: the
+		// requested one as the server applies it, or the token's remaining
+		// lifetime when the request names none (fork note 232).
+		duration := time.Until(cred.Expiration)
+		if requested := r.Form.Get(stsDurationSeconds); requested != "" {
+			var err error
+			if duration, err = openid.GetDefaultExpiration(requested); err != nil {
+				writeSTSErrorResponse(ctx, w, ErrSTSInvalidParameterValue, err)
+				return
+			}
+		}
 		if !globalIAMSys.doesPolicyAllow(p, policy.Args{
 			DenyOnly:        true,
 			Action:          policy.AssumeRoleWithWebIdentityAction,
-			ConditionValues: getSTSConditionValues(r, "", cred),
+			ConditionValues: map[string][]string{stsDurationSeconds: {strconv.FormatInt(int64(duration/time.Second), 10)}},
 			Claims:          cred.Claims,
 		}) {
 			writeSTSErrorResponse(ctx, w, ErrSTSAccessDenied, errors.New("this user does not have enough permission"))
