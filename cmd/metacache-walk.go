@@ -431,11 +431,15 @@ func (s *xlStorage) WalkDir(ctx context.Context, opts WalkDirOptions, wr io.Writ
 	return scanDir(opts.BaseDir)
 }
 
-// isDataDirName reports whether a directory entry ("name/") has the UUID
-// name of an object's data directory.
+// isDataDirName reports whether a directory entry ("name/") has the name of
+// an object's data directory: a UUID in the canonical form the server
+// writes, 36 characters in lower case. uuid.Parse alone also takes 32 hex
+// digits, "urn:uuid:…", "{…}" and upper case, which a key nested under an
+// object's name may be (fork note 231).
 func isDataDirName(entry string) bool {
-	_, err := uuid.Parse(strings.TrimSuffix(entry, SlashSeparator))
-	return err == nil
+	name := strings.TrimSuffix(entry, SlashSeparator)
+	u, err := uuid.Parse(name)
+	return err == nil && u.String() == name
 }
 
 // hasNestedObjects reports whether the directory of object holds any
