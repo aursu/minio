@@ -856,9 +856,18 @@ func (sys *IAMSys) RevokeTokens(ctx context.Context, accessKey, tokenRevokeType 
 	revokedKeys, err := sys.store.RevokeTokens(ctx, accessKey, tokenRevokeType)
 	// Every node keeps the sessions it has used in its cache: tell the
 	// peers of each revoked one, also of those revoked before an error
-	// (fork note 195).
-	sys.notifyForUsers(ctx, revokedKeys, true)
+	// (fork notes 195, 221).
+	sys.notifyRevokedSessions(ctx, revokedKeys)
 	return err
+}
+
+// DropRevokedSession drops an STS session another server revoked from the
+// cache (IAMStoreSys.DropRevokedSession).
+func (sys *IAMSys) DropRevokedSession(accessKey string) error {
+	if !sys.Initialized() {
+		return errServerNotInitialized
+	}
+	return sys.store.DropRevokedSession(accessKey)
 }
 
 // DeleteUser - delete user (only for long-term users not STS users).
@@ -908,22 +917,67 @@ func (sys *IAMSys) notifyForUser(ctx context.Context, accessKey string, isTemp b
 	}
 }
 
-// notifyForUsers tells the peers of several users (notifyForUser), at most
-// 16 at a time: a peer that does not answer then delays the whole by its
-// timeout, not by its timeout once per user.
-func (sys *IAMSys) notifyForUsers(ctx context.Context, accessKeys []string, isTemp bool) {
+// revokeNotifyTimeout bounds the notification of revoked sessions as a
+// whole: a peer that does not answer delays a revocation once, however many
+// sessions it revokes (fork note 221).
+var revokeNotifyTimeout = 10 * time.Second
+
+// notifyRevokedSessions tells the peers of the STS sessions this server
+// revoked (fork notes 195, 221). The peers drop them from their caches
+// without a read. A peer the notification misses drops them at its next
+// refresh.
+func (sys *IAMSys) notifyRevokedSessions(ctx context.Context, accessKeys []string) {
+	if len(accessKeys) == 0 || sys.HasWatcher() || globalNotificationSys == nil {
+		return
+	}
+	var peers []revokedSessionPeer
+	for _, client := range globalNotificationSys.peerClients {
+		if client != nil {
+			peers = append(peers, revokedSessionPeer{host: client.host.String(), drop: client.DropRevokedSession})
+		}
+	}
+	for host, err := range sendRevokedSessions(ctx, peers, accessKeys, revokeNotifyTimeout) {
+		logger.GetReqInfo(ctx).SetTags("peerAddress", host)
+		iamLogIf(ctx, err)
+	}
+}
+
+// revokedSessionPeer is a peer as sendRevokedSessions sees it.
+type revokedSessionPeer struct {
+	host string
+	drop func(ctx context.Context, accessKey string) error
+}
+
+// sendRevokedSessions sends every key to every peer: the peers in parallel,
+// the keys to each one after another, all within one timeout. The request's
+// end does not stop them: a client that hangs up would leave the rest of the
+// peers holding revoked sessions. It returns the last error of each peer
+// that failed.
+func sendRevokedSessions(ctx context.Context, peers []revokedSessionPeer, accessKeys []string, timeout time.Duration) map[string]error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	errs := make([]error, len(peers))
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, 16)
-	for _, accessKey := range accessKeys {
+	for i, peer := range peers {
 		wg.Add(1)
-		slots <- struct{}{}
 		go func() {
 			defer wg.Done()
-			defer func() { <-slots }()
-			sys.notifyForUser(ctx, accessKey, isTemp)
+			for _, accessKey := range accessKeys {
+				// After the timeout each call fails at once.
+				if err := peer.drop(ctx, accessKey); err != nil {
+					errs[i] = err
+				}
+			}
 		}()
 	}
 	wg.Wait()
+	failed := map[string]error{}
+	for i, err := range errs {
+		if err != nil {
+			failed[peers[i].host] = err
+		}
+	}
+	return failed
 }
 
 // SetTempUser - set temporary user credentials, these credentials have an

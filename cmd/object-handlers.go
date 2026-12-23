@@ -1625,17 +1625,18 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if replicaSelfCopy {
-		// The metadata the request replaces is the caller's; the internal
-		// entries describe the stored data (its sealed key, compression,
-		// size) and stay.
+		// The version keeps its metadata: its content type, its user
+		// metadata and the internal entries that describe the stored data
+		// (sealed key, compression, size). Such a copy changes only the
+		// retention, legal hold and tags, which the code below takes from
+		// the request (fork notes 197, 219).
+		srcInfo.UserDefined = make(map[string]string, len(versionMeta))
 		for k, v := range versionMeta {
 			switch k {
 			case metaTierName, metaTierStatus, metaTierObjName, metaTierVersionID:
 				continue
 			}
-			if _, ok := srcInfo.UserDefined[k]; !ok && stringsHasPrefixFold(k, ReservedMetadataPrefixLower) {
-				srcInfo.UserDefined[k] = v
-			}
+			srcInfo.UserDefined[k] = v
 		}
 	}
 
@@ -1733,6 +1734,9 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 				// that keeps the data keeps the ETag as stored, sealed
 				// when the data is encrypted (fork note 197).
 				srcInfo.ETag = oi.ETag
+				// And the version's time: a newer one would make an
+				// older version the latest (fork note 219).
+				dstOpts.MTime = oi.ModTime
 			}
 		} else if replicaSelfCopy {
 			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)

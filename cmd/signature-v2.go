@@ -380,8 +380,9 @@ func checkUnsignedPartsV2(r *http.Request, query url.Values) APIErrorCode {
 		return ErrUnsignedHeaders
 	}
 	for k, values := range query {
+		// Not the error of presigned Signature V4 (fork note 222).
 		if slices.Contains(unsignedSubresources, k) {
-			return ErrInvalidQueryParams
+			return ErrUnsignedQueryParamsV2
 		}
 		if !stringsHasPrefixFold(k, "X-Amz-") && !stringsHasPrefixFold(k, "X-Minio-") && !strings.EqualFold(k, xhttp.ContentType) {
 			continue
@@ -391,7 +392,7 @@ func checkUnsignedPartsV2(r *http.Request, query url.Values) APIErrorCode {
 		if strings.EqualFold(k, xhttp.AmzSecurityToken) || slices.Equal(values, r.Header.Values(k)) {
 			continue
 		}
-		return ErrInvalidQueryParams
+		return ErrUnsignedQueryParamsV2
 	}
 	return ErrNone
 }

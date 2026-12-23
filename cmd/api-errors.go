@@ -454,6 +454,9 @@ const (
 	// An anonymous GET or HEAD with response-* parameters (fork note 208).
 	ErrAnonymousResponseHeaders
 
+	// A query parameter Signature V2 does not sign (fork note 222).
+	ErrUnsignedQueryParamsV2
+
 	apiErrCodeEnd // This is used only for the testing code
 )
 
@@ -1342,6 +1345,11 @@ var errorCodes = errorCodeMap{
 	ErrAnonymousResponseHeaders: {
 		Code:           "InvalidRequest",
 		Description:    "Request specific response headers cannot be used for anonymous GET requests.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	ErrUnsignedQueryParamsV2: {
+		Code:           "AccessDenied",
+		Description:    "There were query parameters present in the request which Signature Version 2 does not sign; use Signature Version 4.",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	ErrBucketMetadataNotInitialized: {

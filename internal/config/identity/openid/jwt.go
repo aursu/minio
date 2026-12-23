@@ -71,6 +71,12 @@ const (
 	jwksRetryInterval = 5 * time.Second
 )
 
+// jwksFetchTimeout bounds a whole JWKS fetch, the body included: a provider
+// that sends the headers and stops the body would otherwise hold the fetch
+// lock, and every login waiting for it, until the connection breaks (fork
+// note 220). A variable for the tests.
+var jwksFetchTimeout = 30 * time.Second
+
 // parseAndReplace decodes a JWKS and makes it the provider's key set. The
 // set is replaced only if every key decodes: otherwise the last good set
 // stays. An empty "keys" array clears the set; a document without one is
@@ -191,6 +197,7 @@ func (r *Config) PopulatePublicKey(arn arn.ARN) error {
 
 	client := &http.Client{
 		Transport: r.transport,
+		Timeout:   jwksFetchTimeout,
 	}
 
 	resp, err := client.Get(pCfg.JWKS.URL.String())

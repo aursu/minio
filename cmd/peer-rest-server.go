@@ -279,6 +279,14 @@ func (s *peerRESTServer) LoadUserHandler(mss *grid.MSS) (np grid.NoPayload, nerr
 	userType := regUser
 	if temp {
 		userType = stsUser
+		// A session the sender revoked: drop it without a read
+		// (fork note 221).
+		if mss.Get(peerRESTUserRevoked) == "true" {
+			if err = globalIAMSys.DropRevokedSession(accessKey); err != nil {
+				return np, grid.NewRemoteErr(err)
+			}
+			return np, nerr
+		}
 	}
 
 	if err = globalIAMSys.LoadUser(context.Background(), objAPI, accessKey, userType); err != nil {
