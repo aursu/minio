@@ -20,11 +20,13 @@ package logger
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/minio/madmin-go/v3/logger/audit"
+	"github.com/minio/minio/internal/auth"
 	internalAudit "github.com/minio/minio/internal/logger/message/audit"
 	"github.com/minio/minio/internal/mcontext"
 
@@ -59,7 +61,20 @@ func GetAuditEntry(ctx context.Context) *audit.Entry {
 	return nil
 }
 
-// AuditLog - logs audit logs to all audit targets.
+// sessionClaims returns the claims of the session token cred was
+// authenticated with: a temporary credential's, which authentication
+// verified against the token the request sent. A service account sends no
+// token of its own; its claims are left out, as before (fork note 213).
+func sessionClaims(cred auth.Credentials) map[string]any {
+	if !cred.IsTemp() || cred.IsServiceAccount() {
+		return nil
+	}
+	return maps.Clone(cred.Claims)
+}
+
+// AuditLog - logs audit logs to all audit targets. reqClaims nil records
+// the claims of the session token the request authenticated with; a
+// handler that issues a credential (STS) passes the issued claims instead.
 func AuditLog(ctx context.Context, w http.ResponseWriter, r *http.Request, reqClaims map[string]any, filterKeys ...string) {
 	auditTgts := AuditTargets()
 	if len(auditTgts) == 0 {
@@ -75,6 +90,9 @@ func AuditLog(ctx context.Context, w http.ResponseWriter, r *http.Request, reqCl
 		reqInfo.RLock()
 		defer reqInfo.RUnlock()
 
+		if reqClaims == nil {
+			reqClaims = sessionClaims(reqInfo.Cred)
+		}
 		entry = internalAudit.ToEntry(w, r, reqClaims, xhttp.GlobalDeploymentID)
 		// indicates all requests for this API call are inbound
 		entry.Trigger = "incoming"
