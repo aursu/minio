@@ -1,27 +1,31 @@
 #!/usr/bin/env bash
-# Build KES (the MinIO key encryption service) at a pinned release, for the
+# Install KES (the MinIO key encryption service) at a pinned release, for the
 # test scripts that run MinIO against a KES server in --dev mode.
 #
-# minio/kes is archived, so the scripts no longer download
-# releases/latest from it: they build the fork aursu/minio-kes, pinned by
-# tag and commit, the way its release builds it (.goreleaser.yml: ./cmd/kes,
-# CGO_ENABLED=0, -trimpath, -ldflags "-s -w") (fork/notes/176-kes-from-fork.md).
+# minio/kes is archived, so KES comes from the fork aursu/minio-kes
+# (fork/notes/176-kes-from-fork.md): its signed release binary, checked
+# with the fork's minisign key before it is installed. The signature's
+# trusted comment must name this asset and this release, so another
+# release's binary is refused too (fork/notes/226-kes-signed-release.md).
 #
 # Usage: install-kes.sh <kes-destination>
 #
-# A test that needs another KES on purpose sets KES_RELEASE_TAG and
-# KES_COMMIT together.
+# Linux amd64 and arm64 only: the releases carry no other binary. A test
+# that needs another KES on purpose sets KES_RELEASE_TAG.
 set -euo pipefail
 
-readonly DEFAULT_RELEASE_TAG="2025-03-12T09-35-18Z"
-readonly DEFAULT_COMMIT="3516828509b215fe55dde6676f219f79f101aea8"
+readonly DEFAULT_RELEASE_TAG="2025-03-12T09-35-18Z.aursu.1"
+# The fork's release signing key (minisign key ID 2E3AFDFB5DE980EF), the one
+# cmd/update.go holds as defaultMinisignPubkey.
+readonly MINISIGN_PUBKEY="RWTvgOld+/06Lrk1N2l2Xl/dlFuXqfNFB94zvnrREww9vLNQix3OIt16"
 
-KES_GIT_URL="${KES_GIT_URL:-https://github.com/aursu/minio-kes}"
-KES_RELEASE_TAG="${KES_RELEASE_TAG:-}"
-KES_COMMIT="${KES_COMMIT:-}"
+KES_RELEASES_URL="${KES_RELEASES_URL:-https://github.com/aursu/minio-kes/releases/download}"
+KES_RELEASE_TAG="${KES_RELEASE_TAG:-$DEFAULT_RELEASE_TAG}"
 
-SOURCE_DIR=""
-cleanup() { [[ -z $SOURCE_DIR ]] || rm -rf "$SOURCE_DIR"; }
+readonly REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+WORK_DIR=""
+cleanup() { [[ -z $WORK_DIR ]] || rm -rf "$WORK_DIR"; }
 trap cleanup EXIT
 
 die() {
@@ -37,31 +41,43 @@ absolute_path() {
 	printf '%s/%s\n' "$parent" "$(basename -- "$1")"
 }
 
+asset_name() {
+	local os arch
+	os="$(uname -s)"
+	arch="$(uname -m)"
+	case "$os/$arch" in
+	Linux/x86_64) printf 'kes-linux-amd64\n' ;;
+	Linux/aarch64 | Linux/arm64) printf 'kes-linux-arm64\n' ;;
+	*) die "no signed KES release binary for $os/$arch; put a kes binary at the destination yourself" ;;
+	esac
+}
+
+download() {
+	curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$2" "$1" ||
+		die "cannot download $1"
+}
+
 main() {
 	[[ $# -eq 1 ]] || die "usage: install-kes.sh <kes-destination>"
-	local kes_destination
+	local kes_destination asset
 	kes_destination="$(absolute_path "$1")"
+	asset="$(asset_name)"
 
-	if [[ -z $KES_RELEASE_TAG && -z $KES_COMMIT ]]; then
-		KES_RELEASE_TAG="$DEFAULT_RELEASE_TAG"
-		KES_COMMIT="$DEFAULT_COMMIT"
-	elif [[ -z $KES_RELEASE_TAG || -z $KES_COMMIT ]]; then
-		die "set KES_RELEASE_TAG and KES_COMMIT together"
-	fi
+	WORK_DIR="$(mktemp -d)"
+	download "$KES_RELEASES_URL/$KES_RELEASE_TAG/$asset" "$WORK_DIR/kes.bin"
+	download "$KES_RELEASES_URL/$KES_RELEASE_TAG/$asset.minisig" "$WORK_DIR/kes.bin.minisig"
 
-	SOURCE_DIR="$(mktemp -d)"
-	git -C "$SOURCE_DIR" init --quiet
-	git -C "$SOURCE_DIR" fetch --quiet --depth 1 "$KES_GIT_URL" "$KES_COMMIT" ||
-		die "cannot fetch $KES_COMMIT from $KES_GIT_URL"
-	git -C "$SOURCE_DIR" checkout --quiet FETCH_HEAD
+	(cd "$REPO_ROOT" && go run buildscripts/minisign-verify.go "$MINISIGN_PUBKEY" \
+		"$WORK_DIR/kes.bin" "$WORK_DIR/kes.bin.minisig" "$asset $KES_RELEASE_TAG") ||
+		die "$asset of $KES_RELEASE_TAG failed the signature check; nothing installed"
 
-	# Build to a temporary name, so a failed build never leaves a file the
-	# callers' "[ -f ./kes ]" check would take for an installed binary.
-	(cd "$SOURCE_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$SOURCE_DIR/kes.bin" ./cmd/kes) ||
-		die "cannot build kes $KES_RELEASE_TAG ($KES_COMMIT)"
-	mv -f -- "$SOURCE_DIR/kes.bin" "$kes_destination"
+	# Install under the final name only once verified, so a failure never
+	# leaves a file the callers' "[ -f ./kes ]" check would take for an
+	# installed binary.
+	chmod +x "$WORK_DIR/kes.bin"
+	mv -f -- "$WORK_DIR/kes.bin" "$kes_destination"
 
-	printf 'install-kes: kes %s (%s) -> %s\n' "$KES_RELEASE_TAG" "${KES_COMMIT:0:12}" "$kes_destination"
+	printf 'install-kes: %s (%s, signature verified) -> %s\n' "$asset" "$KES_RELEASE_TAG" "$kes_destination"
 }
 
 main "$@"

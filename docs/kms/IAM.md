@@ -43,7 +43,7 @@ the KES CLI once you have successfully setup KES:
 kes key create my-minio-key OSMM+vkKUTCvQs9YL/CVMIMt43HFhkUpqJxTmGl6rYw=
 ```
 
-- For instructions on setting up KES, see the [KES Getting Started guide](https://github.com/minio/kes/wiki/Getting-Started)
+- For instructions on setting up KES, see the [KES Getting Started guide](https://aursu.github.io/minio/kes/tutorials/getting-started/)
 
 - For instructions on using KES for encrypting the MinIO backend, follow the [KMS Quick Start](.). The SSE-S3 configuration setup also supports MinIO KMS backend encryption.
 
@@ -78,7 +78,7 @@ No, MinIO does not depend on any third-party KMS provider. You have three option
 - Run MinIO with a single secret key. MinIO supports a static cryptographic key
   that can act as minimal KMS. With this method all IAM data will be stored
   encrypted. The encryption key has to be passed as environment variable.
-- Run MinIO with KES (minio/kes) in combination with any supported KMS as
+- Run MinIO with KES (aursu/minio-kes) in combination with any supported KMS as
   secure key store. For example, you can run MinIO + KES + Hashicorp Vault.
 
 > What about an exiting MinIO deployment? Can I just upgrade my cluster?

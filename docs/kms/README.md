@@ -4,24 +4,31 @@ MinIO uses a key-management-system (KMS) to support SSE-S3. If a client requests
 
 ## Quick Start
 
-MinIO supports multiple KMS implementations via our [KES](https://github.com/minio/kes#kes) project. We run a KES instance at `https://play.min.io:7373` for you to experiment and quickly get started. To run MinIO with a KMS just fetch the root identity, set the following environment variables and then start your MinIO server. If you haven't installed MinIO, yet, then follow the MinIO [install instructions](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-on-redhat-linux.rst) first.
+MinIO supports multiple KMS implementations via [KES](https://aursu.github.io/minio/kes/), maintained in the fork [aursu/minio-kes](https://github.com/aursu/minio-kes) since minio/kes was archived. To try it, run a KES server in development mode next to MinIO, set the following environment variables and then start your MinIO server. If you haven't installed MinIO, yet, then follow the MinIO [install instructions](https://github.com/aursu/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-on-redhat-linux.rst) first.
 
-### 1. Fetch the root identity
+### 1. Start a KES server in development mode
 
-As the initial step, fetch the private key and certificate of the root identity:
+Download the KES binary of the latest [release](https://github.com/aursu/minio-kes/releases) (`kes-linux-amd64` or `kes-linux-arm64`) with its signature, and check the signature with the fork's [minisign](https://jedisct1.github.io/minisign/) public key before you run it:
 
 ```sh
-curl -sSL --tlsv1.2 \
-     -O 'https://raw.githubusercontent.com/minio/kes/master/root.key' \
-     -O 'https://raw.githubusercontent.com/minio/kes/master/root.cert'
+curl -fsSLO https://github.com/aursu/minio-kes/releases/download/2025-03-12T09-35-18Z.aursu.1/kes-linux-amd64
+curl -fsSLO https://github.com/aursu/minio-kes/releases/download/2025-03-12T09-35-18Z.aursu.1/kes-linux-amd64.minisig
+minisign -Vm kes-linux-amd64 -P RWTvgOld+/06Lrk1N2l2Xl/dlFuXqfNFB94zvnrREww9vLNQix3OIt16
+install -m 0755 kes-linux-amd64 kes
+./kes server --dev
 ```
+
+The development server listens on `127.0.0.1:7373` with a self-signed certificate, keeps its keys in memory and prints an API key.
 
 ### 2. Set the MinIO-KES configuration
 
+In another shell, save the development server's certificate, so MinIO can verify it, and pass the API key it printed:
+
 ```sh
-export MINIO_KMS_KES_ENDPOINT=https://play.min.io:7373
-export MINIO_KMS_KES_KEY_FILE=root.key
-export MINIO_KMS_KES_CERT_FILE=root.cert
+openssl s_client -connect 127.0.0.1:7373 </dev/null 2>/dev/null | openssl x509 >kes.crt
+export MINIO_KMS_KES_ENDPOINT=https://127.0.0.1:7373
+export MINIO_KMS_KES_API_KEY=<the API key kes printed>
+export MINIO_KMS_KES_CAPATH=kes.crt
 export MINIO_KMS_KES_KEY_NAME=my-minio-key
 ```
 
@@ -33,9 +40,9 @@ export MINIO_ROOT_PASSWORD=minio123
 minio server ~/export
 ```
 
-> The KES instance at `https://play.min.io:7373` is meant to experiment and provides a way to get started quickly.
-> Note that anyone can access or delete master keys at `https://play.min.io:7373`. You should run your own KES
-> instance in production.
+> The development server is for trying KES only: its keys are lost when it stops, and with them every object
+> encrypted under them. For a deployment, run KES with a key store as in
+> [KES on a MinIO Deployment](https://aursu.github.io/minio/kes/tutorials/kes-for-minio/).
 
 ## Configuration Guides
 
@@ -55,22 +62,22 @@ In a given setup, there are `n` MinIO instances talking to `m` KES servers but o
 
 The main difference between various MinIO-KMS deployments is the KMS implementation. The following table helps you select the right option for your use case:
 
-| KMS                                                                                          | Purpose                                                           |
-|:---------------------------------------------------------------------------------------------|:------------------------------------------------------------------|
-| [Hashicorp Vault](https://github.com/minio/kes/wiki/Hashicorp-Vault-Keystore)                | Local KMS. MinIO and KMS on-prem (**Recommended**)                |
-| [AWS-KMS + SecretsManager](https://github.com/minio/kes/wiki/AWS-SecretsManager)             | Cloud KMS. MinIO in combination with a managed KMS installation   |
-| [Gemalto KeySecure /Thales CipherTrust](https://github.com/minio/kes/wiki/Gemalto-KeySecure) | Local KMS. MinIO and KMS On-Premises.                             |
-| [Google Cloud Platform SecretManager](https://github.com/minio/kes/wiki/GCP-SecretManager)   | Cloud KMS. MinIO in combination with a managed KMS installation   |
-| [FS](https://github.com/minio/kes/wiki/Filesystem-Keystore)                                  | Local testing or development (**Not recommended for production**) |
+| KMS                                                                                                                | Purpose                                                           |
+|:-------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------|
+| [Hashicorp Vault](https://aursu.github.io/minio/kes/integrations/hashicorp-vault-keystore/)                        | Local KMS. MinIO and KMS on-prem (**Recommended**)                |
+| [AWS-KMS + SecretsManager](https://aursu.github.io/minio/kes/integrations/aws-secrets-manager/)                    | Cloud KMS. MinIO in combination with a managed KMS installation   |
+| [Gemalto KeySecure /Thales CipherTrust](https://aursu.github.io/minio/kes/integrations/thales-ciphertrust/)        | Local KMS. MinIO and KMS On-Premises.                             |
+| [Google Cloud Platform SecretManager](https://aursu.github.io/minio/kes/integrations/google-cloud-secret-manager/) | Cloud KMS. MinIO in combination with a managed KMS installation   |
+| [FS](https://aursu.github.io/minio/kes/tutorials/filesystem-keystore/)                                             | Local testing or development (**Not recommended for production**) |
 
-The MinIO-KES configuration is always the same - regardless of the underlying KMS implementation. Checkout the MinIO-KES [configuration example](https://github.com/minio/kes/wiki/MinIO-Object-Storage).
+The MinIO-KES configuration is always the same - regardless of the underlying KMS implementation. Checkout the MinIO-KES [configuration example](https://aursu.github.io/minio/kes/tutorials/kes-for-minio/).
 
 ### Further references
 
 - [Run MinIO with TLS / HTTPS](https://github.com/aursu/docs/blob/main/source/operations/network-encryption.rst)
-- [Tweak the KES server configuration](https://github.com/minio/kes/wiki/Configuration)
-- [Run a load balancer in front of KES](https://github.com/minio/kes/wiki/TLS-Proxy)
-- [Understand the KES server concepts](https://github.com/minio/kes/wiki/Concepts)
+- [Tweak the KES server configuration](https://aursu.github.io/minio/kes/tutorials/configuration/)
+- [Run a load balancer in front of KES](https://aursu.github.io/minio/kes/concepts/tls-proxy/)
+- [Understand the KES server concepts](https://aursu.github.io/minio/kes/concepts/)
 
 ## Auto Encryption
 
