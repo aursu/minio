@@ -171,10 +171,31 @@ func fanOutMetadata(metadata map[string]string) (stored map[string]string, refus
 // entry's key to $key (fork note 184). A setting the entry does not give is
 // checked as empty, as a form without the field is. stored is the entry's
 // metadata as fanOutMetadata returns it.
+//
+// What the entry gives must also be named by a condition, as each field of a
+// form must: a policy that names none of the entry's metadata keys or its
+// tags does not let it store them (fork note 216).
 func checkPostPolicyEntry(postPolicyForm PostPolicyForm, stored map[string]string, entryTags *tags.Tags) error {
 	values := make(map[string]string, len(stored))
 	for k, v := range stored {
 		values[http.CanonicalHeaderKey(k)] = v
+	}
+	named := make(map[string]struct{}, len(postPolicyForm.Conditions.Policies))
+	for _, cond := range postPolicyForm.Conditions.Policies {
+		named[http.CanonicalHeaderKey(strings.TrimPrefix(cond.Key, "$"))] = struct{}{}
+	}
+	unnamed := make([]string, 0, len(values)+1)
+	for name := range values {
+		if _, ok := named[name]; !ok {
+			unnamed = append(unnamed, name)
+		}
+	}
+	if _, ok := named["Tagging"]; !ok && entryTags != nil && entryTags.Count() > 0 {
+		unnamed = append(unnamed, "Tagging")
+	}
+	if len(unnamed) > 0 {
+		slices.Sort(unnamed)
+		return fmt.Errorf("Each form field that you specify in a form must appear in the list of policy conditions. %q of a fan-out entry not specified in the policy.", strings.Join(unnamed, ", "))
 	}
 	for _, cond := range postPolicyForm.Conditions.Policies {
 		name := http.CanonicalHeaderKey(strings.TrimPrefix(cond.Key, "$"))

@@ -108,6 +108,11 @@ func testPostPolicyFanOutPutObject(obj ObjectLayer, instanceType, bucket string,
 	}
 	publicTags := fanOutTestTagging("class", "public")
 	tagCond := fmt.Sprintf(`["eq", "$tagging", "%s"]`, publicTags)
+	// An entry's tags need a condition on $tagging, which they must meet
+	// (fork note 216); the form sends the same tags to meet it too.
+	privateTags := fanOutTestTagging("class", "private")
+	privateCond := fmt.Sprintf(`["eq", "$tagging", "%s"]`, privateTags)
+	private := map[string]string{"class": "private"}
 
 	for _, c := range []struct {
 		name    string
@@ -119,8 +124,8 @@ func testPostPolicyFanOutPutObject(obj ObjectLayer, instanceType, bucket string,
 		want    int
 	}{
 		{name: "entries allowed", cred: app, prefix: "form1", entries: []minio.PutObjectFanOutEntry{
-			{Key: "ok/a"}, {Key: "ok/b", UserTags: map[string]string{"class": "private"}},
-		}, want: http.StatusOK},
+			{Key: "ok/a", UserTags: private}, {Key: "ok/b", UserTags: private},
+		}, form: map[string]string{"tagging": privateTags}, conds: []string{privateCond}, want: http.StatusOK},
 		{name: "an entry under a denied prefix", cred: app, prefix: "form2", entries: []minio.PutObjectFanOutEntry{
 			{Key: "ok/c"}, {Key: "secret/d"},
 		}, want: http.StatusForbidden},
