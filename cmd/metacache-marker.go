@@ -36,7 +36,12 @@ func (o *listPathOptions) parseMarker() {
 	}
 	start := strings.LastIndex(s, "[")
 	o.Marker = s[:start]
+	// The marker comes from the client: a "]" before the last "[" ended
+	// the tag before it began (fork note 224).
 	end := strings.LastIndex(s, "]")
+	if end < start {
+		end = len(s)
+	}
 	tag := strings.Trim(s[start:end], "[]")
 	tags := strings.SplitSeq(tag, ",")
 	for tag := range tags {
@@ -55,16 +60,18 @@ func (o *listPathOptions) parseMarker() {
 			o.ID = mustGetUUID()
 			o.Create = true
 		case "p": // pool
-			v, err := strconv.ParseInt(kv[1], 10, 64)
-			if err != nil {
+			// The listing indexes the pools and sets with these: a
+			// negative one panicked (fork note 224).
+			v, err := strconv.ParseInt(kv[1], 10, 32)
+			if err != nil || v < 0 {
 				o.ID = mustGetUUID()
 				o.Create = true
 				continue
 			}
 			o.pool = int(v)
 		case "s": // set
-			v, err := strconv.ParseInt(kv[1], 10, 64)
-			if err != nil {
+			v, err := strconv.ParseInt(kv[1], 10, 32)
+			if err != nil || v < 0 {
 				o.ID = mustGetUUID()
 				o.Create = true
 				continue
