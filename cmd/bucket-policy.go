@@ -71,14 +71,6 @@ func NewPolicySys() *PolicySys {
 	return &PolicySys{}
 }
 
-func getSTSConditionValues(r *http.Request, lc string, cred auth.Credentials) map[string][]string {
-	m := make(map[string][]string)
-	if d := r.Form.Get("DurationSeconds"); d != "" {
-		m["DurationSeconds"] = []string{d}
-	}
-	return m
-}
-
 // Headers the server sets on a request after its own checks; a request
 // carrying any X-Minio-Internal- header is refused before that
 // (setRequestLimitMiddleware), so their values come from the server only
@@ -443,6 +435,11 @@ func getConditionValues(r *http.Request, lc string, cred auth.Credentials) map[s
 
 	// if not claim groups are available use the one with auth.Credentials
 	if _, ok := args["groups"]; !ok {
+		// An internal user, or credentials derived from one, has its groups
+		// in IAM only (fork note 232).
+		if len(groups) == 0 {
+			groups = globalIAMSys.policyConditionGroups(username)
+		}
 		if len(groups) > 0 {
 			args["groups"] = groups
 		}
