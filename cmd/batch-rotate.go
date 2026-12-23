@@ -90,8 +90,9 @@ type BatchJobKeyRotateEncryption struct {
 	kmsContext kms.Context          `msg:"-"`
 }
 
-// Validate validates input key rotation encryption options.
-func (e BatchJobKeyRotateEncryption) Validate() error {
+// Validate validates input key rotation encryption options and keeps the
+// parsed KMS context for the rotation (a pointer receiver: fork note 230).
+func (e *BatchJobKeyRotateEncryption) Validate() error {
 	if e.Type != sses3 && e.Type != ssekms {
 		return errInvalidArgument
 	}
@@ -324,13 +325,23 @@ func (r *BatchJobKeyRotateV1) Start(ctx context.Context, api ObjectLayer, job Ba
 			return false
 		}
 
-		if !r.Flags.Filter.CreatedAfter.IsZero() && r.Flags.Filter.CreatedAfter.Before(info.ModTime) {
+		// As batch replication compares them (fork note 230).
+		if !r.Flags.Filter.CreatedAfter.IsZero() && r.Flags.Filter.CreatedAfter.After(info.ModTime) {
 			// skip all objects that are created before the specified time.
 			return false
 		}
 
-		if !r.Flags.Filter.CreatedBefore.IsZero() && r.Flags.Filter.CreatedBefore.After(info.ModTime) {
+		if !r.Flags.Filter.CreatedBefore.IsZero() && r.Flags.Filter.CreatedBefore.Before(info.ModTime) {
 			// skip all objects that are created after the specified time.
+			return false
+		}
+
+		// Only objects sealed under the named key: the key is in the
+		// object's internal metadata, and an object without one is not
+		// under it. Checked before the tags and metadata filters, which
+		// return on a match (fork note 230).
+		if r.Flags.Filter.KMSKeyID != "" &&
+			strings.TrimPrefix(kmsKeyIDFromMetadata(info.Metadata), crypto.ARNPrefix) != strings.TrimPrefix(r.Flags.Filter.KMSKeyID, crypto.ARNPrefix) {
 			return false
 		}
 
@@ -373,11 +384,6 @@ func (r *BatchJobKeyRotateV1) Start(ctx context.Context, api ObjectLayer, job Ba
 
 			// None of the provided metadata filters match skip the object.
 			return false
-		}
-		if r.Flags.Filter.KMSKeyID != "" {
-			if v, ok := info.Metadata[xhttp.AmzServerSideEncryptionKmsID]; ok && strings.TrimPrefix(v, crypto.ARNPrefix) != r.Flags.Filter.KMSKeyID {
-				return false
-			}
 		}
 		return true
 	}
