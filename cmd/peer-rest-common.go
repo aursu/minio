@@ -46,6 +46,7 @@ const (
 	peerRESTUser            = "user"
 	peerRESTGroup           = "group"
 	peerRESTUserTemp        = "user-temp"
+	peerRESTUserRevoked     = "user-revoked"
 	peerRESTPolicy          = "policy"
 	peerRESTUserOrGroup     = "user-or-group"
 	peerRESTUserType        = "user-type"

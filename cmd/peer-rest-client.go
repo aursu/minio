@@ -373,6 +373,19 @@ func (client *peerRESTClient) LoadUser(ctx context.Context, accessKey string, te
 	return err
 }
 
+// DropRevokedSession tells the peer that this server revoked an STS
+// session: the peer drops it from its cache without reading the store. A
+// peer of an earlier release does not know the flag and reloads the session,
+// which drops it too, after reading the store (fork note 221).
+func (client *peerRESTClient) DropRevokedSession(ctx context.Context, accessKey string) (err error) {
+	_, err = loadUserRPC.Call(ctx, client.gridConn(), grid.NewMSSWith(map[string]string{
+		peerRESTUser:        accessKey,
+		peerRESTUserTemp:    "true",
+		peerRESTUserRevoked: "true",
+	}))
+	return err
+}
+
 // LoadServiceAccount - reload a specific service account.
 func (client *peerRESTClient) LoadServiceAccount(ctx context.Context, accessKey string) (err error) {
 	_, err = loadSvcActRPC.Call(ctx, client.gridConn(), grid.NewMSSWith(map[string]string{

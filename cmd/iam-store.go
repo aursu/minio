@@ -1853,6 +1853,23 @@ func (store *IAMStoreSys) PolicyMappingNotificationHandler(ctx context.Context, 
 	return err
 }
 
+// DropRevokedSession removes an STS session another server of the cluster
+// revoked from the cache, as UserNotificationHandler does when the session is
+// no longer stored, without reading the store: the revoking server deleted it
+// there, and a read would wait for any drive that does not answer (fork note
+// 221). A later use of the key reads the store again (CheckKey).
+func (store *IAMStoreSys) DropRevokedSession(accessKey string) error {
+	if accessKey == "" {
+		return errInvalidArgument
+	}
+	cache := store.lock()
+	defer store.unlock()
+	delete(cache.iamSTSAccountsMap, accessKey)
+	cache.iamUserPolicyMap.Delete(accessKey)
+	cache.updatedAt = time.Now()
+	return nil
+}
+
 // UserNotificationHandler - handles updating a user/STS account/service account
 // from storage.
 func (store *IAMStoreSys) UserNotificationHandler(ctx context.Context, accessKey string, userType IAMUserType) error {
