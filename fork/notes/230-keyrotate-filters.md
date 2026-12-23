@@ -87,4 +87,10 @@ Mutations, each caught:
 - the ARN prefix not trimmed from the filter;
 - `Validate` back to a value receiver.
 
+One mutation survives, and it is equivalent in practice: letting an object
+with no key ID through `kmskey`. The job skips every object that is
+neither SSE-S3 nor SSE-KMS before the filters run. Every sealed object the
+server writes has a key ID, so only an object sealed without one, which
+no API call can make, would tell the two apart.
+
 Also lint, `-race`, full `./cmd`.
