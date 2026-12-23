@@ -231,11 +231,14 @@ func getSessionToken(r *http.Request) (token string) {
 	return r.Form.Get(xhttp.AmzSecurityToken)
 }
 
-// Fetch claims in the security token returned by the client, doesn't return
-// errors - upon errors the returned claims map will be empty.
-func mustGetClaimsFromToken(r *http.Request) map[string]any {
-	claims, _ := getClaimsFromToken(getSessionToken(r))
-	return claims
+// mustGetClaimsFromToken is the audit claims argument of the S3 and admin
+// handlers. It returns nil: logger.AuditLog then records the claims of the
+// session token authentication verified. It parsed the request's token
+// before authentication, so a request authenticated otherwise (a service
+// account ignores the token) was audited with any token the server had
+// signed (fork note 213).
+func mustGetClaimsFromToken(_ *http.Request) map[string]any {
+	return nil
 }
 
 func getClaimsFromTokenWithSecret(token, secret string) (*xjwt.MapClaims, error) {
