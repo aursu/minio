@@ -139,8 +139,8 @@ func healingMetricsPrometheus(ch chan<- prometheus.Metric) {
 	}
 
 	var dur time.Duration
-	if !bgSeq.lastHealActivity.IsZero() {
-		dur = time.Since(bgSeq.lastHealActivity)
+	if lastActivity := bgSeq.getLastHealActivity(); !lastActivity.IsZero() {
+		dur = time.Since(lastActivity)
 	}
 
 	ch <- prometheus.MustNewConstMetric(

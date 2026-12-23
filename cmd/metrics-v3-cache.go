@@ -88,7 +88,9 @@ func newDataUsageInfoCache() *cachevalue.Cache[DataUsageInfo] {
 	loadDataUsage := func(ctx context.Context) (u DataUsageInfo, err error) {
 		objLayer := newObjectLayerFn()
 		if objLayer == nil {
-			return u, err
+			// An error, so the empty read is not cached
+			// (fork/notes/228-a7-p3.md).
+			return u, errServerNotInitialized
 		}
 
 		// Collect cluster level object metrics.

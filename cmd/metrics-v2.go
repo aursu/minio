@@ -363,9 +363,11 @@ func (g *MetricsGroupV2) RegisterRead(read func(context.Context) []MetricV2) {
 		func(ctx context.Context) ([]MetricV2, error) {
 			if g.metricsGroupOpts.dependGlobalObjectAPI {
 				objLayer := newObjectLayerFn()
-				// Service not initialized yet
+				// Service not initialized yet: an error, so the empty read
+				// is not cached for the group's interval
+				// (fork/notes/228-a7-p3.md).
 				if objLayer == nil {
-					return []MetricV2{}, nil
+					return nil, errServerNotInitialized
 				}
 			}
 			if g.metricsGroupOpts.dependGlobalAuthNPlugin {
@@ -2669,14 +2671,15 @@ func getMinioHealingMetrics(opts MetricsGroupOpts) *MetricsGroupV2 {
 			return metrics
 		}
 
-		if bgSeq.lastHealActivity.IsZero() {
+		lastActivity := bgSeq.getLastHealActivity()
+		if lastActivity.IsZero() {
 			return metrics
 		}
 
 		metrics = make([]MetricV2, 0, 5)
 		metrics = append(metrics, MetricV2{
 			Description: getHealLastActivityTimeMD(),
-			Value:       float64(time.Since(bgSeq.lastHealActivity)),
+			Value:       float64(time.Since(lastActivity)),
 		})
 		metrics = append(metrics, getObjectsScanned(bgSeq)...)
 		metrics = append(metrics, getHealedItems(bgSeq)...)

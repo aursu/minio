@@ -189,6 +189,11 @@ func etcdLogOnceIf(ctx context.Context, err error, id string, errKind ...any) {
 }
 
 func metricsLogIf(ctx context.Context, err error, errKind ...any) {
+	// A scrape before the object layer is up is expected at startup
+	// (fork/notes/228-a7-p3.md).
+	if errors.Is(err, errServerNotInitialized) {
+		return
+	}
 	logger.LogIf(ctx, "metrics", err, errKind...)
 }
 
