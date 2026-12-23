@@ -229,7 +229,7 @@ func TestConsoleSSOStateKey(t *testing.T) {
 	cfg := func(pass string) consoleoauth2.ProviderConfig {
 		return consoleoauth2.ProviderConfig{HMACSalt: dep, HMACPassphrase: pass}
 	}
-	state := consoleoauth2.GetRandomStateWithHMAC(16, cfg(base).GetStateKeyFunc())
+	state := consoleoauth2.GetRandomStateWithHMAC(16, cfg(base).GetStateKeyFunc(), "nonce", time.Now())
 	raw, err := base64.StdEncoding.DecodeString(state)
 	if err != nil {
 		t.Fatal(err)

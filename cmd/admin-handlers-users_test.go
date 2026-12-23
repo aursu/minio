@@ -214,6 +214,8 @@ func TestIAMInternalIDPServerSuite(t *testing.T) {
 				suite.TestServiceAccountDurationSecondsCondition(c)
 				suite.TestAddServiceAccountPerms(c)
 				suite.TestObjectForceDelete(c)
+				suite.TestAdminActionsGrantable(c)
+				suite.TestPolicyVersionIDCanonical(c)
 				suite.TearDownSuite(c)
 			},
 		)
