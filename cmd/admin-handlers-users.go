@@ -1508,7 +1508,11 @@ func (a adminAPIHandlers) AccountInfoHandler(w http.ResponseWriter, r *http.Requ
 		policySlice := newMappedPolicy(policy).toSlice()
 		effectivePolicy = globalIAMSys.GetCombinedPolicy(policySlice...)
 
-	case hasPolicyClaim:
+	// An access key is authorized by its parent's policy, and by its policy
+	// claim only when the parent has none (IsAllowedServiceAccount): for one
+	// an OpenID session created, the parent's mapping follows the user's
+	// latest login, the claim the session it came from (fork note 223).
+	case hasPolicyClaim && !cred.IsServiceAccount():
 		effectivePolicy = globalIAMSys.GetCombinedPolicy(policySetFromClaims.ToSlice()...)
 
 	default:
@@ -1517,6 +1521,9 @@ func (a adminAPIHandlers) AccountInfoHandler(w http.ResponseWriter, r *http.Requ
 			adminLogIf(ctx, err)
 			writeErrorResponseJSON(ctx, w, toAdminAPIErr(ctx, err), r.URL)
 			return
+		}
+		if len(policies) == 0 && hasPolicyClaim {
+			policies = policySetFromClaims.ToSlice()
 		}
 		effectivePolicy = globalIAMSys.GetCombinedPolicy(policies...)
 	}
