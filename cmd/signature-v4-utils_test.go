@@ -21,6 +21,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -300,6 +301,52 @@ func TestExtractSignedHeaders(t *testing.T) {
 	_, errCode = extractSignedHeaders(signedHeaders, r)
 	if errCode != ErrUnsignedHeaders {
 		t.Fatalf("Expected the APIErrorCode to %d, but got %d", ErrUnsignedHeaders, errCode)
+	}
+}
+
+// TestExtractSignedHeadersWhitespace: a signed header value whose white
+// space signV4TrimAll would change beyond folding ASCII space runs is
+// refused; query values keep theirs (fork note 211, after pgsty
+// fa34cd55c).
+func TestExtractSignedHeadersWhitespace(t *testing.T) {
+	signed := []string{"host", "x-label"}
+	for _, tc := range []struct {
+		values []string
+		want   APIErrorCode
+	}{
+		{[]string{"north east"}, ErrNone},
+		{[]string{"north  east", "south west"}, ErrNone},
+		{[]string{""}, ErrNone},
+		{[]string{"nörth-éast"}, ErrNone},
+		{[]string{" north"}, ErrSignatureDoesNotMatch},
+		{[]string{"north "}, ErrSignatureDoesNotMatch},
+		{[]string{" "}, ErrSignatureDoesNotMatch},
+		{[]string{"north\t"}, ErrSignatureDoesNotMatch},
+		{[]string{"south\twest"}, ErrSignatureDoesNotMatch},
+		{[]string{"\u00a0north"}, ErrSignatureDoesNotMatch},
+		{[]string{"north\u00a0east"}, ErrSignatureDoesNotMatch},
+		{[]string{"north", "south\u2003"}, ErrSignatureDoesNotMatch},
+		{[]string{"north\u2003east"}, ErrSignatureDoesNotMatch},
+		{[]string{"north\u3000east"}, ErrSignatureDoesNotMatch},
+		{[]string{"north\u0085east"}, ErrSignatureDoesNotMatch},
+	} {
+		r := &http.Request{Host: "storage.example.org", Header: make(http.Header)}
+		for _, v := range tc.values {
+			r.Header.Add("X-Label", v)
+		}
+		headers, code := extractSignedHeaders(signed, r)
+		if code != tc.want {
+			t.Errorf("values %q: got %v, want %v", tc.values, code, tc.want)
+		} else if code == ErrNone && !slices.Equal(headers.Values("X-Label"), tc.values) {
+			t.Errorf("got values %q, want %q", headers.Values("X-Label"), tc.values)
+		}
+	}
+
+	// Query parameters are signed by the canonical query string as sent
+	// and keep their white space.
+	r := &http.Request{Host: "storage.example.org", Form: map[string][]string{"x-label": {" north\u2003"}}}
+	if headers, code := extractSignedHeaders(signed, r); code != ErrNone || headers.Get("X-Label") != " north\u2003" {
+		t.Errorf("query fallback: got %q, code %v", headers.Get("X-Label"), code)
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/minio/minio/internal/auth"
 	"github.com/minio/minio/internal/hash/sha256"
@@ -211,8 +212,17 @@ func extractSignedHeaders(signedHeaders []string, r *http.Request) (http.Header,
 		// `host` will not be found in the headers, can be found in r.Host.
 		// but its always necessary that the list of signed headers containing host in it.
 		val, ok := reqHeaders[http.CanonicalHeaderKey(header)]
-		if !ok {
-			// try to set headers from Query String
+		if ok {
+			// The handlers act on the value as sent; the signature covers
+			// it as signV4TrimAll folds it (fork note 211).
+			for _, v := range val {
+				if !signV4ValueKept(v) {
+					return nil, ErrSignatureDoesNotMatch
+				}
+			}
+		} else {
+			// try to set headers from Query String: the canonical query
+			// string signs those values as sent.
 			val, ok = reqQueries[header]
 		}
 		if ok {
@@ -262,6 +272,20 @@ func signV4TrimAll(input string) string {
 	// Compress adjacent spaces (a space is determined by
 	// unicode.IsSpace() internally here) to one space and return
 	return strings.Join(strings.Fields(input), " ")
+}
+
+// signV4ValueKept reports whether signV4TrimAll changes v at most by
+// folding runs of ASCII spaces inside it, which the AWS rule allows. A
+// value with any other white space (tab, U+00A0, U+2003...) or with white
+// space at an edge would be signed as a different value than the one the
+// handlers store (fork note 211).
+func signV4ValueKept(v string) bool {
+	if v != "" && (v[0] == ' ' || v[len(v)-1] == ' ') {
+		return false
+	}
+	return strings.IndexFunc(v, func(r rune) bool {
+		return r != ' ' && unicode.IsSpace(r)
+	}) < 0
 }
 
 // checkUnsignedHeaders refuses a request that carries an x-amz-* header
