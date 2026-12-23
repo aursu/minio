@@ -19,6 +19,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -84,15 +85,26 @@ type storageMetrics struct {
 	onlineDrives, offlineDrives, totalDrives int
 }
 
+// errDataUsageNotReady: no data usage could be read yet. A metrics cache
+// does not store it (fork/notes/228-a7-p3.md).
+var errDataUsageNotReady = errors.New("data usage not available yet")
+
 func newDataUsageInfoCache() *cachevalue.Cache[DataUsageInfo] {
 	loadDataUsage := func(ctx context.Context) (u DataUsageInfo, err error) {
 		objLayer := newObjectLayerFn()
 		if objLayer == nil {
-			return u, err
+			// An error, so the empty read is not cached
+			// (fork/notes/228-a7-p3.md).
+			return u, errServerNotInitialized
 		}
 
 		// Collect cluster level object metrics.
 		u, err = loadDataUsageFromBackend(GlobalContext, objLayer)
+		// No usage read (not written yet, or not readable yet, as just
+		// after a start) is not cached either (fork/notes/228-a7-p3.md).
+		if err == nil && u.LastUpdate.IsZero() {
+			err = errDataUsageNotReady
+		}
 		return u, err
 	}
 	return cachevalue.NewFromFunc(1*time.Minute,

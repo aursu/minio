@@ -5678,19 +5678,9 @@ func isGroupDescEqual(g1, g2 madmin.GroupDesc) bool {
 		g1.Policy != g2.Policy {
 		return false
 	}
-	if len(g1.Members) != len(g2.Members) {
-		return false
-	}
-	for _, v1 := range g1.Members {
-		var found bool
-		if slices.Contains(g2.Members, v1) {
-			found = true
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+	// The same members, each way; a member listed twice counts once
+	// (fork/notes/228-a7-p3.md).
+	return set.CreateStringSet(g1.Members...).Equals(set.CreateStringSet(g2.Members...))
 }
 
 func isUserInfoEqual(u1, u2 madmin.UserInfo) bool {

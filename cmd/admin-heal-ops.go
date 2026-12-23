@@ -515,6 +515,14 @@ func (h *healSequence) getScannedItemsCount() int64 {
 }
 
 // getScannedItemsMap - returns map of all scanned items against type
+// getLastHealActivity reads lastHealActivity under the lock its writers
+// hold (fork/notes/228-a7-p3.md).
+func (h *healSequence) getLastHealActivity() time.Time {
+	h.mutex.RLock()
+	defer h.mutex.RUnlock()
+	return h.lastHealActivity
+}
+
 func (h *healSequence) getScannedItemsMap() map[madmin.HealItemType]int64 {
 	h.mutex.RLock()
 	defer h.mutex.RUnlock()

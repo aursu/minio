@@ -177,6 +177,9 @@ type GroupInfo struct {
 }
 
 func newGroupInfo(members []string) GroupInfo {
+	// Each member once, as adding to an existing group stores them
+	// (fork/notes/228-a7-p3.md).
+	members = set.CreateStringSet(members...).ToSlice()
 	return GroupInfo{Version: 1, Status: statusEnabled, Members: members, UpdatedAt: UTCNow()}
 }
 
