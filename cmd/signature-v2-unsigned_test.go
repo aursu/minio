@@ -280,7 +280,7 @@ func TestV2UnsignedSubresource(t *testing.T) {
 			req.URL.RawQuery += name + "="
 			req.RequestURI = req.URL.RequestURI()
 			req.Form = req.URL.Query()
-			want := ErrInvalidQueryParams
+			want := ErrUnsignedQueryParamsV2
 			switch {
 			case slices.Contains(resourceList, name):
 				want = ErrSignatureDoesNotMatch
