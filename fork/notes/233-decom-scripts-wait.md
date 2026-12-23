@@ -49,5 +49,16 @@ Each time a rerun passed, and each needed a manual rerun (home KB memory
 On media-gw, `golang:1.27.5`, uid 1000:
 
 - the five scripts in the order of `make test-decom`, with a `-race`
-  build, each exit 0, with no `BUG` line and no `connection refused`;
+  build, each exit 0 and with no `BUG` line:
+
+  | Script | Time |
+  |---|---|
+  | `decom.sh` | 99 s |
+  | `decom-encrypted.sh` | 49 s |
+  | `decom-encrypted-sse-s3.sh` | 49 s |
+  | `decom-compressed-sse-s3.sh` | 72 s |
+  | `decom-encrypted-kes.sh` | 103 s |
+
+  The 2–3 "connection refused" lines in each log are `mc ready` polling
+  before a server is up;
 - `shfmt -s` clean.
