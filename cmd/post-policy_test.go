@@ -39,8 +39,7 @@ const (
 	iso8601DateFormat = "20060102T150405Z"
 )
 
-func newPostPolicyBytesV4WithContentRange(credential, bucketName, objectKey string, expiration time.Time) []byte {
-	t := UTCNow()
+func newPostPolicyBytesV4WithContentRange(credential, bucketName, objectKey string, t, expiration time.Time) []byte {
 	// Add the expiration date.
 	expirationStr := fmt.Sprintf(`"expiration": "%s"`, expiration.Format(iso8601TimeFormat))
 	// Add the bucket condition, only accept buckets equal to the one passed.
@@ -72,8 +71,7 @@ func newPostPolicyBytesV4WithContentRange(credential, bucketName, objectKey stri
 }
 
 // newPostPolicyBytesV4 - creates a bare bones postpolicy string with key and bucket matches.
-func newPostPolicyBytesV4(credential, bucketName, objectKey string, expiration time.Time) []byte {
-	t := UTCNow()
+func newPostPolicyBytesV4(credential, bucketName, objectKey string, t, expiration time.Time) []byte {
 	// Add the expiration date.
 	expirationStr := fmt.Sprintf(`"expiration": "%s"`, expiration.Format(iso8601TimeFormat))
 	// Add the bucket condition, only accept buckets equal to the one passed.
@@ -660,9 +658,11 @@ func buildGenericPolicy(t time.Time, accessKey, region, bucketName, objectName s
 
 	credStr := getCredentialString(accessKey, region, t)
 	// Create a new post policy.
-	policy := newPostPolicyBytesV4(credStr, bucketName, objectName, expirationTime)
+	// The $x-amz-date condition holds t, the date the form is signed with:
+	// a date taken here could fall in the next second.
+	policy := newPostPolicyBytesV4(credStr, bucketName, objectName, t, expirationTime)
 	if contentLengthRange {
-		policy = newPostPolicyBytesV4WithContentRange(credStr, bucketName, objectName, expirationTime)
+		policy = newPostPolicyBytesV4WithContentRange(credStr, bucketName, objectName, t, expirationTime)
 	}
 	return policy
 }
