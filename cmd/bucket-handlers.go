@@ -467,6 +467,11 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 	// Convert object name delete objects if it has `/` in the beginning.
 	for i := range deleteObjectsReq.Objects {
 		deleteObjectsReq.Objects[i].ObjectName = trimLeadingSlash(deleteObjectsReq.Objects[i].ObjectName)
+		// The replication state of an entry is the server's: the loop
+		// below sets it when the bucket replicates deletes (fork note 218).
+		deleteObjectsReq.Objects[i].DeleteMarkerReplicationStatus = ""
+		deleteObjectsReq.Objects[i].VersionPurgeStatus = ""
+		deleteObjectsReq.Objects[i].VersionPurgeStatuses = ""
 		objects[i] = deleteObjectsReq.Objects[i].ObjectV
 	}
 
