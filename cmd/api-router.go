@@ -20,6 +20,7 @@ package cmd
 import (
 	"net"
 	"net/http"
+	"net/url"
 
 	consoleapi "github.com/minio/console/api"
 	xhttp "github.com/minio/minio/internal/http"
@@ -81,6 +82,45 @@ func getHost(r *http.Request) string {
 
 func notImplementedHandler(w http.ResponseWriter, r *http.Request) {
 	writeErrorResponse(r.Context(), w, errorCodes.ToAPIErr(ErrNotImplemented), r.URL)
+}
+
+// bucketSubresources are the query keys that name a sub-resource of a
+// bucket: those of S3 and those of MinIO's own bucket APIs. A PUT or DELETE
+// of a bucket that names one of them, with any value, is never CreateBucket
+// or DeleteBucket (fork note 234). TestBucketRouteQueriesAreSubresources
+// checks that every query key a bucket route matches is listed here.
+var bucketSubresources = map[string]struct{}{
+	"accelerate": {}, "acl": {}, "analytics": {}, "cors": {}, "delete": {},
+	"encryption": {}, "events": {}, "intelligent-tiering": {}, "inventory": {},
+	"lifecycle": {}, "list-type": {}, "location": {}, "logging": {},
+	"metadata": {}, "metadataConfiguration": {}, "metadataTable": {}, "metrics": {},
+	"notification": {}, "object-lock": {}, "ownershipControls": {},
+	"policy": {}, "policyStatus": {}, "publicAccessBlock": {},
+	"replication": {}, "replication-check": {}, "replication-metrics": {},
+	"replication-reset": {}, "replication-reset-status": {},
+	"requestPayment": {}, "session": {}, "tagging": {}, "uploads": {},
+	"versioning": {}, "versions": {}, "website": {},
+}
+
+// namesBucketSubresource reports whether the request's query names a bucket
+// sub-resource, whatever its value. A query that does not parse counts as
+// naming one.
+func namesBucketSubresource(r *http.Request) bool {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return true
+	}
+	for key := range query {
+		if _, ok := bucketSubresources[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// plainBucketRequest matches a bucket request that names no sub-resource.
+func plainBucketRequest(r *http.Request, _ *mux.RouteMatch) bool {
+	return !namesBucketSubresource(r)
 }
 
 type rejectedAPI struct {
@@ -597,8 +637,10 @@ func registerAPIRouter(router *mux.Router) {
 			HandlerFunc(s3APIMiddleware(api.ResetBucketReplicationStartHandler)).
 			Queries("replication-reset", "")
 
-		// PutBucket
+		// PutBucket: only a request that names no bucket sub-resource
+		// (fork note 234).
 		router.Methods(http.MethodPut).
+			MatcherFunc(plainBucketRequest).
 			HandlerFunc(s3APIMiddleware(eventAPI.PutBucketHandler))
 		// HeadBucket
 		router.Methods(http.MethodHead).
@@ -629,8 +671,10 @@ func registerAPIRouter(router *mux.Router) {
 		router.Methods(http.MethodDelete).
 			HandlerFunc(s3APIMiddleware(api.DeleteBucketEncryptionHandler)).
 			Queries("encryption", "")
-		// DeleteBucket
+		// DeleteBucket: only a request that names no bucket sub-resource
+		// (fork note 234).
 		router.Methods(http.MethodDelete).
+			MatcherFunc(plainBucketRequest).
 			HandlerFunc(s3APIMiddleware(eventAPI.DeleteBucketHandler))
 
 		// MinIO extension API for replication.
@@ -654,6 +698,13 @@ func registerAPIRouter(router *mux.Router) {
 				HandlerFunc(collectAPIStats(r.api, httpTraceAll(notImplementedHandler))).
 				Queries(r.queries...)
 		}
+
+		// A PUT or DELETE that names a bucket sub-resource none of the
+		// routes above serves, or with a value they do not match: never
+		// CreateBucket or DeleteBucket (fork note 234).
+		router.Methods(http.MethodPut, http.MethodDelete).
+			MatcherFunc(func(r *http.Request, _ *mux.RouteMatch) bool { return namesBucketSubresource(r) }).
+			HandlerFunc(collectAPIStats("bucket-subresource", httpTraceAll(notImplementedHandler)))
 
 		// S3 ListObjectsV1 (Legacy)
 		router.Methods(http.MethodGet).
