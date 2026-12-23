@@ -47,8 +47,11 @@ func (c *OperatorDNS) addAuthHeader(r *http.Request) error {
 		return nil
 	}
 
+	// ExpiresAt is a Unix time in seconds. It held the duration in
+	// nanoseconds, 9e11, read as a date some 28,000 years ahead: the token
+	// never expired (fork note 224).
 	claims := &jwt.StandardClaims{
-		ExpiresAt: int64(15 * time.Minute),
+		ExpiresAt: time.Now().Add(15 * time.Minute).Unix(),
 		Issuer:    c.username,
 		Subject:   config.EnvDNSWebhook,
 	}
