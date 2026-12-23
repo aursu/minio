@@ -235,6 +235,19 @@ func enforceRetentionBypassForPut(ctx context.Context, r *http.Request, oi Objec
 	return nil
 }
 
+// lockReadErr decides a write by the error of reading the version it
+// replaces: no such version, or a delete marker, holds no lock; any other
+// error leaves the lock unknown and refuses the write (fork note 217).
+func lockReadErr(ctx context.Context, oi ObjectInfo, err error) APIErrorCode {
+	if err == nil || isErrObjectNotFound(err) || isErrVersionNotFound(err) {
+		return ErrNone
+	}
+	if _, ok := err.(MethodNotAllowed); ok && oi.DeleteMarker {
+		return ErrNone
+	}
+	return toAPIErrorCode(ctx, err)
+}
+
 // checkPutObjectLockAllowed enforces object retention policy and legal hold policy
 // for requests with WORM headers
 // See https://docs.aws.amazon.com/AmazonS3/latest/dev/object-lock-managing.html for the spec.
@@ -277,7 +290,11 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 	// checkDirObjectLock decides for the null version of a key ending in "/".
 	dirNull := isDirObject(object) && versionID == nullVersionID
 	if versionID != "" && replica {
-		if objInfo, err := getObjectInfoFn(ctx, bucket, object, ObjectOptions{VersionID: versionID}); err == nil {
+		objInfo, err := getObjectInfoFn(ctx, bucket, object, ObjectOptions{VersionID: versionID})
+		if code := lockReadErr(ctx, objInfo, err); code != ErrNone {
+			return mode, retainDate, legalHold, code
+		}
+		if err == nil {
 			if !dirNull {
 				if code := replicaOverLock(ctx, rq, objInfo, sameData); code != ErrNone {
 					return mode, retainDate, legalHold, code
@@ -290,7 +307,11 @@ func checkPutObjectLockAllowed(ctx context.Context, rq *http.Request, bucket, ob
 		}
 	}
 	if versionID != "" && !replica && !dirNull {
-		if objInfo, err := getObjectInfoFn(ctx, bucket, object, ObjectOptions{VersionID: versionID}); err == nil {
+		objInfo, err := getObjectInfoFn(ctx, bucket, object, ObjectOptions{VersionID: versionID})
+		if code := lockReadErr(ctx, objInfo, err); code != ErrNone {
+			return mode, retainDate, legalHold, code
+		}
+		if err == nil {
 			r := objectlock.GetObjectRetentionMeta(objInfo.UserDefined)
 			t, err := objectlock.UTCNowNTP()
 			if err != nil {

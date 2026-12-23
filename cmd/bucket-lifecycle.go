@@ -894,6 +894,10 @@ func (r *RestoreObjectRequest) validate(ctx context.Context, objAPI ObjectLayer)
 		if r.OutputLocation.S3.Prefix == "" {
 			return fmt.Errorf("Prefix is a required parameter in OutputLocation")
 		}
+		// The output's keys start with it (fork note 215).
+		if containsDirSuffix(r.OutputLocation.S3.Prefix) {
+			return fmt.Errorf("Prefix in OutputLocation contains unsupported characters")
+		}
 		if r.OutputLocation.S3.Encryption.EncryptionType != xhttp.AmzEncryptionAES {
 			return NotImplemented{}
 		}

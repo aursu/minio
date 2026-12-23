@@ -366,7 +366,10 @@ func testPostPolicyFanOut(obj ObjectLayer, instanceType, bucket string, router h
 			"Content-Language":   "en",
 		},
 	}
-	if rec = fanOutTestPost(t, router, bucket, "fanout", root, fanOutTestList(t, accepted)); rec.Code != http.StatusOK {
+	// The policy names each key the entry stores (fork note 216).
+	if rec = fanOutTestPostForm(t, router, bucket, "fanout", root, map[string]string{"x-minio-fanout-list": fanOutTestList(t, accepted)},
+		`["starts-with", "$x-amz-meta-color", ""]`, `["starts-with", "$x-minio-meta-shape", ""]`,
+		`["starts-with", "$content-type", ""]`, `["starts-with", "$content-language", ""]`); rec.Code != http.StatusOK {
 		t.Fatalf("%s: accepted metadata: got %d %s, want 200", instanceType, rec.Code, rec.Body.String())
 	}
 	oi, err := obj.GetObjectInfo(t.Context(), bucket, accepted.Key, ObjectOptions{})
