@@ -84,16 +84,23 @@ func RedactQuery(rawQuery string) string {
 // headers), any other Authorization value whole (a bearer token), the
 // session token, and SSE-C keys.
 func RedactHeaders(h http.Header) {
-	if auth := h.Get(Authorization); auth != "" {
-		h.Set(Authorization, RedactAuthorization(auth))
+	// Every value of a repeated header, not only the first (fork note 229).
+	auth := http.CanonicalHeaderKey(Authorization)
+	for i, v := range h[auth] {
+		if v != "" {
+			h[auth][i] = RedactAuthorization(v)
+		}
 	}
 	for _, name := range []string{
 		AmzSecurityToken,
 		AmzServerSideEncryptionCustomerKey,
 		AmzServerSideEncryptionCopyCustomerKey,
 	} {
-		if h.Get(name) != "" {
-			h.Set(name, "*REDACTED*")
+		key := http.CanonicalHeaderKey(name)
+		for i, v := range h[key] {
+			if v != "" {
+				h[key][i] = "*REDACTED*"
+			}
 		}
 	}
 }

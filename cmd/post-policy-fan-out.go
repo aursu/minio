@@ -72,8 +72,9 @@ func parseFanOutList(list string) ([]minio.PutObjectFanOutEntry, APIError) {
 			apiErr.Description = fmt.Sprintf("%s (more than %d fan-out entries)", apiErr.Description, maxFanOutEntries)
 			return nil, apiErr
 		}
-		// As the form's key (fork note 215).
-		if containsDirSuffix(e.Key) {
+		// As the form's key (fork note 215). A key ending in "/" has only the
+		// null version, which fan-out does not write (fork note 229).
+		if containsDirSuffix(e.Key) || strings.HasSuffix(e.Key, SlashSeparator) {
 			apiErr := errorCodes.ToAPIErr(ErrInvalidObjectName)
 			apiErr.Description = fmt.Sprintf("%s (fan-out key %q)", apiErr.Description, fanOutErrorKey(e.Key))
 			return nil, apiErr
