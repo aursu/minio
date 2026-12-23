@@ -522,6 +522,18 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 			}
 			continue
 		}
+		// An entry's key comes from the body, which s3APIMiddleware does
+		// not read (fork note 215).
+		if containsDirSuffix(object.ObjectName) {
+			apiErr := errorCodes.ToAPIErr(ErrInvalidObjectName)
+			deleteResults[index].errInfo = DeleteError{
+				Code:      apiErr.Code,
+				Message:   apiErr.Description,
+				Key:       object.ObjectName,
+				VersionID: object.VersionID,
+			}
+			continue
+		}
 		if object.VersionID != "" && object.VersionID != nullVersionID {
 			if _, err := uuid.Parse(object.VersionID); err != nil {
 				apiErr := errorCodes.ToAPIErr(ErrNoSuchVersion)
@@ -1188,6 +1200,12 @@ func (api objectAPIHandlers) PostPolicyBucketHandler(w http.ResponseWriter, r *h
 	cred, errCode := doesPolicySignatureMatch(formValues)
 	if errCode != ErrNone {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(errCode), r.URL)
+		return
+	}
+	// The key comes from the form, which s3APIMiddleware does not read
+	// (fork note 215).
+	if containsDirSuffix(object) {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrInvalidObjectName), r.URL)
 		return
 	}
 

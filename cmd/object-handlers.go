@@ -1249,6 +1249,11 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAllAccessDisabled), r.URL)
 		return
 	}
+	// Nor does s3APIMiddleware see its key (fork note 215).
+	if containsDirSuffix(srcObject) {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrInvalidObjectName), r.URL)
+		return
+	}
 
 	// Sanitize the source object name similar to NewMultipart and PutObject API
 	srcObject = trimLeadingSlash(srcObject)
@@ -2542,6 +2547,11 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
 	reqVersionID := r.Form.Get(xhttp.VersionID)
 
 	putObjectTar := func(reader io.Reader, info os.FileInfo, object string) error {
+		// An entry's name comes from the archive, which s3APIMiddleware
+		// does not read (fork note 215).
+		if containsDirSuffix(object) {
+			return ObjectNameInvalid{Bucket: bucket, Object: object}
+		}
 		size := info.Size()
 
 		// The entry's own metadata, from its PAX records.

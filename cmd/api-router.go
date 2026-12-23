@@ -252,6 +252,12 @@ func s3APIMiddleware(f http.HandlerFunc, flags ...s3HFlag) http.HandlerFunc {
 			writeErrorResponse(r.Context(), w, errorCodes.ToAPIErr(ErrAccessDenied), r.URL)
 			return
 		}
+		// The stored name of a directory object is not an S3 key (fork
+		// note 215).
+		if containsDirSuffix(object) {
+			writeErrorResponse(r.Context(), w, errorCodes.ToAPIErr(ErrInvalidObjectName), r.URL)
+			return
+		}
 		// Nor may a replication principal date a version, or a change to
 		// it, in the future (fork note 190).
 		if hasFutureReplicationSourceTime(r.Header) {

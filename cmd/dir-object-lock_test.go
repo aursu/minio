@@ -135,6 +135,7 @@ func testDirObjectLock(obj ObjectLayer, instance, bucket string, router http.Han
 		return out
 	}
 	lockedErr := errorCodes.ToAPIErr(ErrObjectLocked)
+	invalidNameErr := errorCodes.ToAPIErr(ErrInvalidObjectName)
 	refused := func(rec *httptest.ResponseRecorder) bool {
 		var apiErr APIErrorResponse
 		_ = xml.Unmarshal(rec.Body.Bytes(), &apiErr)
@@ -212,6 +213,8 @@ func testDirObjectLock(obj ObjectLayer, instance, bucket string, router http.Han
 		lock     string
 		old, new string
 		refused  bool
+		// the key is refused as a name before any lock is read (fork note 215)
+		invalidName bool
 		// what the key holds after an allowed write
 		wantVersions int
 		wantLock     string
@@ -225,8 +228,9 @@ func testDirObjectLock(obj ObjectLayer, instance, bucket string, router http.Han
 		{name: "empty over an empty legal hold marker", bucket: bucket, key: "eh-%s/", lock: "legal hold", old: "", new: "", refused: true},
 		// The new marker would have no lock: data could follow it.
 		{name: "empty over an empty COMPLIANCE marker, no new lock", bucket: bucket, key: "ee-%s/", lock: "COMPLIANCE", old: "", new: "", refused: true},
-		// isDirObject takes this literal name for the object "a-.../".
-		{name: "data over COMPLIANCE data, by the stored name", bucket: bucket, key: "a-%s" + globalDirSuffix, lock: "COMPLIANCE", old: "locked", new: "overwrite", refused: true},
+		// isDirObject takes this literal name for the object "a-.../";
+		// the S3 API refuses it as a key.
+		{name: "data over COMPLIANCE data, by the stored name", bucket: bucket, key: "a-%s" + globalDirSuffix, lock: "COMPLIANCE", old: "locked", new: "overwrite", invalidName: true},
 		{name: "empty over an empty marker, default retention", bucket: retained, key: "er-%s/", lock: "COMPLIANCE", old: "", new: "", wantVersions: 1, wantLock: "x-amz-object-lock-mode=COMPLIANCE"},
 		{name: "data over expired retention", bucket: bucket, key: "x-%s/", lock: "expired", old: "locked", new: "overwrite", wantVersions: 1},
 		{name: "data over an unlocked directory object", bucket: bucket, key: "u-%s/", old: "first", new: "overwrite", wantVersions: 1},
@@ -249,6 +253,15 @@ func testDirObjectLock(obj ObjectLayer, instance, bucket string, router http.Han
 			after := versions(c.bucket, key)
 			t.Logf("%s: HTTP %d, %d version(s) after", name, rec.Code, len(after))
 
+			if c.invalidName {
+				if !strings.Contains(rec.Body.String(), "<Code>"+invalidNameErr.Code+"</Code>") {
+					t.Errorf("%s: HTTP %d %s, want %d %s", name, rec.Code, rec.Body.String(), invalidNameErr.HTTPStatusCode, invalidNameErr.Code)
+				}
+				if fmt.Sprint(after) != fmt.Sprint(before) {
+					t.Errorf("%s: the locked version changed:\n before %q\n after  %q", name, before, after)
+				}
+				continue
+			}
 			if c.refused {
 				if !refused(rec) {
 					t.Errorf("%s: HTTP %d %s, want %d %q", name, rec.Code, rec.Body.String(), lockedErr.HTTPStatusCode, lockedErr.Description)

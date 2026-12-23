@@ -907,6 +907,16 @@ func decodeDirObject(object string) string {
 	return object
 }
 
+// containsDirSuffix reports whether an S3 object key holds globalDirSuffix.
+// "p__XLDIR__" is the stored name of the directory object "p/": a request
+// naming it acts on "p/" while a policy is matched against the name as sent,
+// which "p/*" does not match. Such a key is refused at the S3 API, not in the
+// object layer, which decommissioning and replication use for objects
+// already stored (fork note 215).
+func containsDirSuffix(object string) bool {
+	return strings.Contains(object, globalDirSuffix)
+}
+
 func isDirObject(object string) bool {
 	if obj := encodeDirObject(object); obj != object {
 		object = obj

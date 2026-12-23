@@ -324,6 +324,11 @@ func (api objectAPIHandlers) CopyObjectPartHandler(w http.ResponseWriter, r *htt
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrAllAccessDisabled), r.URL)
 		return
 	}
+	// Nor does s3APIMiddleware see its key (fork note 215).
+	if containsDirSuffix(srcObject) {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrInvalidObjectName), r.URL)
+		return
+	}
 
 	if vid != "" && vid != nullVersionID {
 		_, err := uuid.Parse(vid)
