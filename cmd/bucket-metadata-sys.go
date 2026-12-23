@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/minio/madmin-go/v3"
@@ -45,6 +46,9 @@ import (
 // BucketMetadataSys captures all bucket metadata for a given cluster.
 type BucketMetadataSys struct {
 	objAPI ObjectLayer
+
+	// Set during target discovery and, if targets exist, the initial bucket scan.
+	loadingNotifications atomic.Bool
 
 	sync.RWMutex
 	initialized bool
@@ -634,6 +638,7 @@ func (sys *BucketMetadataSys) init(ctx context.Context, buckets []string) {
 		buckets = buckets[count:]
 	}
 
+	sys.loadingNotifications.Store(false)
 	sys.Lock()
 	sys.initialized = true
 	sys.Unlock()
