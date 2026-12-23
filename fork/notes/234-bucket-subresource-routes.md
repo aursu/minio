@@ -49,7 +49,7 @@ Measured on the published aursu.19 (home repo
 - `aws s3api delete-public-access-block` and
   `delete-bucket-ownership-controls` (aws-cli 2.44.5) exit 0 and the bucket
   is gone, with its policy, versioning and other configuration;
-- of 24 signed DELETEs naming a sub-resource, one per form above (also
+- of 24 signed DELETE requests naming a sub-resource, one per form above (also
   `?inventory=id1`, `?lifecycle=%0A`, `?versioning=x`), 23 answer 204 and
   delete the bucket; only `?cors` (its dummy handler) answers 501.
   `?unknownparam=1`, not a sub-resource, deletes it too, as on S3;
@@ -91,7 +91,7 @@ by moving them before the bucket routes.
 - `cmd/bucket-subresource-routes_test.go`:
   - `TestBucketSubresourceRoutes`, ErasureSD and Erasure, through the full
     router:
-    - 25 signed DELETEs naming a sub-resource (the rejected APIs, the
+    - 25 signed DELETE requests naming a sub-resource (the rejected APIs, the
       served ones without a DELETE, `?inventory=id1`, `?metrics&id=m1`,
       values the routes do not match such as `?lifecycle=%0A`, and
       `?unknownparam=1&metrics`) answer 501 and keep the bucket;
@@ -118,7 +118,7 @@ by moving them before the bucket routes.
 - **Live**, the branch binary mounted over `/usr/bin/minio` of the aursu.19
   image (home repo `workspace/minio-fork/tools/aursu20-phase0/t3/`,
   `route-s33-branch.log`): the three `aws s3api delete-*` calls fail and the
-  buckets stay; the 24 DELETEs naming a sub-resource answer 501 and the
+  buckets stay; the 24 DELETE requests naming a sub-resource answer 501 and the
   buckets stay; the PUTs answer 501 and create nothing; `?unknownparam=1`
   and plain requests delete and create as before.
 - `golangci-lint` 2.15.0: 0 issues; the new tests under `-race`; the full
