@@ -915,6 +915,8 @@ func serverMain(ctx *cli.Context) {
 		logger.FatalIf(initGlobalLockGrid(GlobalContext, globalEndpoints), "Unable to configure server lock grid RPC services")
 	})
 
+	globalBucketMetadataSys.loadingNotifications.Store(true)
+
 	// Configure server.
 	bootstrapTrace("configureServer", func() {
 		handler, err := configureServerHandler(globalEndpoints)
@@ -1111,6 +1113,10 @@ func serverMain(ctx *cli.Context) {
 		// Initialize bucket notification system.
 		bootstrapTrace("initBucketTargets", func() {
 			bootLogIf(GlobalContext, globalEventNotifier.InitBucketTargets(GlobalContext, newObject))
+			// Without targets there is no need to wait for the bucket scan.
+			if len(globalEventNotifier.Targets()) == 0 {
+				globalBucketMetadataSys.loadingNotifications.Store(false)
+			}
 		})
 
 		var buckets []string
