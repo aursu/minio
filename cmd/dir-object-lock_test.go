@@ -164,9 +164,10 @@ func testDirObjectLock(obj ObjectLayer, instance, bucket string, router http.Han
 		write func(b, key string, data []byte) *httptest.ResponseRecorder
 		// An archive writes a key ending in "/" only as an empty directory entry.
 		emptyDirOnly bool
-		// A fan-out entry does not take the null version: in a versioned
-		// bucket it adds a version and leaves the locked one in place.
-		addsVersion bool
+		// A fan-out entry does not take the null version, so a key ending
+		// in "/" is refused as a name (fork note 229); until then it added
+		// a version beside the locked one.
+		refusesDirKey bool
 	}
 	writers := []writer{
 		{name: "PUT", write: func(b, key string, data []byte) *httptest.ResponseRecorder {
@@ -183,7 +184,7 @@ func testDirObjectLock(obj ObjectLayer, instance, bucket string, router http.Han
 		{name: "POST form", write: func(b, key string, data []byte) *httptest.ResponseRecorder {
 			return postForm(b, key, data, false)
 		}},
-		{name: "POST fan-out", addsVersion: true, write: func(b, key string, data []byte) *httptest.ResponseRecorder {
+		{name: "POST fan-out", refusesDirKey: true, write: func(b, key string, data []byte) *httptest.ResponseRecorder {
 			return postForm(b, key, data, true)
 		}},
 		{name: "extract", emptyDirOnly: true, write: func(b, key string, data []byte) *httptest.ResponseRecorder {
@@ -243,8 +244,8 @@ func testDirObjectLock(obj ObjectLayer, instance, bucket string, router http.Han
 			if w.emptyDirOnly && strings.HasSuffix(key, "/") && c.new != "" {
 				continue
 			}
-			if w.addsVersion && c.bucket != unlocked {
-				c.refused, c.wantVersions = false, 2
+			if w.refusesDirKey && strings.HasSuffix(key, "/") {
+				c.invalidName = true
 			}
 			name := fmt.Sprintf("%s: %s: %s", instance, w.name, c.name)
 			seed(c.bucket, key, []byte(c.old), locks[c.lock])

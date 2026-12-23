@@ -781,6 +781,71 @@ type IAMStoreSys struct {
 
 	group  *singleflight.Group
 	policy *singleflight.Group
+
+	stsListing stsDiskListing
+}
+
+// stsDiskListing shares the listing of every STS session on disk among
+// concurrent RevokeTokens calls (fork note 229). A call never takes a
+// listing that began before it arrived, so it sees every session created
+// before it: the calls that arrive while a listing runs wait together for
+// the next one, which starts when the running one ends.
+type stsDiskListing struct {
+	mu      sync.Mutex
+	running chan struct{} // closed when the running listing ends
+	next    *stsDiskListingResult
+}
+
+type stsDiskListingResult struct {
+	done  chan struct{}
+	users map[string]UserIdentity
+	err   error
+}
+
+// load returns the STS sessions on disk, read by a listing that began after
+// the call. The map is shared: callers must not change it.
+func (l *stsDiskListing) load(ctx context.Context, read func(context.Context, map[string]UserIdentity) error) (map[string]UserIdentity, error) {
+	l.mu.Lock()
+	r, lead := l.next, false
+	if r == nil {
+		r, lead = &stsDiskListingResult{done: make(chan struct{})}, true
+		l.next = r
+	}
+	l.mu.Unlock()
+
+	if lead {
+		// Only the leader of the next listing waits here, so one listing
+		// runs at a time and one more waits.
+		l.mu.Lock()
+		prev := l.running
+		l.mu.Unlock()
+		if prev != nil {
+			<-prev
+		}
+		l.mu.Lock()
+		mine := make(chan struct{})
+		l.running, l.next = mine, nil
+		l.mu.Unlock()
+
+		users := make(map[string]UserIdentity)
+		// The calls that joined need the result even if the leader's
+		// request ends.
+		r.err = read(context.WithoutCancel(ctx), users)
+		r.users = users
+		close(r.done)
+
+		l.mu.Lock()
+		l.running = nil
+		l.mu.Unlock()
+		close(mine)
+	}
+
+	select {
+	case <-r.done:
+		return r.users, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // HasWatcher - returns if the storage system has a watcher.
@@ -2108,9 +2173,12 @@ func (store *IAMStoreSys) RevokeTokens(ctx context.Context, parentUser string, t
 
 	// The cache holds the sessions this node has used since it started; the
 	// others are on disk only. The parent's sessions are taken from both,
-	// and a disk that cannot be read fails the call (fork note 198).
-	onDisk := make(map[string]UserIdentity)
-	if err := store.loadUsers(ctx, stsUser, onDisk); err != nil {
+	// and a disk that cannot be read fails the call (fork note 198). The
+	// listing is shared with concurrent calls (fork note 229).
+	onDisk, err := store.stsListing.load(ctx, func(ctx context.Context, m map[string]UserIdentity) error {
+		return store.loadUsers(ctx, stsUser, m)
+	})
+	if err != nil {
 		return nil, err
 	}
 

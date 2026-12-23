@@ -130,6 +130,9 @@ func TestParseFanOutList(t *testing.T) {
 		{"brace between entries", `{"key":"k"}` + "\n}\n" + `{"key":"k2"}`, "MalformedPOSTRequest", "invalid character '}'"},
 		{"bracket between entries", `{"key":"k"}` + "\n]\n" + `{"key":"k2"}`, "MalformedPOSTRequest", "invalid character ']'"},
 		{"no entries", "", "MalformedPOSTRequest", "no fan-out entries"},
+		// A key ending in "/" has only the null version (fork note 229).
+		{"key ending in /", `{"key":"k"}` + "\n" + `{"key":"locked-dir/"}`, "XMinioInvalidObjectName", `fan-out key "locked-dir/"`},
+		{"key /", `{"key":"/"}`, "XMinioInvalidObjectName", `fan-out key "/"`},
 	} {
 		entries, apiErr := parseFanOutList(c.list)
 		if apiErr.Code != c.code || !strings.Contains(apiErr.Description, c.desc) || entries != nil {

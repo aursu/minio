@@ -19,6 +19,7 @@ package http
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -106,6 +107,30 @@ func TestRedactHeaders(t *testing.T) {
 		RedactHeaders(h)
 		if got := h.Get(tc.name); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Every value of a repeated header is redacted, and an empty value stays
+// empty (fork note 229).
+func TestRedactHeadersEveryValue(t *testing.T) {
+	const token, key = "sts-session-secret", "c2VjcmV0LXNzZWMtY3VzdG9tZXIta2V5LTMyYnl0ZXM="
+	h := http.Header{
+		"Authorization":                                         {"", "Bearer eyJhbGciOi.payload.sig"},
+		"X-Amz-Security-Token":                                  {"", token, token},
+		"X-Amz-Server-Side-Encryption-Customer-Key":             {"", key},
+		"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Key": {key, key},
+	}
+	RedactHeaders(h)
+	want := http.Header{
+		"Authorization":                                         {"", "Bearer *REDACTED*"},
+		"X-Amz-Security-Token":                                  {"", "*REDACTED*", "*REDACTED*"},
+		"X-Amz-Server-Side-Encryption-Customer-Key":             {"", "*REDACTED*"},
+		"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Key": {"*REDACTED*", "*REDACTED*"},
+	}
+	for name, vals := range want {
+		if got := h[name]; strings.Join(got, "|") != strings.Join(vals, "|") {
+			t.Errorf("%s: %q, want %q", name, got, vals)
 		}
 	}
 }
