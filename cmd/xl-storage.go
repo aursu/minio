@@ -38,7 +38,6 @@ import (
 	"time"
 
 	"github.com/dustin/go-humanize"
-	"github.com/google/uuid"
 	jsoniter "github.com/json-iterator/go"
 	"github.com/klauspost/filepathx"
 	"github.com/minio/madmin-go/v3"
@@ -2658,7 +2657,7 @@ func (s *xlStorage) deleteObjectKeepNested(dirPath string, immediate bool) (bool
 	nested := false
 	for _, e := range entries {
 		if strings.HasSuffix(e, SlashSeparator) {
-			if _, err := uuid.Parse(strings.TrimSuffix(e, SlashSeparator)); err != nil {
+			if !isDataDirName(e) {
 				nested = true
 			}
 		}
@@ -2668,7 +2667,7 @@ func (s *xlStorage) deleteObjectKeepNested(dirPath string, immediate bool) (bool
 	}
 	for _, e := range entries {
 		if strings.HasSuffix(e, SlashSeparator) {
-			if _, err := uuid.Parse(strings.TrimSuffix(e, SlashSeparator)); err != nil {
+			if !isDataDirName(e) {
 				continue // a nested object's directory
 			}
 		}
@@ -3417,10 +3416,10 @@ func (s *xlStorage) CleanAbandonedData(ctx context.Context, volume string, path 
 		if !typ.IsDir() {
 			return nil
 		}
-		// See if directory has a UUID name.
+		// See if directory has a data directory's name; any other is a
+		// key nested under the object's name (fork note 231).
 		base := filepath.Base(name)
-		_, err := uuid.Parse(base)
-		if err == nil {
+		if isDataDirName(base) {
 			foundDirs[base] = struct{}{}
 		}
 		return nil
