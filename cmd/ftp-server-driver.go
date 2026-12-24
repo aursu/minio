@@ -303,7 +303,7 @@ func ftpPasswordLogin(username, password, clientAddr string) (*ftpLogin, error) 
 		if ldapPolicies, _ := globalIAMSys.PolicyDBGet(lookup.NormDN, groups...); len(ldapPolicies) == 0 {
 			return nil, nil
 		}
-		return &ftpLogin{ldapDN: lookup.NormDN}, nil
+		return &ftpLogin{ldapDN: lookup.NormDN, sts: &ftpSessionSTS{}}, nil
 	}
 
 	ui, ok := globalIAMSys.GetUser(ctx, username)
@@ -374,6 +374,9 @@ func (l ftpLogin) minioCredentials(loginName string) (*credentials.Credentials, 
 	if len(ldapPolicies) == 0 {
 		return nil, errAuthentication
 	}
+	if creds := l.sts.reuse(ctx, lookupResult, targetGroups); creds != nil {
+		return creds, nil
+	}
 	expiryDur, err := directory.GetExpiryDuration("")
 	if err != nil {
 		return nil, err
@@ -423,7 +426,9 @@ func (l ftpLogin) minioCredentials(loginName string) (*credentials.Credentials, 
 		UpdatedAt: updatedAt,
 	}))
 
-	return credentials.NewStaticV4(cred.AccessKey, cred.SecretKey, cred.SessionToken), nil
+	creds := credentials.NewStaticV4(cred.AccessKey, cred.SecretKey, cred.SessionToken)
+	l.sts.keep(cred.AccessKey, creds, UTCNow().Add(expiryDur/2), lookupResult, targetGroups)
+	return creds, nil
 }
 
 // DeleteDir implements ftpDriver
