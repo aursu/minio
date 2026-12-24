@@ -409,9 +409,45 @@ func (api objectAPIHandlers) ListBucketsHandler(w http.ResponseWriter, r *http.R
 // maxDeleteObjectsBody bounds a DeleteObjects body: maxDeleteList keys of
 // at most 1024 bytes, each byte XML-escaped at worst ("&quot;", 6 bytes),
 // plus 256 bytes of markup, version ID and indentation per entry. The
-// body is read before a refused caller is answered, so the bound is what
-// an anonymous request can make a node hold (fork note 238).
+// body is read before a caller refused per object is answered, so the
+// bound is what such a request can make a node hold (fork notes 238, 243).
 const maxDeleteObjectsBody = maxDeleteList * (6*1024 + 256)
+
+// deleteObjectsRefusedUnread tells whether a DeleteObjects request is
+// answered with authErr, its first check's result, before its body is read
+// (fork note 243): its authentication failed, so every entry would fail
+// alike; or it is anonymous and refused, and no statement of the bucket's
+// policy can allow an anonymous s3:DeleteObject, whatever the key.
+func deleteObjectsRefusedUnread(r *http.Request, bucket string, authErr APIErrorCode) bool {
+	switch authErr {
+	case ErrNone:
+		return false
+	case ErrAccessDenied:
+		return getRequestAuthType(r) == authTypeAnonymous && !anonymousDeleteAllowedSomewhere(bucket)
+	default:
+		return true
+	}
+}
+
+// anonymousDeleteAllowedSomewhere tells whether a statement of the bucket's
+// policy allows s3:DeleteObject to an anonymous caller on some key. Its
+// resources and conditions are not evaluated: they are, per object, by the
+// checks after the read.
+func anonymousDeleteAllowedSomewhere(bucket string) bool {
+	p, err := globalPolicySys.Get(bucket)
+	if err != nil {
+		return false // no policy: nothing is allowed to an anonymous caller
+	}
+	for _, st := range p.Statements {
+		if st.Effect != policy.Allow || !st.Principal.Match("") {
+			continue
+		}
+		if (st.Actions.IsEmpty() || st.Actions.Match(policy.DeleteObjectAction)) && !st.NotActions.Match(policy.DeleteObjectAction) {
+			return true
+		}
+	}
+	return false
+}
 
 // DeleteMultipleObjectsHandler - deletes multiple objects.
 func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter, r *http.Request) {
@@ -448,11 +484,15 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 	}
 
 	// Call checkRequestAuthType to populate ReqInfo.AccessKey before GetBucketInfo()
-	// Ignore errors here to preserve the S3 error behavior of GetBucketInfo()
-	// and the per-object checks below. It runs before the body is read: it
-	// puts the payload hash and Content-MD5 checks over the body, and
-	// readRequestBody reads it to its end so that they compare (fork note 205).
-	checkRequestAuthType(ctx, r, policy.DeleteObjectAction, bucket, "")
+	// A refused permission is left to the per-object checks below. It runs
+	// before the body is read: it puts the payload hash and Content-MD5
+	// checks over the body, and readRequestBody reads it to its end so that
+	// they compare (fork note 205). A caller who can delete nothing here is
+	// answered before the read (fork note 243).
+	if authErr := checkRequestAuthType(ctx, r, policy.DeleteObjectAction, bucket, ""); deleteObjectsRefusedUnread(r, bucket, authErr) {
+		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(authErr), r.URL)
+		return
+	}
 
 	body, err := readRequestBody(r, maxDeleteObjectsBody)
 	if err != nil {
