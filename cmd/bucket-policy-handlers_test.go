@@ -325,6 +325,14 @@ func testPutBucketPolicyHandler(obj ObjectLayer, instanceType, bucketName string
 		}
 		// initialize HTTP NewRecorder, this records any mutations to response writer inside the handler.
 		recV2 := httptest.NewRecorder()
+		// The V4 request read the policy to its end; from there the V2
+		// request would sign the Content-MD5 of an empty body, which the
+		// handler now compares (fork note 239).
+		if testCase.bucketPolicyReader != nil {
+			if _, err := testCase.bucketPolicyReader.Seek(0, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+		}
 		// construct HTTP request for PUT bucket policy endpoint.
 		reqV2, err := newTestSignedRequestV2(http.MethodPut, getPutPolicyURL("", testCase.bucketName),
 			int64(testCase.policyLen), testCase.bucketPolicyReader, testCase.accessKey, testCase.secretKey, nil)

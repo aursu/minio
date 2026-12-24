@@ -2,6 +2,10 @@
 
 Date: 2026-12-23. aursu.20 S16a (Fable F6, pgsty `fa34cd55c`; D57 (b)).
 
+**Withdrawn by note 237 (2026-12-24), before the aursu.20 tag:** minio-go
+signs such values folded, as the server does, so the refusal refused
+honest minio-go requests, the server's own replication among them.
+
 ## What
 
 `extractSignedHeaders` (`cmd/signature-v4-utils.go`) refuses, with

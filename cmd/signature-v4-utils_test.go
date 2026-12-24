@@ -304,41 +304,35 @@ func TestExtractSignedHeaders(t *testing.T) {
 	}
 }
 
-// TestExtractSignedHeadersWhitespace: a signed header value whose white
-// space signV4TrimAll would change beyond folding ASCII space runs is
-// refused; query values keep theirs (fork note 211, after pgsty
-// fa34cd55c).
+// TestExtractSignedHeadersWhitespace: a signed header value is taken as
+// sent, whatever white space it holds; the signature covers it as
+// signV4TrimAll folds it, as minio-go signs it (fork note 237, withdrawing
+// note 211).
 func TestExtractSignedHeadersWhitespace(t *testing.T) {
 	signed := []string{"host", "x-label"}
-	for _, tc := range []struct {
-		values []string
-		want   APIErrorCode
-	}{
-		{[]string{"north east"}, ErrNone},
-		{[]string{"north  east", "south west"}, ErrNone},
-		{[]string{""}, ErrNone},
-		{[]string{"nörth-éast"}, ErrNone},
-		{[]string{" north"}, ErrSignatureDoesNotMatch},
-		{[]string{"north "}, ErrSignatureDoesNotMatch},
-		{[]string{" "}, ErrSignatureDoesNotMatch},
-		{[]string{"north\t"}, ErrSignatureDoesNotMatch},
-		{[]string{"south\twest"}, ErrSignatureDoesNotMatch},
-		{[]string{"\u00a0north"}, ErrSignatureDoesNotMatch},
-		{[]string{"north\u00a0east"}, ErrSignatureDoesNotMatch},
-		{[]string{"north", "south\u2003"}, ErrSignatureDoesNotMatch},
-		{[]string{"north\u2003east"}, ErrSignatureDoesNotMatch},
-		{[]string{"north\u3000east"}, ErrSignatureDoesNotMatch},
-		{[]string{"north\u0085east"}, ErrSignatureDoesNotMatch},
+	for _, values := range [][]string{
+		{"north east"},
+		{"north  east", "south west"},
+		{""},
+		{"nörth-éast"},
+		{" north"},
+		{"north\t"},
+		{"south\twest"},
+		{"\u00a0north"},
+		{"north\u00a0east"},
+		{"north", "south\u2003"},
+		{"north\u3000east"},
+		{"north\u0085east"},
 	} {
 		r := &http.Request{Host: "storage.example.org", Header: make(http.Header)}
-		for _, v := range tc.values {
+		for _, v := range values {
 			r.Header.Add("X-Label", v)
 		}
 		headers, code := extractSignedHeaders(signed, r)
-		if code != tc.want {
-			t.Errorf("values %q: got %v, want %v", tc.values, code, tc.want)
-		} else if code == ErrNone && !slices.Equal(headers.Values("X-Label"), tc.values) {
-			t.Errorf("got values %q, want %q", headers.Values("X-Label"), tc.values)
+		if code != ErrNone {
+			t.Errorf("values %q: got %v, want accepted", values, code)
+		} else if !slices.Equal(headers.Values("X-Label"), values) {
+			t.Errorf("got values %q, want %q", headers.Values("X-Label"), values)
 		}
 	}
 

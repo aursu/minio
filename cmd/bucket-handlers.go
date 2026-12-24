@@ -406,6 +406,13 @@ func (api objectAPIHandlers) ListBucketsHandler(w http.ResponseWriter, r *http.R
 	writeSuccessResponseXML(w, encodedSuccessResponse)
 }
 
+// maxDeleteObjectsBody bounds a DeleteObjects body: maxDeleteList keys of
+// at most 1024 bytes, each byte XML-escaped at worst ("&quot;", 6 bytes),
+// plus 256 bytes of markup, version ID and indentation per entry. The
+// body is read before a refused caller is answered, so the bound is what
+// an anonymous request can make a node hold (fork note 238).
+const maxDeleteObjectsBody = maxDeleteList * (6*1024 + 256)
+
 // DeleteMultipleObjectsHandler - deletes multiple objects.
 func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := newContext(r, w, "DeleteMultipleObjects")
@@ -435,10 +442,7 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 		return
 	}
 
-	// The max. XML contains 100000 object names (each at most 1024 bytes long) + XML overhead
-	const maxBodySize = 2 * 100000 * 1024
-
-	if r.ContentLength > maxBodySize {
+	if r.ContentLength > maxDeleteObjectsBody {
 		writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrEntityTooLarge), r.URL)
 		return
 	}
@@ -450,7 +454,7 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 	// readRequestBody reads it to its end so that they compare (fork note 205).
 	checkRequestAuthType(ctx, r, policy.DeleteObjectAction, bucket, "")
 
-	body, err := readRequestBody(r, maxBodySize)
+	body, err := readRequestBody(r, maxDeleteObjectsBody)
 	if err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
@@ -458,7 +462,7 @@ func (api objectAPIHandlers) DeleteMultipleObjectsHandler(w http.ResponseWriter,
 
 	// Unmarshal list of keys to be deleted.
 	deleteObjectsReq := &DeleteObjectsRequest{}
-	if err := xmlDecoder(bytes.NewReader(body), deleteObjectsReq, maxBodySize); err != nil {
+	if err := xmlDecoder(bytes.NewReader(body), deleteObjectsReq, maxDeleteObjectsBody); err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
 	}

@@ -238,9 +238,8 @@ func (r *BatchJobKeyRotateV1) KeyRotate(ctx context.Context, api ObjectLayer, ob
 	}
 
 	if (sseKMS || sseS3) && r.Encryption.Type == ssekms {
-		if err = r.Encryption.Validate(); err != nil {
-			return err
-		}
+		// Start parsed the context before the workers; they only read it
+		// (fork note 240).
 		newKeyID = strings.TrimPrefix(r.Encryption.Key, crypto.ARNPrefix)
 		newKeyContext = r.Encryption.kmsContext
 	}
@@ -298,6 +297,16 @@ func (r *BatchJobKeyRotateV1) Start(ctx context.Context, api ObjectLayer, job Ba
 	}
 	if ri.Complete {
 		return nil
+	}
+
+	// The KMS context is parsed once, before the workers share the job:
+	// Validate writes it, and called per object it raced with the other
+	// workers' reads (fork note 240). The context is not stored with the
+	// job, so a resumed job parses it here as well.
+	if r.Encryption.Type == ssekms {
+		if err := r.Encryption.Validate(); err != nil {
+			return err
+		}
 	}
 
 	globalBatchJobsMetrics.save(job.ID, ri)

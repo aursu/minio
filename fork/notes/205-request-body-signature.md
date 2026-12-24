@@ -93,7 +93,9 @@ The code is upstream's.
   the body and still does not.
 - Admin bodies read with `io.ReadAll` or `madmin.DecryptData`, bucket
   policy, STS forms and object data were already read to the end and are
-  unchanged.
+  unchanged. Corrected by note 239: the bucket policy and
+  `add-canned-policy` were read to their `Content-Length`, which is the
+  end only over HTTP/1.1; they now use `readRequestBody`.
 
 ## Tests
 
