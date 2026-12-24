@@ -587,10 +587,9 @@ func LookupSite(siteKV KVS, regionKV KVS) (s Site, err error) {
 	if err = CheckValidKeys(SiteSubSys, siteKV, DefaultSiteKVS); err != nil {
 		return s, err
 	}
+	// MINIO_REGION_NAME is not read: the server warns that it has no
+	// effect (note 257).
 	region := env.Get(EnvRegion, "")
-	if region == "" {
-		env.Get(EnvRegionName, "")
-	}
 	if region == "" {
 		region = env.Get(EnvSiteRegion, siteKV.Get(RegionKey))
 	}

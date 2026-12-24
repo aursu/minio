@@ -1022,6 +1022,14 @@ func serverMain(ctx *cli.Context) {
 		if !globalServerCtxt.StrictS3Compat {
 			warnings = append(warnings, color.YellowBold("Strict AWS S3 compatible incoming PUT, POST content payload validation is turned off, caution is advised do not use in production"))
 		}
+
+		// Settings the server accepts but no longer reads (note 257).
+		globalServerConfigMu.RLock()
+		ignored := ignoredSettingsWarnings(globalServerConfig)
+		globalServerConfigMu.RUnlock()
+		for _, msg := range ignored {
+			warnings = append(warnings, color.YellowBold(msg))
+		}
 	})
 	if globalActiveCred.Equal(auth.DefaultCredentials) {
 		// Never format the credentials: Credentials.String() includes the
