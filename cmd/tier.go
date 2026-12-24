@@ -60,6 +60,12 @@ var (
 		StatusCode: http.StatusBadRequest,
 	}
 
+	errTierBackendIsSelf = AdminError{
+		Code:       "XMinioAdminTierBackendIsSelf",
+		Message:    "Specified remote tier is this deployment",
+		StatusCode: http.StatusBadRequest,
+	}
+
 	errTierBackendNotEmpty = AdminError{
 		Code:       "XMinioAdminTierBackendNotEmpty",
 		Message:    "Specified remote backend is not empty",
@@ -210,11 +216,10 @@ func (config *TierConfigMgr) isTierNameInUse(tierName string) (madmin.TierType, 
 	return madmin.Unsupported, false
 }
 
-// Add adds tier to config if it passes all validations.
+// Add adds tier to config if it passes all validations. The backend is
+// probed without the lock: a probe that reaches this deployment is a PUT
+// here, and every PUT reads the tiers (fork note 251).
 func (config *TierConfigMgr) Add(ctx context.Context, tier madmin.TierConfig, ignoreInUse bool) error {
-	config.Lock()
-	defer config.Unlock()
-
 	// check if tier name is in all caps
 	tierName := tier.Name
 	if tierName != strings.ToUpper(tierName) {
@@ -222,13 +227,22 @@ func (config *TierConfigMgr) Add(ctx context.Context, tier madmin.TierConfig, ig
 	}
 
 	// check if tier name already in use
-	if _, exists := config.isTierNameInUse(tierName); exists {
+	config.RLock()
+	_, exists := config.isTierNameInUse(tierName)
+	config.RUnlock()
+	if exists {
 		return errTierAlreadyExists
 	}
 
 	d, err := newWarmBackend(ctx, tier, true)
 	if err != nil {
 		return err
+	}
+
+	if self, err := tierIsThisDeployment(ctx, d); err != nil {
+		return err
+	} else if self {
+		return errTierBackendIsSelf
 	}
 
 	if !ignoreInUse {
@@ -242,10 +256,44 @@ func (config *TierConfigMgr) Add(ctx context.Context, tier madmin.TierConfig, ig
 		}
 	}
 
+	config.Lock()
+	defer config.Unlock()
+	if _, exists := config.isTierNameInUse(tierName); exists {
+		return errTierAlreadyExists // added while this one was probed
+	}
 	config.Tiers[tierName] = tier
 	config.drivercache[tierName] = d
 
 	return nil
+}
+
+// tierIsThisDeployment tells whether a MinIO or S3 tier writes to this
+// deployment: an object written through it with a new name is then here
+// at once (fork note 252). A tier on its own deployment loses the data
+// it holds when the lifecycle of its bucket expires it, and its probe
+// blocked every PUT (note 251).
+func tierIsThisDeployment(ctx context.Context, d WarmBackend) (bool, error) {
+	var s3 *warmBackendS3
+	switch b := d.(type) {
+	case *warmBackendMinIO:
+		s3 = &b.warmBackendS3
+	case *warmBackendS3:
+		s3 = b
+	default:
+		return false, nil
+	}
+	objAPI := newObjectLayerFn()
+	if objAPI == nil {
+		return false, errServerNotInitialized
+	}
+	name := probeObject + "-" + mustGetUUID()
+	rv, err := d.Put(ctx, name, strings.NewReader("MinIO"), 5)
+	if err != nil {
+		return false, tierPermErr{Op: tierPut, Err: err}
+	}
+	defer d.Remove(ctx, name, rv)
+	_, err = objAPI.GetObjectInfo(ctx, s3.Bucket, s3.getDest(name), ObjectOptions{})
+	return err == nil, nil
 }
 
 // Remove removes tier if it is empty.
@@ -321,17 +369,17 @@ func (config *TierConfigMgr) ListTiers() []madmin.TierConfig {
 }
 
 // Edit replaces the credentials of the remote tier specified by tierName with creds.
+// The backend is probed without the lock, as in Add (fork note 251).
 func (config *TierConfigMgr) Edit(ctx context.Context, tierName string, creds madmin.TierCreds) error {
-	config.Lock()
-	defer config.Unlock()
-
 	// check if tier by this name exists
+	config.RLock()
 	tierType, exists := config.isTierNameInUse(tierName)
+	cfg := tierConfigCopy(config.Tiers[tierName])
+	config.RUnlock()
 	if !exists {
 		return errTierNotFound
 	}
 
-	cfg := config.Tiers[tierName]
 	switch tierType {
 	case madmin.S3:
 		if creds.AWSRole {
@@ -375,9 +423,37 @@ func (config *TierConfigMgr) Edit(ctx context.Context, tierName string, creds ma
 	if err != nil {
 		return err
 	}
+	config.Lock()
+	defer config.Unlock()
+	if _, exists := config.isTierNameInUse(tierName); !exists {
+		return errTierNotFound // removed while this one was probed
+	}
 	config.Tiers[tierName] = cfg
 	config.drivercache[tierName] = d
 	return nil
+}
+
+// tierConfigCopy copies cfg with its backend's settings, which madmin
+// keeps behind pointers: Edit changes the copy, and the stored tier only
+// when the new credentials work (fork note 251).
+func tierConfigCopy(cfg madmin.TierConfig) madmin.TierConfig {
+	if cfg.S3 != nil {
+		s3 := *cfg.S3
+		cfg.S3 = &s3
+	}
+	if cfg.Azure != nil {
+		az := *cfg.Azure
+		cfg.Azure = &az
+	}
+	if cfg.GCS != nil {
+		gcs := *cfg.GCS
+		cfg.GCS = &gcs
+	}
+	if cfg.MinIO != nil {
+		m := *cfg.MinIO
+		cfg.MinIO = &m
+	}
+	return cfg
 }
 
 // Bytes returns msgpack encoded config with format and version headers.
