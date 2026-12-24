@@ -1412,6 +1412,9 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	}
 
 	var compressMetadata map[string]string
+	// The plain bytes of a compressed copy: its server-side checksum is of
+	// them, not of the compressed stream (fork note 246).
+	var plainReader *hash.Reader
 	// No need to compress for remote etcd calls
 	// Pass the decompressed stream to such calls.
 	isDstCompressed := !replicaSelfCopy && isCompressible(r.Header, dstObject) &&
@@ -1423,7 +1426,12 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		compressMetadata[ReservedMetadataPrefix+"compression"] = compressionAlgorithmV2
 		compressMetadata[ReservedMetadataPrefix+"actual-size"] = strconv.FormatInt(actualSize, 10)
 
-		reader = etag.NewReader(ctx, reader, nil, nil)
+		plainReader, err = hash.NewReader(ctx, reader, actualSize, "", "", actualSize)
+		if err != nil {
+			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+			return
+		}
+		reader = etag.NewReader(ctx, plainReader, nil, nil)
 		wantEncryption := crypto.Requested(r.Header)
 		s2c, cb := newS2CompressReader(reader, actualSize, wantEncryption)
 		dstOpts.IndexCB = cb
@@ -1443,6 +1451,11 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	}
 
 	pReader := NewPutObjReader(srcInfo.Reader)
+	// The reader whose server-side checksum the copy stores.
+	checksumReader := srcInfo.Reader
+	if plainReader != nil {
+		pReader.rawReader, checksumReader = plainReader, plainReader
+	}
 
 	// Handle encryption
 	encMetadata := make(map[string]string)
@@ -1544,7 +1557,7 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		headerChecksumType := hash.NewChecksumHeader(r.Header)
 		if headerChecksumType.IsSet() {
 			dstOpts.WantServerSideChecksumType = headerChecksumType.Base()
-			srcInfo.Reader.AddServerSideChecksumHasher(headerChecksumType)
+			checksumReader.AddServerSideChecksumHasher(headerChecksumType)
 			dstOpts.WantChecksum = nil
 		} else {
 			// Check the source object for checksum.
@@ -1567,14 +1580,14 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 				// to compute it server-side, with the same type as the source object.
 				if dstOpts.WantChecksum != nil && dstOpts.WantChecksum.Type.IsMultipartComposite() {
 					dstOpts.WantServerSideChecksumType = dstOpts.WantChecksum.Type.Base()
-					srcInfo.Reader.AddServerSideChecksumHasher(dstOpts.WantServerSideChecksumType)
+					checksumReader.AddServerSideChecksumHasher(dstOpts.WantServerSideChecksumType)
 					dstOpts.WantChecksum = nil
 				}
 			} else {
 				// S3: All copied objects without checksums and specified destination checksum algorithms
 				// automatically gain a CRC-64NVME checksum algorithm.
 				dstOpts.WantServerSideChecksumType = hash.ChecksumCRC64NVME
-				srcInfo.Reader.AddServerSideChecksumHasher(dstOpts.WantServerSideChecksumType)
+				checksumReader.AddServerSideChecksumHasher(dstOpts.WantServerSideChecksumType)
 				dstOpts.WantChecksum = nil
 			}
 		}
