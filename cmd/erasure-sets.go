@@ -847,17 +847,24 @@ func (s *erasureSets) GetObjectInfo(ctx context.Context, bucket, object string, 
 	return set.GetObjectInfo(ctx, bucket, object, opts)
 }
 
+// deletePrefix deletes the prefix in every set. A set that could not
+// delete it, without write quorum, keeps its part of the prefix, which
+// heal writes back to all its drives: the caller gets that set's error
+// (fork note 244).
 func (s *erasureSets) deletePrefix(ctx context.Context, bucket string, prefix string) error {
+	errs := make([]error, len(s.sets))
 	var wg sync.WaitGroup
-	wg.Add(len(s.sets))
-	for _, s := range s.sets {
-		go func(s *erasureObjects) {
-			defer wg.Done()
-			// This is a force delete, no reason to throw errors.
-			s.DeleteObject(ctx, bucket, prefix, ObjectOptions{DeletePrefix: true})
-		}(s)
+	for i, set := range s.sets {
+		wg.Go(func() {
+			_, errs[i] = set.DeleteObject(ctx, bucket, prefix, ObjectOptions{DeletePrefix: true})
+		})
 	}
 	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

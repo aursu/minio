@@ -1412,6 +1412,9 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	}
 
 	var compressMetadata map[string]string
+	// The plain bytes of a compressed copy: its server-side checksum is of
+	// them, not of the compressed stream (fork note 246).
+	var plainReader *hash.Reader
 	// No need to compress for remote etcd calls
 	// Pass the decompressed stream to such calls.
 	isDstCompressed := !replicaSelfCopy && isCompressible(r.Header, dstObject) &&
@@ -1423,7 +1426,16 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		compressMetadata[ReservedMetadataPrefix+"compression"] = compressionAlgorithmV2
 		compressMetadata[ReservedMetadataPrefix+"actual-size"] = strconv.FormatInt(actualSize, 10)
 
-		reader = etag.NewReader(ctx, reader, nil, nil)
+		plainReader, err = hash.NewReader(ctx, reader, actualSize, "", "", actualSize)
+		if err != nil {
+			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+			return
+		}
+		// The compressor starts reading at once: its hasher is set now.
+		if t := copyServerSideChecksumType(r.Header, srcInfo); t.IsSet() {
+			plainReader.AddServerSideChecksumHasher(t)
+		}
+		reader = etag.NewReader(ctx, plainReader, nil, nil)
 		wantEncryption := crypto.Requested(r.Header)
 		s2c, cb := newS2CompressReader(reader, actualSize, wantEncryption)
 		dstOpts.IndexCB = cb
@@ -1443,6 +1455,13 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	}
 
 	pReader := NewPutObjReader(srcInfo.Reader)
+	// The reader whose server-side checksum the copy stores; a compressed
+	// copy's has its hasher already.
+	addChecksumHasher := srcInfo.Reader.AddServerSideChecksumHasher
+	if plainReader != nil {
+		pReader.rawReader = plainReader
+		addChecksumHasher = func(hash.ChecksumType) {}
+	}
 
 	// Handle encryption
 	encMetadata := make(map[string]string)
@@ -1544,7 +1563,7 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 		headerChecksumType := hash.NewChecksumHeader(r.Header)
 		if headerChecksumType.IsSet() {
 			dstOpts.WantServerSideChecksumType = headerChecksumType.Base()
-			srcInfo.Reader.AddServerSideChecksumHasher(headerChecksumType)
+			addChecksumHasher(headerChecksumType)
 			dstOpts.WantChecksum = nil
 		} else {
 			// Check the source object for checksum.
@@ -1567,14 +1586,14 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 				// to compute it server-side, with the same type as the source object.
 				if dstOpts.WantChecksum != nil && dstOpts.WantChecksum.Type.IsMultipartComposite() {
 					dstOpts.WantServerSideChecksumType = dstOpts.WantChecksum.Type.Base()
-					srcInfo.Reader.AddServerSideChecksumHasher(dstOpts.WantServerSideChecksumType)
+					addChecksumHasher(dstOpts.WantServerSideChecksumType)
 					dstOpts.WantChecksum = nil
 				}
 			} else {
 				// S3: All copied objects without checksums and specified destination checksum algorithms
 				// automatically gain a CRC-64NVME checksum algorithm.
 				dstOpts.WantServerSideChecksumType = hash.ChecksumCRC64NVME
-				srcInfo.Reader.AddServerSideChecksumHasher(dstOpts.WantServerSideChecksumType)
+				addChecksumHasher(dstOpts.WantServerSideChecksumType)
 				dstOpts.WantChecksum = nil
 			}
 		}
@@ -4000,4 +4019,23 @@ func (api objectAPIHandlers) PostRestoreObjectHandler(w http.ResponseWriter, r *
 			Host:       handlers.GetSourceIP(r),
 		})
 	}()
+}
+
+// copyServerSideChecksumType is the checksum CopyObjectHandler computes for
+// a copy, as its decision below the compression decides it: the requested
+// algorithm, the base of a source's composite checksum, CRC64NVME for a
+// source without one; none when the source's checksum is kept. A
+// compressed copy needs it before its compressor starts (fork note 246).
+func copyServerSideChecksumType(h http.Header, srcInfo ObjectInfo) hash.ChecksumType {
+	if t := hash.NewChecksumHeader(h); t.IsSet() {
+		return t
+	}
+	cs, _ := srcInfo.decryptChecksum(h)
+	if cs == nil {
+		return hash.ChecksumCRC64NVME
+	}
+	if want := hash.ChecksumFromBytes(cs); want != nil && want.Type.IsMultipartComposite() {
+		return want.Type.Base()
+	}
+	return hash.ChecksumNone
 }
