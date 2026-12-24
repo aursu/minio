@@ -587,10 +587,9 @@ func LookupSite(siteKV KVS, regionKV KVS) (s Site, err error) {
 	if err = CheckValidKeys(SiteSubSys, siteKV, DefaultSiteKVS); err != nil {
 		return s, err
 	}
+	// MINIO_REGION_NAME is not read: the server warns that it has no
+	// effect (note 257).
 	region := env.Get(EnvRegion, "")
-	if region == "" {
-		env.Get(EnvRegionName, "")
-	}
 	if region == "" {
 		region = env.Get(EnvSiteRegion, siteKV.Get(RegionKey))
 	}
@@ -917,7 +916,7 @@ func GetSubSys(s string) (subSys string, inputs []string, tgt string, e error) {
 func kvFields(input string, keys []string) []string {
 	valueIndexes := make([]int, 0, len(keys))
 	for _, key := range keys {
-		i := strings.Index(input, key+KvSeparator)
+		i := kvKeyIndex(input, key)
 		if i == -1 {
 			continue
 		}
@@ -935,6 +934,24 @@ func kvFields(input string, keys []string) []string {
 		}
 	}
 	return fields
+}
+
+// kvKeyIndex returns where "key=" starts in input as a whole key: at the
+// start of input or after white space, so "speed=" is not found inside
+// "idle_speed=" or inside a value (note 255). It returns -1 if there is none.
+func kvKeyIndex(input, key string) int {
+	field := key + KvSeparator
+	for start := 0; ; {
+		i := strings.Index(input[start:], field)
+		if i == -1 {
+			return -1
+		}
+		i += start
+		if i == 0 || strings.IndexByte(" \t\r\n", input[i-1]) != -1 {
+			return i
+		}
+		start = i + 1
+	}
 }
 
 // SetKVS - set specific key values per sub-system.

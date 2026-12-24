@@ -232,7 +232,7 @@ func LookupConfig(kvs config.KVS) (cfg Config, err error) {
 	}
 
 	disableODirect := env.Get(EnvAPIDisableODirect, kvs.Get(apiDisableODirect)) == config.EnableOn
-	enableODirect := env.Get(EnvAPIODirect, kvs.Get(apiODirect)) == config.EnableOn
+	enableODirect := env.Get(EnvAPIODirect, kvs.GetWithDefault(apiODirect, DefaultKVS)) == config.EnableOn
 	gzipObjects := env.Get(EnvAPIGzipObjects, kvs.Get(apiGzipObjects)) == config.EnableOn
 	rootAccess := env.Get(EnvAPIRootAccess, kvs.Get(apiRootAccess)) == config.EnableOn
 	signatureV2, err := config.ParseBool(env.Get(EnvAPISignatureV2, kvs.GetWithDefault(apiSignatureV2, DefaultKVS)))
@@ -241,7 +241,8 @@ func LookupConfig(kvs config.KVS) (cfg Config, err error) {
 	}
 
 	cfg = Config{
-		EnableODirect: enableODirect || !disableODirect,
+		// Either switch turns O_DIRECT off (note 256).
+		EnableODirect: enableODirect && !disableODirect,
 		GzipObjects:   gzipObjects,
 		RootAccess:    rootAccess,
 		SignatureV2:   signatureV2,

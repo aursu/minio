@@ -123,7 +123,6 @@ func LookupConfig(kvs config.KVS) (Config, error) {
 	}
 
 	compressExtensions := env.Get(EnvCompressExtensions, kvs.Get(Extensions))
-	compressExtensionsLegacy := env.Get(EnvCompressExtensionsLegacy, "")
 	compressMimeTypes := env.Get(EnvCompressMimeTypes, kvs.Get(MimeTypes))
 	compressMimeTypesLegacy1 := env.Get(EnvCompressMimeTypesLegacy1, "")
 	compressMimeTypesLegacy2 := env.Get(EnvCompressMimeTypesLegacy2, "")
@@ -135,13 +134,8 @@ func LookupConfig(kvs config.KVS) (Config, error) {
 		cfg.Extensions = extensions
 	}
 
-	if compressExtensionsLegacy != "" {
-		extensions, err := parseCompressIncludes(compressExtensions)
-		if err != nil {
-			return cfg, fmt.Errorf("%s: Invalid MINIO_COMPRESS_EXTENSIONS value (`%s`)", err, extensions)
-		}
-		cfg.Extensions = extensions
-	}
+	// MINIO_COMPRESS_EXTENSIONS is not read: the server warns that it has
+	// no effect (note 257).
 
 	if compressMimeTypes != "" {
 		mimeTypes, err := parseCompressIncludes(compressMimeTypes)

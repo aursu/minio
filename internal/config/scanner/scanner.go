@@ -145,16 +145,8 @@ func LookupConfig(kvs config.KVS) (cfg Config, err error) {
 		return cfg, fmt.Errorf("unknown value: '%s'", idleSpeed)
 	}
 
-	// Stick to loading deprecated config/env if they are already set, and the Speed value
-	// has not been changed from its "default" value, if it has been changed honor new settings.
-	if kvs.GetWithDefault(Speed, DefaultKVS) == "default" {
-		if kvs.Get(Delay) != "" && kvs.Get(MaxWait) != "" {
-			if err = lookupDeprecatedScannerConfig(kvs, &cfg); err != nil {
-				return cfg, err
-			}
-		}
-	}
-
+	// delay, max_wait and cycle are not read: speed below sets all three,
+	// and the server warns that they have no effect (note 257).
 	switch speed := env.Get(EnvSpeed, kvs.GetWithDefault(Speed, DefaultKVS)); speed {
 	case "fastest":
 		cfg.Delay, cfg.MaxWait, cfg.Cycle = 0, 0, time.Second
@@ -171,32 +163,4 @@ func LookupConfig(kvs config.KVS) (cfg Config, err error) {
 	}
 
 	return cfg, nil
-}
-
-func lookupDeprecatedScannerConfig(kvs config.KVS, cfg *Config) (err error) {
-	delay := env.Get(EnvDelayLegacy, "")
-	if delay == "" {
-		delay = env.Get(EnvDelay, kvs.GetWithDefault(Delay, DefaultKVS))
-	}
-	cfg.Delay, err = strconv.ParseFloat(delay, 64)
-	if err != nil {
-		return err
-	}
-	maxWait := env.Get(EnvMaxWaitLegacy, "")
-	if maxWait == "" {
-		maxWait = env.Get(EnvMaxWait, kvs.GetWithDefault(MaxWait, DefaultKVS))
-	}
-	cfg.MaxWait, err = time.ParseDuration(maxWait)
-	if err != nil {
-		return err
-	}
-	cycle := env.Get(EnvCycle, kvs.GetWithDefault(Cycle, DefaultKVS))
-	if cycle == "" {
-		cycle = "1m"
-	}
-	cfg.Cycle, err = time.ParseDuration(cycle)
-	if err != nil {
-		return err
-	}
-	return nil
 }
