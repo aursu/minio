@@ -20,7 +20,6 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"net/http"
 
 	humanize "github.com/dustin/go-humanize"
@@ -78,7 +77,10 @@ func (api objectAPIHandlers) PutBucketPolicyHandler(w http.ResponseWriter, r *ht
 		return
 	}
 
-	bucketPolicyBytes, err := io.ReadAll(io.LimitReader(r.Body, r.ContentLength))
+	// Read to the end, so the signed payload hash is compared also over
+	// HTTP/2, where a read of exactly Content-Length bytes never reaches
+	// io.EOF (fork note 239).
+	bucketPolicyBytes, err := readRequestBody(r, maxBucketPolicySize)
 	if err != nil {
 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
 		return
