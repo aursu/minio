@@ -489,7 +489,7 @@ var (
 		},
 		config.HelpKV{
 			Key:         target.NATSPingInterval,
-			Description: "client ping commands interval in s,m,h,d. Disabled by default",
+			Description: "interval of the client's pings to the server, e.g. 60s or 2m (a plain number is seconds); 0 keeps the NATS client's default of 2m",
 			Optional:    true,
 			Type:        "duration",
 		},

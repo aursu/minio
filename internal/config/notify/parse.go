@@ -968,7 +968,7 @@ func GetNotifyNATS(natsKVS map[string]config.KVS, rootCAs *x509.CertPool) (map[s
 			pingIntervalEnv = pingIntervalEnv + config.Default + k
 		}
 
-		pingInterval, err := strconv.ParseInt(env.Get(pingIntervalEnv, kv.Get(target.NATSPingInterval)), 10, 64)
+		pingInterval, err := parseNATSPingInterval(env.Get(pingIntervalEnv, kv.Get(target.NATSPingInterval)))
 		if err != nil {
 			return nil, err
 		}
@@ -1826,4 +1826,21 @@ func GetNotifyAMQP(amqpKVS map[string]config.KVS) (map[string]target.AMQPArgs, e
 		amqpTargets[k] = amqpArgs
 	}
 	return amqpTargets, nil
+}
+
+// parseNATSPingInterval reads ping_interval in seconds: a duration such as
+// "60s" or "2m", or a plain number of seconds, as the key took before; 0
+// or nothing keeps the NATS client's default (fork note 254).
+func parseNATSPingInterval(value string) (int64, error) {
+	if value == "" {
+		return 0, nil
+	}
+	if n, err := strconv.ParseInt(value, 10, 64); err == nil && n >= 0 {
+		return n, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d < 0 || (d > 0 && d < time.Second) {
+		return 0, fmt.Errorf("invalid %s %q: expecting a duration of at least 1s, such as 60s or 2m, or a number of seconds", target.NATSPingInterval, value)
+	}
+	return int64(d / time.Second), nil
 }
