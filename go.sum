@@ -74,8 +74,8 @@ github.com/araddon/dateparse v0.0.0-20210429162001-6b43995a97de/go.mod h1:DCaWoU
 github.com/armon/consul-api v0.0.0-20180202201655-eb2c6b5be1b6/go.mod h1:grANhF5doyWs3UAsr3K4I6qtAmlQcZDesFNEHPZAzj8=
 github.com/armon/go-metrics v0.4.1 h1:hR91U9KYmb6bLBYLQjyM+3j+rcd/UhE+G78SFnF8gJA=
 github.com/armon/go-metrics v0.4.1/go.mod h1:E6amYzXo6aW1tqzoZGT755KkbgrJsSdpwZ+3JqfkOG4=
-github.com/aursu/console v1.7.7-0.20261222201259-8e3e663ab9d0 h1:5Da+7oKmiwmhuVME4tKhuFB6ofjUsHL7AMBSLfHgC5A=
-github.com/aursu/console v1.7.7-0.20261222201259-8e3e663ab9d0/go.mod h1:ksJizRjdlR050nEnJzZn6z3HcxxvjbsD3M4HFlAzZbw=
+github.com/aursu/console v1.7.7-0.20261224211848-e69a7e637f2c h1:QDVhtWFNWLif9HiadREZH4plbR9+RGVncmcGcZmVNGQ=
+github.com/aursu/console v1.7.7-0.20261224211848-e69a7e637f2c/go.mod h1:ksJizRjdlR050nEnJzZn6z3HcxxvjbsD3M4HFlAzZbw=
 github.com/aursu/mc v0.0.0-20261223223414-08525c0d0014 h1:3xSrrsQ5sGTPMyyZfYFajE8YFC5F74w1I5LxyHBoLZQ=
 github.com/aursu/mc v0.0.0-20261223223414-08525c0d0014/go.mod h1:e81PoPsp2gYfsAlnZ6I7ntVfPbjohsxFjbgrhpxf1UI=
 github.com/aursu/minio-madmin-go/v3 v3.0.110-aursu.3 h1:dWX7dGY1bjbPmwAlwssBu8+4MG9MwcvGu6E23USIZ1I=
