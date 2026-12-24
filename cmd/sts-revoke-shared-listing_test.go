@@ -149,14 +149,14 @@ func revokeResult(ctx context.Context, store *IAMStoreSys, revokeType string) <-
 	return ch
 }
 
-// receiveWithin returns the error sent on ch within d, or reports that
-// none came.
-func receiveWithin(ch <-chan error, d time.Duration) (error, bool) {
+// receiveWithin returns the error sent on ch within d; ok is false if none
+// came.
+func receiveWithin(ch <-chan error, d time.Duration) (ok bool, err error) {
 	select {
-	case err := <-ch:
-		return err, true
+	case err = <-ch:
+		return true, err
 	case <-time.After(d):
-		return nil, false
+		return false, nil
 	}
 }
 
@@ -176,7 +176,7 @@ func TestRevokeTokensLeaderLeaves(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // the call has joined the leader's listing
 
 	cancelLeader()
-	err, ok := receiveWithin(leader, 5*time.Second)
+	ok, err := receiveWithin(leader, 5*time.Second)
 	close(gated.gate) // on master the leader leaves only now
 	if !ok {
 		t.Fatal("the leader did not leave when its request ended")
@@ -185,7 +185,7 @@ func TestRevokeTokensLeaderLeaves(t *testing.T) {
 		t.Fatalf("the leader: %v, want context.Canceled", err)
 	}
 	for name, ch := range map[string]<-chan error{"first": first, "joined": joined} {
-		if err, ok := receiveWithin(ch, 30*time.Second); !ok || err != nil {
+		if ok, err := receiveWithin(ch, 30*time.Second); !ok || err != nil {
 			t.Fatalf("the %s call: %v (returned %v), want nil", name, err, ok)
 		}
 	}
@@ -205,7 +205,7 @@ func TestRevokeTokensListingTimeout(t *testing.T) {
 	defer func() { stsDiskListingTimeout = saved }()
 
 	for i := 1; i <= 2; i++ {
-		err, ok := receiveWithin(revokeResult(context.Background(), store, ""), 5*time.Second)
+		ok, err := receiveWithin(revokeResult(context.Background(), store, ""), 5*time.Second)
 		if !ok {
 			close(gated.gate) // on master the call returns only now
 			t.Fatalf("call %d: the listing did not end at its timeout", i)
@@ -235,12 +235,12 @@ func TestRevokeTokensStuckListing(t *testing.T) {
 
 	stuck := revokeResult(context.Background(), store, "stuck")
 	waitListings(t, gated, 1)
-	if err, ok := receiveWithin(stuck, 5*time.Second); !ok || !errors.Is(err, context.DeadlineExceeded) {
+	if ok, err := receiveWithin(stuck, 5*time.Second); !ok || !errors.Is(err, context.DeadlineExceeded) {
 		close(gated.gate) // on master the call returns only now
 		t.Fatalf("the call of the stuck listing: %v (returned %v), want context.DeadlineExceeded at the timeout", err, ok)
 	}
 	for i := 1; i <= 2; i++ {
-		err, ok := receiveWithin(revokeResult(context.Background(), store, ""), 5*time.Second)
+		ok, err := receiveWithin(revokeResult(context.Background(), store, ""), 5*time.Second)
 		if !ok {
 			close(gated.gate) // on master the calls return only now
 			t.Fatalf("call %d behind the stuck listing did not end at the timeout", i)
@@ -256,7 +256,7 @@ func TestRevokeTokensStuckListing(t *testing.T) {
 	}
 
 	close(gated.gate)
-	if err, ok := receiveWithin(revokeResult(context.Background(), store, ""), 30*time.Second); !ok || err != nil {
+	if ok, err := receiveWithin(revokeResult(context.Background(), store, ""), 30*time.Second); !ok || err != nil {
 		t.Fatalf("a call after the stuck listing ended: %v (returned %v), want nil", err, ok)
 	}
 	if n := gated.listings.Load(); n != 2 {
