@@ -154,29 +154,75 @@ func healBucketLocal(ctx context.Context, bucket string, opts madmin.HealOpts) (
 	return res, nil
 }
 
+// localDrivesByPool groups the indexes of this node's drives by pool. A
+// bucket made before a pool was added is on the drives of the older pools
+// only: the read quorum of a node's buckets is counted in each pool, and a
+// bucket with quorum in any of them is there (fork note 250).
+func localDrivesByPool(drives []StorageAPI) [][]int {
+	byPool := make(map[int][]int)
+	for i, drive := range drives {
+		if drive == nil {
+			continue
+		}
+		pool := drive.Endpoint().PoolIdx
+		byPool[pool] = append(byPool[pool], i)
+	}
+	pools := make([][]int, 0, len(byPool))
+	for _, indexes := range byPool {
+		pools = append(pools, indexes)
+	}
+	return pools
+}
+
+// unionVols adds to all the volumes of one pool that all lacks.
+func unionVols(all, pool *xsync.MapOf[string, VolInfo]) {
+	pool.Range(func(name string, vi VolInfo) bool {
+		all.LoadOrStore(name, vi)
+		return true
+	})
+}
+
 func listBucketsLocal(ctx context.Context, opts BucketOptions) (buckets []BucketInfo, err error) {
 	globalLocalDrivesMu.RLock()
 	localDrives := cloneDrives(globalLocalDrivesMap)
 	globalLocalDrivesMu.RUnlock()
 
-	quorum := (len(localDrives) / 2)
-
 	buckets = make([]BucketInfo, 0, 32)
 	healBuckets := xsync.NewMapOf[string, VolInfo]()
-
-	// lists all unique buckets across drives.
-	if err := listAllBuckets(ctx, localDrives, healBuckets, quorum); err != nil {
-		return nil, err
-	}
 
 	// include deleted buckets in listBuckets output
 	deletedBuckets := xsync.NewMapOf[string, VolInfo]()
 
-	if opts.Deleted {
-		// lists all deleted buckets across drives.
-		if err := listDeletedBuckets(ctx, localDrives, deletedBuckets, quorum); err != nil {
-			return nil, err
+	// A pool whose drives cannot list is left out; the node fails only
+	// when no pool lists.
+	pools := localDrivesByPool(localDrives)
+	var listed bool
+	for _, indexes := range pools {
+		poolDrives := make([]StorageAPI, len(indexes))
+		for i, index := range indexes {
+			poolDrives[i] = localDrives[index]
 		}
+		quorum := len(poolDrives) / 2
+
+		// lists all unique buckets across drives.
+		poolBuckets := xsync.NewMapOf[string, VolInfo]()
+		if err = listAllBuckets(ctx, poolDrives, poolBuckets, quorum); err != nil {
+			continue
+		}
+
+		// lists all deleted buckets across drives.
+		poolDeleted := xsync.NewMapOf[string, VolInfo]()
+		if opts.Deleted {
+			if err = listDeletedBuckets(ctx, poolDrives, poolDeleted, quorum); err != nil {
+				continue
+			}
+		}
+		unionVols(healBuckets, poolBuckets)
+		unionVols(deletedBuckets, poolDeleted)
+		listed = true
+	}
+	if !listed && len(pools) > 0 {
+		return nil, err
 	}
 
 	healBuckets.Range(func(_ string, volInfo VolInfo) bool {
@@ -245,6 +291,23 @@ func getBucketInfoLocal(ctx context.Context, bucket string, opts BucketOptions) 
 	}
 
 	errs := g.Wait()
+
+	// The bucket is there if the drives of one pool have it by quorum
+	// (fork note 250); otherwise the error of all the drives.
+	for _, indexes := range localDrivesByPool(localDrives) {
+		poolErrs := make([]error, len(indexes))
+		for i, index := range indexes {
+			poolErrs[i] = errs[index]
+		}
+		if reduceReadQuorumErrs(ctx, poolErrs, bucketOpIgnoredErrs, len(poolErrs)/2) != nil {
+			continue
+		}
+		for _, index := range indexes {
+			if errs[index] == nil {
+				return bucketsInfo[index], nil
+			}
+		}
+	}
 	if err := reduceReadQuorumErrs(ctx, errs, bucketOpIgnoredErrs, (len(localDrives) / 2)); err != nil {
 		return BucketInfo{}, err
 	}

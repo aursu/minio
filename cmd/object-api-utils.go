@@ -1254,7 +1254,10 @@ func getDiskInfos(ctx context.Context, disks ...StorageAPI) []*DiskInfo {
 }
 
 // hasSpaceFor returns whether the disks in `di` have space for and object of a given size.
-func hasSpaceFor(di []*DiskInfo, size int64) (bool, error) {
+// A disk without room for its share is left out like an offline one, as
+// long as the disks with room are writeQuorum, the set's write quorum
+// (fork note 249).
+func hasSpaceFor(di []*DiskInfo, size int64, writeQuorum int) (bool, error) {
 	// We multiply the size by 2 to account for erasure coding.
 	size *= 2
 	if size < 0 {
@@ -1262,8 +1265,6 @@ func hasSpaceFor(di []*DiskInfo, size int64) (bool, error) {
 		size = diskAssumeUnknownSize
 	}
 
-	var available uint64
-	var total uint64
 	var nDisks int
 	for _, disk := range di {
 		if disk == nil || disk.Total == 0 {
@@ -1271,8 +1272,6 @@ func hasSpaceFor(di []*DiskInfo, size int64) (bool, error) {
 			continue
 		}
 		nDisks++
-		total += disk.Total
-		available += disk.Total - disk.Used
 	}
 
 	if nDisks < len(di)/2 || nDisks <= 0 {
@@ -1294,17 +1293,25 @@ func hasSpaceFor(di []*DiskInfo, size int64) (bool, error) {
 
 	// Check we have enough on each disk, ignoring diskFillFraction.
 	perDisk := size / int64(nDisks)
+	var available, total uint64
+	var withRoom int
 	for _, disk := range di {
 		if disk == nil || disk.Total == 0 {
 			continue
 		}
 		if !globalIsErasureSD && disk.FreeInodes < diskMinInodes && disk.UsedInodes > 0 {
 			// We have an inode count, but not enough inodes.
-			return false, nil
+			continue
 		}
 		if int64(disk.Free) <= perDisk {
-			return false, nil
+			continue
 		}
+		withRoom++
+		total += disk.Total
+		available += disk.Total - disk.Used
+	}
+	if withRoom < writeQuorum || withRoom == 0 {
+		return false, nil
 	}
 
 	// Make sure we can fit "size" on to the disk without getting above the diskFillFraction
