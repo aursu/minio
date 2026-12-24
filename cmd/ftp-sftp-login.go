@@ -22,8 +22,12 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"sync"
 	"time"
 
+	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/minio/minio/internal/auth"
 	"github.com/minio/minio/internal/logger"
 	xldap "github.com/minio/pkg/v3/ldap"
@@ -111,6 +115,52 @@ type ftpLogin struct {
 	parent         string
 	// An LDAP user, by the DN the login bound as.
 	ldapDN string
+	// The temporary credentials an LDAP user's session made (note 258).
+	sts *ftpSessionSTS
+}
+
+// ftpSessionSTS holds the temporary credentials an LDAP user's FTP session
+// made, and the directory lookup they were made from, so that the session
+// does not make new ones (and a site replication message) for every
+// command (note 258). A nil *ftpSessionSTS keeps nothing.
+type ftpSessionSTS struct {
+	mu         sync.Mutex
+	accessKey  string
+	creds      *credentials.Credentials
+	renewAfter time.Time
+	actualDN   string
+	groups     []string
+	attributes map[string][]string
+}
+
+// reuse returns the kept credentials if the directory lookup is the one
+// they were made from, they are not yet halfway to their expiry, and the
+// server still knows them; nil otherwise.
+func (s *ftpSessionSTS) reuse(ctx context.Context, lookup *xldap.DNSearchResult, groups []string) *credentials.Credentials {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.creds == nil || !UTCNow().Before(s.renewAfter) || lookup.ActualDN != s.actualDN ||
+		!slices.Equal(groups, s.groups) || !maps.EqualFunc(lookup.Attributes, s.attributes, slices.Equal[[]string]) {
+		return nil
+	}
+	if _, ok := globalIAMSys.GetUser(ctx, s.accessKey); !ok {
+		return nil
+	}
+	return s.creds
+}
+
+// keep stores new credentials and the lookup they were made from.
+func (s *ftpSessionSTS) keep(accessKey string, creds *credentials.Credentials, renewAfter time.Time, lookup *xldap.DNSearchResult, groups []string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.accessKey, s.creds, s.renewAfter = accessKey, creds, renewAfter
+	s.actualDN, s.groups, s.attributes = lookup.ActualDN, slices.Clone(groups), maps.Clone(lookup.Attributes)
 }
 
 // loginFromCredentials is the identity of a login with an access key.
