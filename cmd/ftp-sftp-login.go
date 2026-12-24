@@ -47,7 +47,9 @@ var loginLDAP = func() loginDirectory { return &globalIAMSys.LDAPConfig }
 // user with that name, which any user can make collide by creating an
 // access key for himself (fork note 210):
 //   - the password is the service account's secret: the service account,
-//     if the login limits allow it (note 82);
+//     if the login limits allow it (note 82); if they do not, the login
+//     is refused after the same LDAP bind a wrong secret runs, so that its
+//     time does not tell the secret is right (note 241);
 //   - otherwise the LDAP bind decides; the service account's limits count
 //     a failure only when the bind fails too, so an LDAP user's logins do
 //     not slow down or lock another user's key, and a key in lockout does
@@ -64,6 +66,11 @@ func passwordLoginLDAP(ctx context.Context, protocol, user string, pass []byte, 
 	hasServiceAccount := err == nil
 	if hasServiceAccount && subtle.ConstantTimeCompare([]byte(sa.Credentials.SecretKey), pass) == 1 {
 		if !checkBuiltinSecret(ctx, protocol, sa.Credentials, pass, clientAddr) {
+			// The bind's result does not matter: the name is the
+			// service account's, whose limits refused it.
+			if _, _, err := loginLDAP().Bind(user, string(pass), clientAddr); err != nil {
+				logLDAPLoginFailure(ctx, err)
+			}
 			return nil, nil, nil, errSFTPServiceAccountRefused
 		}
 		return &sa.Credentials, nil, nil, nil
