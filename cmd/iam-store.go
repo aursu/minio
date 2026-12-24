@@ -817,30 +817,10 @@ func (l *stsDiskListing) load(ctx context.Context, read func(context.Context, ma
 	l.mu.Unlock()
 
 	if lead {
-		// Only the leader of the next listing waits here, so one listing
-		// runs at a time and one more waits.
-		l.mu.Lock()
-		prev := l.running
-		l.mu.Unlock()
-		if prev != nil {
-			<-prev
-		}
-		l.mu.Lock()
-		mine := make(chan struct{})
-		l.running, l.next = mine, nil
-		l.mu.Unlock()
-
-		users := make(map[string]UserIdentity)
-		// The calls that joined need the result even if the leader's
-		// request ends.
-		r.err = read(context.WithoutCancel(ctx), users)
-		r.users = users
-		close(r.done)
-
-		l.mu.Lock()
-		l.running = nil
-		l.mu.Unlock()
-		close(mine)
+		// The listing runs on its own, so that every call, the one that
+		// started it too, can leave when its request ends, and the calls
+		// that joined still get the result (fork note 242).
+		go l.run(context.WithoutCancel(ctx), r, read)
 	}
 
 	select {
@@ -849,6 +829,70 @@ func (l *stsDiskListing) load(ctx context.Context, read func(context.Context, ma
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// stsDiskListingTimeout bounds a shared listing from the call that starts
+// it to its result, its wait for the running listing included: drives that
+// do not answer fail the calls waiting for it, instead of holding every
+// later revocation (fork note 242). A listing of 10,000 sessions took
+// 0.9 s (note 229).
+var stsDiskListingTimeout = 2 * time.Minute
+
+// run makes the listing r, after the running one.
+func (l *stsDiskListing) run(ctx context.Context, r *stsDiskListingResult, read func(context.Context, map[string]UserIdentity) error) {
+	ctx, cancel := context.WithTimeout(ctx, stsDiskListingTimeout)
+	defer cancel()
+
+	// Only the leader of the next listing waits here, so one listing runs
+	// at a time and one more waits.
+	l.mu.Lock()
+	prev := l.running
+	l.mu.Unlock()
+	if prev != nil {
+		select {
+		case <-prev:
+		case <-ctx.Done():
+			// The running listing does not end. This one fails without
+			// a second read beside it; a later call starts the next.
+			l.mu.Lock()
+			if l.next == r {
+				l.next = nil
+			}
+			l.mu.Unlock()
+			r.err = ctx.Err()
+			close(r.done)
+			return
+		}
+	}
+	l.mu.Lock()
+	mine := make(chan struct{})
+	l.running, l.next = mine, nil
+	l.mu.Unlock()
+
+	// The result is due at the deadline even if the drives do not heed it;
+	// the read stays the running listing until it ends.
+	users := make(map[string]UserIdentity)
+	readErr := make(chan error, 1)
+	go func() { readErr <- read(ctx, users) }()
+	select {
+	case err := <-readErr:
+		r.users, r.err = users, err
+		if err != nil && ctx.Err() != nil {
+			r.err = ctx.Err() // not the drives' own cancellation
+		}
+		readErr = nil
+	case <-ctx.Done():
+		r.err = ctx.Err()
+	}
+	close(r.done)
+	if readErr != nil {
+		<-readErr
+	}
+
+	l.mu.Lock()
+	l.running = nil
+	l.mu.Unlock()
+	close(mine)
 }
 
 // HasWatcher - returns if the storage system has a watcher.
