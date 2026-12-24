@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/minio/minio/internal/event"
@@ -201,6 +202,10 @@ func (n NATSArgs) connectNats() (*nats.Conn, error) {
 	}
 	if n.ClientCert != "" && n.ClientKey != "" {
 		connOpts = append(connOpts, nats.ClientCert(n.ClientCert, n.ClientKey))
+	}
+	if n.PingInterval > 0 {
+		// ping_interval, in seconds (fork note 254)
+		connOpts = append(connOpts, nats.PingInterval(time.Duration(n.PingInterval)*time.Second))
 	}
 	return nats.Connect(n.Address.String(), connOpts...)
 }
