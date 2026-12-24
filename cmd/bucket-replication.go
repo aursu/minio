@@ -801,9 +801,12 @@ func putReplicationOpts(ctx context.Context, sc string, objInfo ObjectInfo) (put
 		// Add encrypted CRC to metadata for SSE-C objects.
 		if isSSEC {
 			meta[ReplicationSsecChecksumHeader] = base64.StdEncoding.EncodeToString(objInfo.Checksum)
-		} else {
-			cs, mp := getCRCMeta(objInfo, 0, nil)
-			// Set object checksum.
+		} else if cs, mp := getCRCMeta(objInfo, 0, nil); !isMP || mp {
+			// Set object checksum. A multipart object whose checksum is
+			// not a multipart one does not: it was written before part
+			// checksums were kept (RELEASE.2023-04-28), no target can
+			// verify its value, so it replicates without one (fork note
+			// 248).
 			maps.Copy(meta, cs)
 			isMP = mp
 			if !objInfo.isMultipart() && cs[xhttp.AmzChecksumType] == xhttp.AmzChecksumTypeFullObject {
@@ -1638,6 +1641,17 @@ func replicateObjectWithMultipart(ctx context.Context, c *minio.Core, bucket, ob
 	var uploadedParts []minio.CompletePart
 	// new multipart must not set mtime as it may lead to erroneous cleanups at various intervals.
 	opts.Internal.SourceMTime = time.Time{} // this value is saved properly in CompleteMultipartUpload()
+
+	// A full-object checksum of a multipart object is one value for all of
+	// it: the target's upload must be made for one, or the target computes
+	// a checksum of part checksums and refuses the value at the complete
+	// (fork note 247).
+	objCs, objMP := objInfo.decryptChecksums(0, nil)
+	fullObject := objMP && objCs[xhttp.AmzChecksumType] == xhttp.AmzChecksumTypeFullObject
+	if fullObject {
+		opts.UserMetadata = maps.Clone(opts.UserMetadata)
+		opts.UserMetadata[xhttp.AmzChecksumType] = xhttp.AmzChecksumTypeFullObject
+	}
 	var uploadID string
 	attempts := 1
 	for attempts <= 3 {
@@ -1738,10 +1752,13 @@ func replicateObjectWithMultipart(ctx context.Context, c *minio.Core, bucket, ob
 	cctx, ccancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer ccancel()
 
-	if len(objInfo.Checksum) > 0 {
-		cs, _ := getCRCMeta(objInfo, 0, nil)
+	// A checksum that is not a multipart one is not sent (fork note 248).
+	if cs, mp := getCRCMeta(objInfo, 0, nil); mp {
 		for k, v := range cs {
 			userMeta[k] = strings.Split(v, "-")[0]
+		}
+		if fullObject {
+			userMeta[xhttp.AmzChecksumType] = xhttp.AmzChecksumTypeFullObject
 		}
 	}
 	_, err = c.CompleteMultipartUpload(cctx, bucket, object, uploadID, uploadedParts, minio.PutObjectOptions{
