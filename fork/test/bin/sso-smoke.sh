@@ -129,7 +129,9 @@ for second in $(seq 1 120); do
 done
 [[ -n $ready ]] || { echo "server not ready after 120s"; exit 1; }
 
-login_json="$(curl -fsS http://minio:9001/api/v1/login)"
+# Like a browser, keep the console's cookies: /api/v1/login sets sso-state,
+# which the callback must send back (aursu/console note 34).
+login_json="$(curl -fsS -c console.jar -b console.jar http://minio:9001/api/v1/login)"
 idp_url="$(grep -o '"redirect":"[^"]*"' <<<"$login_json" | head -n 1 |
 	sed 's/^"redirect":"//; s/"$//; s/\\u0026/\&/g')"
 [[ $idp_url == http://keycloak:8080/* ]] || { echo "no IdP redirect in: $login_json"; exit 1; }
@@ -139,10 +141,16 @@ callback="$(curl -sS -c idp.jar -b idp.jar -o /dev/null -w '%{redirect_url}' \
 	--data-urlencode "username=$SSO_USER" --data-urlencode "password=$SSO_PASSWORD" "$action")"
 [[ $callback == http://minio:9001/oauth_callback\?* ]] || { echo "unexpected callback: $callback"; exit 1; }
 query="${callback#*\?}"
-param() { tr '&' '\n' <<<"$query" | sed -n "s/^$1=//p"; }
+# Percent-decoded, as the console's page reads them: the state is base64
+# and can end in "=", sent as %3D (aursu/console note 34).
+urldecode() {
+	local value="${1//+/ }"
+	printf '%b' "${value//%/\\x}"
+}
+param() { urldecode "$(tr '&' '\n' <<<"$query" | sed -n "s/^$1=//p")"; }
 code="$(param code)"
 state="$(param state)"
-auth_status="$(curl -sS -c console.jar -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+auth_status="$(curl -sS -c console.jar -b console.jar -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
 	-d "{\"code\":\"$code\",\"state\":\"$state\"}" http://minio:9001/api/v1/login/oauth2/auth)"
 [[ $auth_status == 204 ]] || { echo "oauth2/auth answered $auth_status"; exit 1; }
 session="$(curl -fsS -b console.jar http://minio:9001/api/v1/session)"

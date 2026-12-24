@@ -289,7 +289,7 @@ require (
 
 replace github.com/minio/console => github.com/aursu/console v1.7.7-0.20261222201259-8e3e663ab9d0
 
-replace github.com/minio/mc => github.com/aursu/mc v0.0.0-20261215012335-fb598dfc1407
+replace github.com/minio/mc => github.com/aursu/mc v0.0.0-20261223223414-08525c0d0014
 
 replace github.com/tinylib/msgp => github.com/aursu/msgp v1.6.5-aursu.3
 
