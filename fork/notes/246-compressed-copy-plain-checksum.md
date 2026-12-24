@@ -10,8 +10,11 @@ compressed: a `hash.Reader` (`plainReader`) is put over the plain source
 stream, before the S2 compressor. The server-side checksum hasher (a
 requested `x-amz-checksum-algorithm`, the CRC64NVME a source without a
 checksum gets, the full-object checksum of a multipart source) is added
-to that reader, and the `PutObjReader`'s raw reader, whose result the
-object layer stores, is that reader. An uncompressed copy is unchanged.
+to that reader when it is made, before the compressor starts reading:
+`copyServerSideChecksumType` gives the type the handler's decision further
+down gives, and that decision adds no second hasher for a compressed copy.
+The `PutObjReader`'s raw reader, whose result the object layer stores, is
+that reader. An uncompressed copy is unchanged.
 
 ## Why
 
@@ -35,6 +38,15 @@ compresses, and was right.
 - **Hash after decompressing again:** a second pass over the data for a
   value the first pass can give.
 
+- **Add the hasher where the decision is made, as for an uncompressed
+  copy:** the first version of this change did that. The compressor's
+  goroutine starts reading when it is made, so the hasher was set while
+  bytes went through: a data race, and bytes the checksum could miss. CI's
+  `-race` run caught it (`TestCopyObjectCompressedChecksum`,
+  `TestAPICopyObjectHandler`). Moving the whole decision before the
+  compression would also change the paths that never reach it (a copy made
+  metadata-only).
+
 ## Limits
 
 - The raw reader also gives the copy's MD5 (`MD5Current`). It was the
@@ -57,8 +69,10 @@ compresses, and was right.
 - Mutations, each caught: the CRC64NVME hasher on the compressed reader
   again; the hasher on the plain reader but the stored result taken from
   the compressed one (no checksum stored).
+- `-race`, three runs of it and `TestAPICopyObjectHandler`: no race (the
+  first version raced, above).
 - Live (home repo `workspace/minio-fork/tools/s4-aursu21/compressed-copy-checksum.sh`,
   log `compressed-copy-checksum-branch.log`), the M5 stand with the branch
-  binary: the `.txt` copies store `0U0Haw==`, `jTEMHQ==` and
+  binary (run again with the race fixed): the `.txt` copies store `0U0Haw==`, `jTEMHQ==` and
   `uncqhx3potw=`, the `.bin` copies' values; aws-cli verifies every GET;
   `part.1` of the `.txt` copy is still 9,983 bytes (compressed).
