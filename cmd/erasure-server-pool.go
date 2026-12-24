@@ -420,6 +420,7 @@ func (z *erasureServerPools) getServerPoolsAvailableSpace(ctx context.Context, b
 	serverPools := make(serverPoolsAvailableSpace, len(z.serverPools))
 
 	storageInfos := make([][]*DiskInfo, len(z.serverPools))
+	writeQuorums := make([]int, len(z.serverPools))
 	nSets := make([]int, len(z.serverPools))
 	g := errgroup.WithNErrs(len(z.serverPools))
 	for index := range z.serverPools {
@@ -432,7 +433,9 @@ func (z *erasureServerPools) getServerPoolsAvailableSpace(ctx context.Context, b
 		nSets[index] = pool.setCount
 		g.Go(func() error {
 			// Get the set where it would be placed.
-			storageInfos[index] = getDiskInfos(ctx, pool.getHashedSet(object).getDisks()...)
+			set := pool.getHashedSet(object)
+			storageInfos[index] = getDiskInfos(ctx, set.getDisks()...)
+			writeQuorums[index] = set.defaultWQuorum()
 			return nil
 		}, index)
 	}
@@ -447,7 +450,7 @@ func (z *erasureServerPools) getServerPoolsAvailableSpace(ctx context.Context, b
 		}
 		var available uint64
 		if !isMinioMetaBucketName(bucket) {
-			if avail, err := hasSpaceFor(zinfo, size); err != nil || !avail {
+			if avail, err := hasSpaceFor(zinfo, size, writeQuorums[i]); err != nil || !avail {
 				serverPools[i] = poolAvailableSpace{Index: i}
 				continue
 			}
@@ -673,8 +676,9 @@ func (z *erasureServerPools) poolHasSpaceFor(ctx context.Context, idx int, bucke
 	if isMinioMetaBucketName(bucket) {
 		return true
 	}
-	infos := getDiskInfos(ctx, z.serverPools[idx].getHashedSet(object).getDisks()...)
-	ok, err := hasSpaceFor(infos, size)
+	set := z.serverPools[idx].getHashedSet(object)
+	infos := getDiskInfos(ctx, set.getDisks()...)
+	ok, err := hasSpaceFor(infos, size, set.defaultWQuorum())
 	return err == nil && ok
 }
 
