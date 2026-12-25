@@ -43,7 +43,7 @@ type rotIDP struct {
 	t       *testing.T
 	keys    map[string]*rsa.PrivateKey
 	mu      sync.Mutex
-	set     []string // published kids; "bad" is a malformed RSA key
+	set     []string // published kids; "bad" is a malformed RSA key, unsupportedJWKs names keys of other types
 	noKeys  bool     // publish a document without a keys array
 	status  int
 	block   chan struct{} // when set, a fetch waits until it is closed
@@ -81,6 +81,10 @@ func newRotIDP(t *testing.T, set ...string) *rotIDP {
 			for _, kid := range idp.set {
 				if kid == "bad" {
 					keys = append(keys, map[string]string{"kty": "RSA", "kid": "bad", "n": "!!!", "e": "AQAB"})
+					continue
+				}
+				if key, ok := unsupportedJWKs[kid]; ok {
+					keys = append(keys, key)
 					continue
 				}
 				k := idp.keys[kid]

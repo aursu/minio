@@ -78,9 +78,11 @@ const (
 var jwksFetchTimeout = 30 * time.Second
 
 // parseAndReplace decodes a JWKS and makes it the provider's key set. The
-// set is replaced only if every key decodes: otherwise the last good set
-// stays. An empty "keys" array clears the set; a document without one is
-// an error.
+// set is replaced only if every key of a supported type decodes: otherwise
+// the last good set stays. Keys of a type or curve the server does not
+// support are left out, unless the set has no other key (fork note 260).
+// An empty "keys" array clears the set; a document without one is an
+// error.
 func (pk *publicKeys) parseAndReplace(roleArn arn.ARN, b io.Reader) error {
 	var jwk JWKS
 	err := json.NewDecoder(b).Decode(&jwk)
@@ -92,15 +94,23 @@ func (pk *publicKeys) parseAndReplace(roleArn arn.ARN, b io.Reader) error {
 	}
 
 	keys := make(map[string]any, len(jwk.Keys))
+	var unsupported []error
 	for _, key := range jwk.Keys {
 		if key == nil {
 			return errors.New("JWKS has a null key")
 		}
 		pkey, err := key.DecodePublicKey()
+		if errors.Is(err, errUnsupportedJWK) {
+			unsupported = append(unsupported, err)
+			continue
+		}
 		if err != nil {
 			return err
 		}
 		keys[key.Kid] = pkey
+	}
+	if len(keys) == 0 && len(unsupported) > 0 {
+		return fmt.Errorf("JWKS has no supported key: %w", errors.Join(unsupported...))
 	}
 
 	pk.Lock()
