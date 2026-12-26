@@ -125,6 +125,15 @@ func newIPIDP(t *testing.T, kid string) *ipIDP {
 	return p
 }
 
+// setUser sets whether the provider knows and enables a user. The server's
+// background purge asks the provider about users at any time, so the map is
+// written under the lock its handler reads it with.
+func (p *ipIDP) setUser(id string, enabled bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.users[id] = enabled
+}
+
 func (p *ipIDP) addKey(t *testing.T, kid string) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -343,7 +352,7 @@ func TestIdentityPurgeAndIssuer(t *testing.T) {
 	}
 	_, _, ivanSTS, ivanOK := e.assumeRole("ivan", "ivan-secret-key", nil)
 	svenSA, svenErr := suite.adm.AddServiceAccount(ctx, madmin.AddServiceAccountReq{TargetUser: "sven"})
-	kc.users["kc-user-here"] = true
+	kc.setUser("kc-user-here", true)
 	kcTok := func(sub string) string {
 		return kc.token(map[string]any{"sub": sub, "aud": "kc-client", "policy": "r4-low"})
 	}

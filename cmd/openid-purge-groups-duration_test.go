@@ -102,7 +102,7 @@ func TestKeycloakPurgeOpenIDParents(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range subjects {
-		kc.users[s.sub] = true
+		kc.setUser(s.sub, true)
 		if s.noIss || s.legacy {
 			iss := kc.srv.URL
 			if s.noIss {
@@ -161,7 +161,7 @@ func TestKeycloakPurgeOpenIDParents(t *testing.T) {
 
 	for _, s := range subjects {
 		if !s.enabled {
-			kc.users[s.sub] = false
+			kc.setUser(s.sub, false)
 		}
 	}
 	kc.mu.Lock()
