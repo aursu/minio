@@ -490,6 +490,15 @@ func (sys *BucketMetadataSys) GetConfig(ctx context.Context, bucket string) (met
 	if err != nil {
 		return meta, false, err
 	}
+	// No metadata was found. A bucket that does not exist is answered with
+	// the defaults, as before, but not cached: nothing removes the entry on
+	// a single node, and anonymous requests can name any number of buckets
+	// (fork note 264).
+	if meta.Created.IsZero() {
+		if _, err := objAPI.GetBucketInfo(ctx, bucket, BucketOptions{}); err != nil {
+			return meta, false, nil
+		}
+	}
 	// A bucket whose metadata the startup scan could not read enters the
 	// cache here. Install its notification rules and replication targets
 	// with it, as concurrentLoad and the refresh do; else the cached entry
