@@ -490,9 +490,24 @@ func (sys *BucketMetadataSys) GetConfig(ctx context.Context, bucket string) (met
 	if err != nil {
 		return meta, false, err
 	}
+	// A bucket whose metadata the startup scan could not read enters the
+	// cache here. Install its notification rules and replication targets
+	// with it, as concurrentLoad and the refresh do; else the cached entry
+	// hides the miss from the refresh and the rules stay missing until a
+	// restart. A newer entry stored meanwhile is kept (fork note 261).
 	sys.Lock()
-	sys.metadataMap[bucket] = meta
+	cur, ok := sys.metadataMap[bucket]
+	stored := !ok || cur.lastUpdate().Before(meta.lastUpdate())
+	if stored {
+		sys.metadataMap[bucket] = meta
+	} else {
+		meta = cur
+	}
 	sys.Unlock()
+	if stored {
+		globalEventNotifier.set(bucket, meta)
+		globalBucketTargetSys.set(bucket, meta)
+	}
 
 	return meta, true, nil
 }
