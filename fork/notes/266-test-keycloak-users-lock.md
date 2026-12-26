@@ -1,4 +1,4 @@
-# 266 — The test Keycloak's user map is written under its lock
+# 266 — Two test races: the test Keycloak's user map, the JWKS max-age wait
 
 Date: 2026-12-26. aursu.21; test code only. Follows note 232.
 
@@ -25,11 +25,31 @@ https://github.com/aursu/minio/pull/314 (job 160577581861):
 
 The server code is not involved.
 
+## The JWKS max-age test
+
+The re-run of the same job failed in another test,
+`TestJWKSMaxAgeFetchDoesNotHoldOthers` (`internal/config/identity/openid`,
+note 192): "a login waited for the fetch of an aged set". The test starts
+one login that fetches the aged key set from a provider that hangs. It
+waits until the provider has counted a fetch, then checks that a second
+login does not wait. But `rotConfig` has already fetched the set once, so
+the wait ended at once. When the second login took the fetch first
+(`TryLock`), it hung on the provider itself. `TestJWKSMaxAge` resets the
+counter after `rotConfig`; this test did not. It now does.
+
+`-count=200 -cpu=1,2` on media-gw:
+
+- before the change, 193 failures before the 20-minute limit ended the
+  run;
+- after it, 400 of 400 passed in 82 s.
+
 ## Alternatives rejected
 
 - **Re-run until green:** the race stays and fails other PRs at random.
 
 ## Tests
+
+- `TestJWKSMaxAgeFetchDoesNotHoldOthers`: see above.
 
 - `go test ./cmd/ -run 'TestKeycloakPurgeOpenIDParents|TestIdentityPurge|Purge' -count=5 -race`:
   pass; `go vet`.
