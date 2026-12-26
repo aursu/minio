@@ -340,7 +340,36 @@ func deleteBucketLocal(ctx context.Context, bucket string, opts DeleteBucketOpti
 		}, index)
 	}
 
-	return reduceWriteQuorumErrs(ctx, g.Wait(), bucketOpIgnoredErrs, (len(localDrives)/2)+1)
+	errs := g.Wait()
+
+	// The write quorum is counted in each pool, as the read quorum of
+	// listBucketsLocal and getBucketInfoLocal is (fork note 262): over all
+	// the node's drives, a delete that left the bucket on half of one
+	// pool's drives answered success while the bucket stayed found. A pool
+	// that never had the bucket does not fail the delete.
+	pools := localDrivesByPool(localDrives)
+	if len(pools) == 0 {
+		return reduceWriteQuorumErrs(ctx, errs, bucketOpIgnoredErrs, (len(localDrives)/2)+1)
+	}
+	var deleted bool
+	for _, indexes := range pools {
+		poolErrs := make([]error, len(indexes))
+		for i, index := range indexes {
+			poolErrs[i] = errs[index]
+		}
+		err := reduceWriteQuorumErrs(ctx, poolErrs, bucketOpIgnoredErrs, len(poolErrs)/2+1)
+		switch {
+		case err == nil:
+			deleted = true
+		case errors.Is(err, errVolumeNotFound):
+		default:
+			return err
+		}
+	}
+	if !deleted {
+		return errVolumeNotFound
+	}
+	return nil
 }
 
 func makeBucketLocal(ctx context.Context, bucket string, opts MakeBucketOptions) error {
