@@ -125,7 +125,9 @@ func newWarmBackendMinIO(conf madmin.TierMinIO, tier string) (*warmBackendMinIO,
 		Secure:          u.Scheme == "https",
 		Transport:       globalRemoteTargetTransport,
 		TrailingHeaders: true,
-		Region:          conf.Region, // as the S3 tier (fork note 253)
+		// No Region: minio-go asks for the bucket's location and signs
+		// for it. Tiers added by earlier releases may have stored a
+		// --region that is not the target's (fork note 263).
 	}
 	client, err := minio.New(u.Host, opts)
 	if err != nil {

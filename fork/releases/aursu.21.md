@@ -35,7 +35,6 @@ aursu.20 plus the following. **Every deployment should upgrade.** Three of these
 - **`api odirect=off` did nothing** (#307). O_DIRECT went off only with both `odirect=off` and `disable_odirect=on` set, and the second could not be set. Measured on aursu.20: after `odirect=off` a PUT still opened its part files with O_DIRECT. Now either setting turns it off. The code is upstream's since 2023.
 - **Settings without effect are named at start** (#307). The server accepted these and did nothing with them: `MINIO_REGION_NAME` (use `MINIO_SITE_REGION`), `MINIO_COMPRESS_EXTENSIONS` (use `MINIO_COMPRESSION_EXTENSIONS`), `MINIO_SCANNER_DELAY`, `MINIO_CRAWLER_DELAY`, `MINIO_SCANNER_MAX_WAIT`, `MINIO_CRAWLER_MAX_WAIT`, `MINIO_SCANNER_CYCLE` and the stored `scanner delay`, `max_wait` and `cycle` (use `scanner speed`). Now it prints "X no longer has any effect, use Y" after the start banner, and an invalid value of one of them no longer fails the configuration.
 - **NATS `ping_interval`** (#306) reaches the client; before, the client pinged every 2 minutes whatever was set. It takes a duration (`60s`, `2m`) or a number of seconds; 0 keeps the default.
-- **The MinIO tier's `--region`** (#305) signs its requests. Before, the tier first asked for the bucket's location with a request signed for `us-east-1`.
 - The bundled `mc` is unchanged: aursu/mc `RELEASE.2026-12-23T23-53-53Z.aursu.11`.
 
 **Changes you may notice**
