@@ -80,6 +80,9 @@ func TestJWKSMaxAgeFetchDoesNotHoldOthers(t *testing.T) {
 	idp.mu.Unlock()
 	defer close(block)
 
+	// rotConfig has fetched the set once: count only the aged fetch, so the
+	// second login starts after the first holds the fetch (fork note 266).
+	idp.fetches.Store(0)
 	ageKeySet(cfg, DummyRoleARN, jwksMaxAge+time.Second)
 	go login(t, cfg, DummyRoleARN, idp.token("k2", "k2", time.Hour))
 	for idp.fetches.Load() == 0 {
