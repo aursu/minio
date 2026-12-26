@@ -50,6 +50,11 @@ type JWKS struct {
 var (
 	errMalformedJWKRSAKey = errors.New("malformed JWK RSA key")
 	errMalformedJWKECKey  = errors.New("malformed JWK EC key")
+
+	// errUnsupportedJWK marks a key of a type or curve this server does not
+	// verify with. A JWKS may hold such keys for other clients; they are
+	// left out of the set, not a reason to refuse it (fork note 260).
+	errUnsupportedJWK = errors.New("unsupported JWK")
 )
 
 // DecodePublicKey - decodes JSON Web Key (JWK) as public key
@@ -95,7 +100,7 @@ func (key *JWKS) DecodePublicKey() (crypto.PublicKey, error) {
 		case "P-521":
 			curve = elliptic.P521()
 		default:
-			return nil, fmt.Errorf("Unknown curve type: %s", key.Crv)
+			return nil, fmt.Errorf("%w: curve %q", errUnsupportedJWK, key.Crv)
 		}
 
 		xbuf, err := base64.RawURLEncoding.DecodeString(key.X)
@@ -125,6 +130,6 @@ func (key *JWKS) DecodePublicKey() (crypto.PublicKey, error) {
 			}
 			return ed25519.PublicKey(pb), nil
 		}
-		return nil, fmt.Errorf("Unknown JWK key type %s", key.Kty)
+		return nil, fmt.Errorf("%w: key type %q", errUnsupportedJWK, key.Kty)
 	}
 }
