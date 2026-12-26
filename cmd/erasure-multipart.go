@@ -433,6 +433,11 @@ func (er erasureObjects) newMultipartUpload(ctx context.Context, bucket string, 
 			return nil, toObjectErr(errErasureWriteQuorum, bucket, object)
 		}
 
+		// A drive without room for its share is left out of the write like
+		// an offline one (fork note 249): it raises the parity as one does
+		// (fork note 267).
+		parityDrives += drivesWithoutRoom(ctx, onlineDisks, -1)
+
 		if parityDrives >= len(onlineDisks)/2 {
 			parityDrives = len(onlineDisks) / 2
 		}

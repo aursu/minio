@@ -1374,6 +1374,11 @@ func (er erasureObjects) putObject(ctx context.Context, bucket string, object st
 			return ObjectInfo{}, toObjectErr(errErasureWriteQuorum, bucket, object)
 		}
 
+		// A drive without room for its share is left out of the write like
+		// an offline one (fork note 249): it raises the parity as one does
+		// (fork note 267).
+		parityDrives += drivesWithoutRoom(ctx, storageDisks, data.Size())
+
 		if parityDrives >= len(storageDisks)/2 {
 			parityDrives = len(storageDisks) / 2
 		}
