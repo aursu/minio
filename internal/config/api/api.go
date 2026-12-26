@@ -220,6 +220,16 @@ func (sCfg *Config) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, &aux)
 }
 
+// boolOr returns the boolean value spelled by value, or otherwise when it
+// spells none (fork note 265).
+func boolOr(value string, otherwise bool) bool {
+	b, err := config.ParseBool(value)
+	if err != nil {
+		return otherwise
+	}
+	return b
+}
+
 // LookupConfig - lookup api config and override with valid environment settings if any.
 func LookupConfig(kvs config.KVS) (cfg Config, err error) {
 	deprecatedKeys := []string{
@@ -231,8 +241,10 @@ func LookupConfig(kvs config.KVS) (cfg Config, err error) {
 		"expiry_workers",
 	}
 
-	disableODirect := env.Get(EnvAPIDisableODirect, kvs.Get(apiDisableODirect)) == config.EnableOn
-	enableODirect := env.Get(EnvAPIODirect, kvs.GetWithDefault(apiODirect, DefaultKVS)) == config.EnableOn
+	// Any spelling of a boolean counts; a value that is none keeps O_DIRECT
+	// on, as before note 256 (fork note 265).
+	disableODirect := boolOr(env.Get(EnvAPIDisableODirect, kvs.Get(apiDisableODirect)), false)
+	enableODirect := boolOr(env.Get(EnvAPIODirect, kvs.GetWithDefault(apiODirect, DefaultKVS)), true)
 	gzipObjects := env.Get(EnvAPIGzipObjects, kvs.Get(apiGzipObjects)) == config.EnableOn
 	rootAccess := env.Get(EnvAPIRootAccess, kvs.Get(apiRootAccess)) == config.EnableOn
 	signatureV2, err := config.ParseBool(env.Get(EnvAPISignatureV2, kvs.GetWithDefault(apiSignatureV2, DefaultKVS)))
