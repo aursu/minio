@@ -1,5 +1,8 @@
 # 253 — The MinIO tier uses its --region
 
+> Reverted before release by note 263: tiers stored with a region other
+> than the target's stopped working on the upgrade.
+
 Date: 2026-12-24. aursu.21 S36; planned 2026-12-22 (backlog, B3b #31).
 
 ## What
