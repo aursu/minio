@@ -1253,6 +1253,45 @@ func getDiskInfos(ctx context.Context, disks ...StorageAPI) []*DiskInfo {
 	return res
 }
 
+// driveWithoutRoom reports whether a drive has no room for a share of
+// perDisk bytes: not enough inodes, or free bytes not above the share.
+func driveWithoutRoom(disk *DiskInfo, perDisk int64) bool {
+	if !globalIsErasureSD && disk.FreeInodes < diskMinInodes && disk.UsedInodes > 0 {
+		// We have an inode count, but not enough inodes.
+		return true
+	}
+	return int64(disk.Free) <= perDisk
+}
+
+// drivesWithoutRoom counts the drives of disks that answer but have no room
+// for their share of an object of size bytes, by the rule of hasSpaceFor; an
+// unknown size (below zero) counts only drives with no free bytes. A write
+// leaves such a drive out as it does an offline one (fork note 249), so the
+// write raises the parity for it as for an offline one (fork note 267).
+func drivesWithoutRoom(ctx context.Context, disks []StorageAPI, size int64) int {
+	infos := getDiskInfos(ctx, disks...)
+	var answering int
+	for _, disk := range infos {
+		if disk != nil && disk.Total != 0 {
+			answering++
+		}
+	}
+	if answering == 0 {
+		return 0
+	}
+	var perDisk int64
+	if size > 0 {
+		perDisk = size * 2 / int64(answering) // as hasSpaceFor
+	}
+	var full int
+	for _, disk := range infos {
+		if disk != nil && disk.Total != 0 && driveWithoutRoom(disk, perDisk) {
+			full++
+		}
+	}
+	return full
+}
+
 // hasSpaceFor returns whether the disks in `di` have space for and object of a given size.
 // A disk without room for its share is left out like an offline one, as
 // long as the disks with room are writeQuorum, the set's write quorum
@@ -1299,11 +1338,7 @@ func hasSpaceFor(di []*DiskInfo, size int64, writeQuorum int) (bool, error) {
 		if disk == nil || disk.Total == 0 {
 			continue
 		}
-		if !globalIsErasureSD && disk.FreeInodes < diskMinInodes && disk.UsedInodes > 0 {
-			// We have an inode count, but not enough inodes.
-			continue
-		}
-		if int64(disk.Free) <= perDisk {
+		if driveWithoutRoom(disk, perDisk) {
 			continue
 		}
 		withRoom++
