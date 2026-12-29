@@ -46,6 +46,8 @@ checksum, and one written by aursu.20, replicated.
   checksum mode get none from the replica.
 - Detection is by the stored flags: a multipart object whose checksum
   lacks the multipart flag. Objects written since 2023-04 carry it.
+  Superseded by note 269: `RELEASE.2023-04-20T17-56-55Z` wrote the flag
+  without part checksums, so the test is now "parts without checksums".
 
 ## Tests
 

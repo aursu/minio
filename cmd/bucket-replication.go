@@ -801,15 +801,16 @@ func putReplicationOpts(ctx context.Context, sc string, objInfo ObjectInfo) (put
 		// Add encrypted CRC to metadata for SSE-C objects.
 		if isSSEC {
 			meta[ReplicationSsecChecksumHeader] = base64.StdEncoding.EncodeToString(objInfo.Checksum)
-		} else if cs, mp := getCRCMeta(objInfo, 0, nil); !isMP || mp {
-			// Set object checksum. A multipart object whose checksum is
-			// not a multipart one does not: it was written before part
-			// checksums were kept (RELEASE.2023-04-28), no target can
-			// verify its value, so it replicates without one (fork note
-			// 248).
+		} else if cs, mp := getCRCMeta(objInfo, 0, nil); !partChecksumsMissing(objInfo) {
+			// Set object checksum. A multipart object whose parts carry
+			// no checksums does not: no target can verify its value, so
+			// it replicates without one (fork notes 248, 269).
 			maps.Copy(meta, cs)
 			isMP = mp
-			if !objInfo.isMultipart() && cs[xhttp.AmzChecksumType] == xhttp.AmzChecksumTypeFullObject {
+			// getCRCMeta drops the checksum type: read it from the
+			// object's checksums (fork note 269).
+			objCs, _ := objInfo.decryptChecksums(0, nil)
+			if !objInfo.isMultipart() && objCs[xhttp.AmzChecksumType] == xhttp.AmzChecksumTypeFullObject {
 				// For objects where checksum is full object, it will be the same.
 				// Therefore, we use the cheaper PutObject replication.
 				isMP = false
@@ -1752,8 +1753,8 @@ func replicateObjectWithMultipart(ctx context.Context, c *minio.Core, bucket, ob
 	cctx, ccancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer ccancel()
 
-	// A checksum that is not a multipart one is not sent (fork note 248).
-	if cs, mp := getCRCMeta(objInfo, 0, nil); mp {
+	// A checksum whose parts carry none is not sent (fork notes 248, 269).
+	if cs, mp := getCRCMeta(objInfo, 0, nil); mp && !partChecksumsMissing(objInfo) {
 		for k, v := range cs {
 			userMeta[k] = strings.Split(v, "-")[0]
 		}
@@ -3806,6 +3807,23 @@ type validateReplicationDestinationOptions struct {
 	CheckReady        bool
 
 	checkReadyErr sync.Map
+}
+
+// partChecksumsMissing reports a multipart object whose parts carry no
+// checksums of their own. Releases before RELEASE.2023-04-28 kept none:
+// before 2023-04-20 they stored the composite value without the multipart
+// flag, RELEASE.2023-04-20 with the flag and the part count only (fork
+// notes 248, 269).
+func partChecksumsMissing(oi ObjectInfo) bool {
+	if !oi.isMultipart() {
+		return false
+	}
+	for _, pi := range oi.Parts {
+		if len(pi.Checksums) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func getCRCMeta(oi ObjectInfo, partNum int, h http.Header) (cs map[string]string, isMP bool) {
