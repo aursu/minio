@@ -1404,6 +1404,11 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	}
 	length := actualSize
 
+	// How the source's bytes are stored: a copy that writes no data keeps
+	// this, whatever the compression decision below says (fork note 268).
+	srcCompression := srcInfo.UserDefined[ReservedMetadataPrefix+"compression"]
+	srcActualSize := srcInfo.UserDefined[ReservedMetadataPrefix+"actual-size"]
+
 	if !cpSrcDstSame {
 		if err := enforceBucketQuotaHard(ctx, dstBucket, actualSize); err != nil {
 			writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
@@ -1826,6 +1831,21 @@ func (api objectAPIHandlers) CopyObjectHandler(w http.ResponseWriter, r *http.Re
 	// is requested, we need to read the source to recompute the checksum.
 	if dstOpts.WantServerSideChecksumType.IsSet() {
 		srcInfo.metadataOnly = false
+	}
+
+	// The compression decision above is for new data: it comes from the
+	// request's Content-Type and key. A copy that rewrites no data leaves
+	// the source's bytes on disk, so it keeps their compression keys
+	// (fork note 268).
+	if srcInfo.metadataOnly && !replicaSelfCopy {
+		delete(srcInfo.UserDefined, ReservedMetadataPrefix+"compression")
+		delete(srcInfo.UserDefined, ReservedMetadataPrefix+"actual-size")
+		if srcCompression != "" {
+			srcInfo.UserDefined[ReservedMetadataPrefix+"compression"] = srcCompression
+		}
+		if srcActualSize != "" {
+			srcInfo.UserDefined[ReservedMetadataPrefix+"actual-size"] = srcActualSize
+		}
 	}
 
 	// Federation only.
