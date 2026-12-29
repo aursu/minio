@@ -58,9 +58,10 @@ now looks for that.
 - **Treat every single-part copy with a multipart checksum as a single
   PUT:** a composite value is a checksum of part checksums, which the
   target of a single PUT cannot reproduce. Only a full-object value is
-  the checksum of the body. (Measured: CopyObject already rewrites a
-  copy of a composite object with a fresh full-object checksum, so this
-  case does not arise today.)
+  the checksum of the body. (Seen with both clients tried, aws-cli in
+  the M2 stand and minio-go in the test: CopyObject gives a copy of a
+  composite object a fresh full-object checksum, so the copies made there
+  never carried a composite value.)
 
 ## Limits
 
