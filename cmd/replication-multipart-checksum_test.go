@@ -145,4 +145,110 @@ func testReplicateMultipartChecksums(obj ObjectLayer, instance, bucket string, r
 	if got := targetChecksums("legacy-crc32"); len(got) != 0 {
 		t.Errorf("%s: legacy-crc32: target checksum %v, want none", instance, got)
 	}
+
+	// An object as RELEASE.2023-04-20 stored it: the multipart flag and the
+	// part count, and no part checksums (fork note 269).
+	oi = upload("legacy-0420-crc32", minio.ChecksumCRC32)
+	oi.Checksum = (&hash.Checksum{
+		Type: hash.ChecksumCRC32 | hash.ChecksumMultipart, Raw: raw, WantParts: len(oi.Parts),
+	}).AppendTo(nil, nil)
+	for i := range oi.Parts {
+		oi.Parts[i].Checksums = nil
+	}
+	if cs, mp := oi.decryptChecksums(0, nil); !mp || cs["CRC32"] == "" {
+		t.Fatalf("%s: legacy-0420-crc32: checksum %v (multipart %t), want a multipart CRC32", instance, cs, mp)
+	}
+	if err := replicate(oi); err != nil {
+		t.Fatalf("%s: legacy-0420-crc32: replication failed: %v", instance, err)
+	}
+	if got := targetChecksums("legacy-0420-crc32"); len(got) != 0 {
+		t.Errorf("%s: legacy-0420-crc32: target checksum %v, want none", instance, got)
+	}
+}
+
+// TestReplicateCopyChecksums replicates copies of multipart objects. A copy
+// is one part and keeps the source's checksum: a full-object one goes as a
+// single PUT with its value (fork note 269). A copy of a composite one
+// goes as a single PUT already (control).
+func TestReplicateCopyChecksums(t *testing.T) {
+	ExecObjectLayerAPITest(ExecObjectLayerAPITestArgs{t: t, objAPITest: testReplicateCopyChecksums})
+}
+
+func testReplicateCopyChecksums(obj ObjectLayer, instance, bucket string, router http.Handler, cred auth.Credentials, t *testing.T) {
+	ctx := t.Context()
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	core, err := minio.NewCore(strings.TrimPrefix(srv.URL, "http://"), &minio.Options{
+		Creds:           credentials.NewStaticV4(cred.AccessKey, cred.SecretKey, ""),
+		TrailingHeaders: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const target = "replica-target"
+	if err = core.MakeBucket(ctx, target, minio.MakeBucketOptions{}); err != nil {
+		t.Fatalf("%s: make the target bucket: %v", instance, err)
+	}
+	if err = core.EnableVersioning(ctx, target); err != nil {
+		t.Fatalf("%s: versioning on the target: %v", instance, err)
+	}
+
+	data := bytes.Repeat([]byte("0123456789abcdef"), 12<<20/16) // three parts of 5 MiB at most
+	for _, c := range []struct {
+		name     string
+		checksum minio.ChecksumType
+		key      string
+	}{
+		{"full-object-crc32", minio.ChecksumFullObjectCRC32, "CRC32"},
+		{"full-object-crc32c", minio.ChecksumFullObjectCRC32C, "CRC32C"},
+		{"full-object-crc64nvme", minio.ChecksumCRC64NVME, "CRC64NVME"},
+		{"composite-crc32", minio.ChecksumCRC32, "CRC32"},
+	} {
+		if _, err := core.Client.PutObject(ctx, bucket, c.name, bytes.NewReader(data), -1, minio.PutObjectOptions{
+			Checksum: c.checksum, PartSize: 5 << 20,
+		}); err != nil {
+			t.Fatalf("%s: upload %s: %v", instance, c.name, err)
+		}
+		dst := "copy-" + c.name
+		if _, err := core.Client.CopyObject(ctx,
+			minio.CopyDestOptions{Bucket: bucket, Object: dst},
+			minio.CopySrcOptions{Bucket: bucket, Object: c.name}); err != nil {
+			t.Fatalf("%s: copy %s: %v", instance, c.name, err)
+		}
+		oi, err := obj.GetObjectInfo(ctx, bucket, dst, ObjectOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, _ := oi.decryptChecksums(0, nil)
+		if oi.isMultipart() || want[c.key] == "" {
+			t.Fatalf("%s: %s: multipart %t, checksum %v; want one part with the source's checksum", instance, dst, oi.isMultipart(), want)
+		}
+
+		putOpts, isMP, err := putReplicationOpts(ctx, "", oi)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if isMP {
+			t.Errorf("%s: %s: replicated as multipart, want a single PUT", instance, dst)
+			continue
+		}
+		gr, err := obj.GetObjectNInfo(ctx, bucket, dst, nil, http.Header{}, ObjectOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = core.PutObject(ctx, target, dst, gr, oi.Size, "", "", putOpts)
+		gr.Close()
+		if err != nil {
+			t.Errorf("%s: %s: replication failed: %v", instance, dst, err)
+			continue
+		}
+		toi, err := obj.GetObjectInfo(ctx, target, dst, ObjectOptions{})
+		if err != nil {
+			t.Fatalf("%s: %s on the target: %v", instance, dst, err)
+		}
+		got, _ := toi.decryptChecksums(0, nil)
+		if got[c.key] != want[c.key] || got[xhttp.AmzChecksumType] != want[xhttp.AmzChecksumType] {
+			t.Errorf("%s: %s: target checksum %v, source %v; want equal", instance, dst, got, want)
+		}
+	}
 }
