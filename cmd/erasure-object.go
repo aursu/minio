@@ -753,6 +753,11 @@ func (er erasureObjects) getObjectFileInfo(ctx context.Context, bucket, object s
 
 	var rw sync.Mutex
 
+	// The metadata of the merged latest version, when the latest version
+	// was resolved over all drives: the dangling check below must judge
+	// the version its errs are about (fork note 270).
+	var latestArr []FileInfo
+
 	// Ask for all disks first;
 	go func() {
 		ctx, cancel := context.WithCancel(ctx)
@@ -927,8 +932,9 @@ func (er erasureObjects) getObjectFileInfo(ctx context.Context, bucket, object s
 		// when its a versioned bucket and empty versionID - at totalResp == setDriveCount
 		// we must use rawFileInfo to resolve versions to figure out the latest version.
 		if opts.VersionID == "" && totalResp == er.setDriveCount {
-			fi, onlineMeta, onlineDisks, modTime, etag, err = calcQuorum(pickLatestQuorumFilesInfo(ctx,
-				rawArr, errs, bucket, object, readData, opts.InclFreeVersions))
+			latestArr, errs = pickLatestQuorumFilesInfo(ctx,
+				rawArr, errs, bucket, object, readData, opts.InclFreeVersions)
+			fi, onlineMeta, onlineDisks, modTime, etag, err = calcQuorum(latestArr, errs)
 		} else {
 			fi, onlineMeta, onlineDisks, modTime, etag, err = calcQuorum(metaArr, errs)
 		}
@@ -942,7 +948,14 @@ func (er erasureObjects) getObjectFileInfo(ctx context.Context, bucket, object s
 		// We can only look for dangling if we received all the responses, if we did
 		// not we simply ignore it, since we can't tell for sure if its dangling object.
 		if totalResp == er.setDriveCount && shouldCheckForDangling(err, errs, bucket) {
-			_, derr := er.deleteIfDangling(context.Background(), bucket, object, metaArr, errs, nil, opts)
+			// pickLatestQuorumFilesInfo rewrote errs for the merged latest
+			// version; metaArr holds each drive's own latest, which may be
+			// an older version that every drive has (fork note 270).
+			danglingMeta := metaArr
+			if latestArr != nil {
+				danglingMeta = latestArr
+			}
+			_, derr := er.deleteIfDangling(context.Background(), bucket, object, danglingMeta, errs, nil, opts)
 			if derr == nil {
 				if opts.VersionID != "" {
 					err = errFileVersionNotFound
